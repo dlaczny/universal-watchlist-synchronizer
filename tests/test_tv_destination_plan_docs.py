@@ -4,6 +4,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def markdown_section(document: str, heading: str) -> str:
+    marker = f"# {heading}\n"
+    return document.split(marker, 1)[1].split("\n# ", 1)[0]
+
+
+def normalized(document: str) -> str:
+    return " ".join(document.split())
+
+
 def test_tv_operations_document_report_only_before_apply() -> None:
     runbook = (ROOT / "docs/runbooks/tv_sync_operations.md").read_text(encoding="utf-8")
 
@@ -57,7 +66,7 @@ def test_active_tv_docs_activate_the_approved_scrob_source_design() -> None:
         assert "2026-08-05-scrob-tv-source-replacement-design.md" in document
         assert "2026-08-05-scrob-tv-source-replacement.md" in document
 
-    assert "Scrob is the runtime TV source" in read_model
+    assert "Scrob is the runtime TV source" in normalized(read_model)
     assert "Historical runtime integration" in trakt
 
 
@@ -66,6 +75,76 @@ def test_tv_operations_document_the_approved_scrob_destination_contract() -> Non
 
     assert "desired Plex Watchlist = L union ((W union C) intersect A)" in runbook
     assert "Scrob destination writes are prohibited" in runbook
+
+
+def test_current_scrob_hold_disables_apply_and_preserves_writer_isolation() -> None:
+    ledger = (ROOT / "docs/reports/tv_integration_rollout.md").read_text(encoding="utf-8")
+    current_status = markdown_section(ledger, "Current Status: Scrob Cutover Hold")
+
+    assert "`TV_SYNC_APPLY=false`" in current_status
+    assert "`TV_SYNC_APPLY=true`" not in current_status
+    assert "worker is the sole Sonarr and Plex Watchlist writer" in current_status
+
+
+def test_scrob_transition_contract_is_future_and_complete() -> None:
+    read_model = (ROOT / "docs/architecture/tv_sync_read_model.md").read_text(
+        encoding="utf-8"
+    )
+    runbook = (ROOT / "docs/runbooks/tv_sync_operations.md").read_text(encoding="utf-8")
+    source_boundary = markdown_section(read_model, "Source And Publication Boundary")
+    publication_flow = markdown_section(read_model, "Publication Flow")
+    safety_boundary = markdown_section(runbook, "Safety Boundary")
+    post_cutover = markdown_section(runbook, "Inspect The Backend Generation After Scrob Cutover")
+
+    normalized_boundary = normalized(source_boundary)
+    assert "approved target runtime contract, but it is not deployed" in normalized_boundary
+    assert "retained production binary remains Trakt-shaped and read-only" in normalized_boundary
+    assert "must not make new Trakt calls" in normalized_boundary
+    normalized_safety_boundary = normalized(safety_boundary)
+    assert "approved target runtime contract, but it is not deployed" in normalized_safety_boundary
+    assert "retained production binary remains Trakt-shaped and read-only" in normalized_safety_boundary
+    assert "must not make new Trakt calls" in normalized_safety_boundary
+    for route in (
+        "GET /lists/{configured-list-id}",
+        "GET /history?page=N&page_size=100&type=episode",
+        "GET /history/next-up?include_hidden=true",
+    ):
+        assert route in source_boundary
+        assert route in post_cutover
+    for document in (source_boundary, post_cutover):
+        assert "GET /history/continue-watching" in document
+        assert "must not use capped" in normalized(document)
+    assert "source race" in publication_flow
+    assert "candidate is rejected" in publication_flow
+    assert "previous published pointer remains readable" in publication_flow
+
+
+def test_scrob_progress_and_destination_rules_keep_their_distinct_boundaries() -> None:
+    read_model = (ROOT / "docs/architecture/tv_sync_read_model.md").read_text(
+        encoding="utf-8"
+    )
+    runbook = (ROOT / "docs/runbooks/tv_sync_operations.md").read_text(encoding="utf-8")
+    semantics = markdown_section(read_model, "Reversible Destination Semantics")
+    safety_boundary = markdown_section(runbook, "Safety Boundary")
+
+    normalized_read_model = normalized(read_model)
+    normalized_semantics = normalized(semantics)
+    assert "Scrob's configured read-only Plex completed-watch-history pull is approved" in normalized_read_model
+    assert "required for automatic progress" in normalized_read_model
+    assert "any regular season is available" in normalized_semantics
+    assert "any-season Plex rule never changes Sonarr's independently selected-season rule" in normalized_semantics
+    assert "selected season confirmed unavailable permits Sonarr" in normalized_semantics
+    assert "Plex completed-watch-history pull is approved" in normalized(safety_boundary)
+
+
+def test_historical_trakt_oauth_material_is_subordinate_and_not_executable_during_hold() -> None:
+    trakt = (ROOT / "docs/integrations/trakt.md").read_text(encoding="utf-8")
+
+    assert "## Historical OAuth And API Lifecycle (Do Not Execute During Hold)" in trakt
+    oauth_section = trakt.split(
+        "## Historical OAuth And API Lifecycle (Do Not Execute During Hold)", 1
+    )[1].split("\n# ", 1)[0]
+    assert "Do not execute this lifecycle during the current rollback hold" in oauth_section
 
 
 def test_rollout_ledger_records_redacted_production_evidence() -> None:

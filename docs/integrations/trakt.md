@@ -7,7 +7,7 @@ tags:
   - tv
   - oauth
 timestamp: 2026-08-05T00:00:00Z
-version: 1.1.0
+version: 1.2.0
 ---
 
 # Historical runtime integration
@@ -25,9 +25,11 @@ design](../superpowers/specs/2026-08-05-scrob-tv-source-replacement-design.md)
 and its [implementation
 plan](../superpowers/plans/2026-08-05-scrob-tv-source-replacement.md).
 
-# Historical Connection Lifecycle
+## Historical OAuth And API Lifecycle (Do Not Execute During Hold)
 
-# Connection Lifecycle
+Do not execute this lifecycle during the current rollback hold. It documents
+the retained connection shape solely so migration and rollback evidence can be
+interpreted safely.
 
 The backend uses Trakt's device flow. Every `/api/integrations/*` route,
 including the otherwise read-only Trakt status route, requires the sync key.
@@ -51,7 +53,7 @@ the connection only with the original key-ring and application name. An
 unreadable connection is recovered by reconnecting; do not delete the old
 key-ring, because doing so also prevents recovery of other protected state.
 
-# Historical Complete Reads
+## Historical Complete Reads
 
 The client reads `last_activities`, the entire show watchlist, watched show
 progress, detailed per-show progress, full season schedules (including S00

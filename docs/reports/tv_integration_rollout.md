@@ -7,7 +7,7 @@ tags:
   - tv
   - rollout
 timestamp: 2026-08-05T00:00:00Z
-version: 1.3.0
+version: 1.4.0
 ---
 
 # Current Status: Scrob Cutover Hold
@@ -17,10 +17,11 @@ design](../superpowers/specs/2026-08-05-scrob-tv-source-replacement-design.md)
 and [implementation
 plan](../superpowers/plans/2026-08-05-scrob-tv-source-replacement.md) replace
 Trakt as the runtime TV-source direction. Production is in a rollback hold:
-make no new Trakt read, OAuth, API, or rollout attempt, keep destination apply
-disabled, and preserve the prior API/worker release, retained schema-v2
-generation, `trakt_connections` collection, Mongo backup, worker SQLite, and
-redacted evidence until the Scrob migration and rollback window close.
+make no new Trakt read, OAuth, API, or rollout attempt, keep
+`TV_SYNC_APPLY=false`, and preserve the prior API/worker release, retained
+schema-v2 generation, `trakt_connections` collection, Mongo backup, worker
+SQLite, and redacted evidence until the Scrob migration and rollback window
+close.
 
 Scrob is source-only. Its direct Sonarr/Radarr integrations and Plex Watchlist
 push remain disabled; the worker is the sole Sonarr and Plex Watchlist writer.
@@ -47,8 +48,10 @@ credential, raw upstream body, or personal watch-history payload was retained.
 | Scheduled convergence | Scheduled run 22 succeeded after a successful movie run. Run 23 on the same generation reported 23 Plex `keep` decisions, 16 completed Sonarr search decisions, 4 provider-uncertain skips, and 452 inactive skips, with no blockers, collection errors, destination additions, failures, or removals. | Completed |
 | Prohibited-operation guard | Live configuration retained `TRAKT_HISTORY_SYNC_APPLY=false`, all three TV cleanup/deletion gates false, and only `/app/data` mounted into the worker. | Completed |
 
-The live scheduler now retains `TV_SYNC_ENABLED=true`,
-`TV_SYNC_APPLY=true`, and `TV_SYNC_ADOPT_EXISTING_DESTINATIONS=false`.
+As of the historical 2026-07-29 evidence, the live scheduler retained
+`TV_SYNC_ENABLED=true`, `TV_SYNC_APPLY=true`, and
+`TV_SYNC_ADOPT_EXISTING_DESTINATIONS=false`. That setting is superseded by the
+current Scrob cutover hold, which requires `TV_SYNC_APPLY=false`.
 
 # 2026-07-24 Redacted Production Evidence
 

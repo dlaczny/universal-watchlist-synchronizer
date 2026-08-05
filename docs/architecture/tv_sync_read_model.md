@@ -8,21 +8,27 @@ tags:
   - mongodb
   - read-model
 timestamp: 2026-08-05T00:00:00Z
-version: 1.3.0
+version: 1.4.0
 ---
 
 # Source And Publication Boundary
 
-The backend-owned TV read model remains non-destructive. Scrob is the runtime TV source.
-Its configured dedicated list supplies membership, its completed
+Scrob/schema-v3 is the approved target runtime contract, but it is not deployed
+until the later implementation and cutover tasks complete. The retained
+production binary remains Trakt-shaped and read-only; it must not make new
+Trakt calls while the rollback hold is active. Schema-v2 generations and their
+historical evidence remain available for migration and rollback only.
+
+After cutover, the backend-owned TV read model remains non-destructive. Scrob
+is the runtime TV source. Its configured dedicated list supplies membership, its completed
 episode history supplies watched progress, and its Next Up result supplies
 active-show progress. TMDB supplies schedules, exact-ID metadata, and Poland
 (`PL`) provider observations for each regular season. MongoDB stores bounded
 immutable TV generations and a pointer to the current published generation.
 Clients and the worker read that published generation only.
 
-The backend authenticates to Scrob with `X-Api-Key` and reads only these source
-routes: `GET /lists/{configured-list-id}`, fully paginated
+After cutover, the backend authenticates to Scrob with `X-Api-Key` and reads
+only these source routes: `GET /lists/{configured-list-id}`, fully paginated
 `GET /history?page=N&page_size=100&type=episode`, and
 `GET /history/next-up?include_hidden=true`. It must not use capped
 `GET /history/continue-watching`. The configured list must belong to the API
@@ -40,18 +46,21 @@ manifest validation failures. Stable envelope blockers remain
 `tv_generation_not_valid`, `tv_generation_unpublished`, and
 `tv_generation_validation_failed`.
 
-Plex episode history, Scrob and Trakt history writes, Plex library mutation,
-and Sonarr file/season/series removal remain prohibited. Scrob destination
-writes are prohibited. Internal TV generation retention is a storage-lifecycle
-boundary only: it grants no destination, history, or cleanup permission and
-changes none of those switches. Destination collection is disabled by default;
-a real worker destination write additionally needs both the host apply gate and
-a per-run `--apply` request.
+Legacy backend/worker Plex episode-history ingestion and any Scrob, Trakt, or
+Plex history write remain prohibited, as do Plex-library mutation and Sonarr
+file/season/series removal. Scrob's configured read-only Plex
+completed-watch-history pull is approved and required for automatic progress;
+it is a Scrob-side source collection, not a backend or worker Plex-history
+operation. Scrob destination writes are prohibited. Internal TV generation
+retention is a storage-lifecycle boundary only: it grants no destination,
+history, or cleanup permission and changes none of those switches. Destination
+collection is disabled by default; a real worker destination write additionally
+needs both the host apply gate and a per-run `--apply` request.
 
 # Publication Flow
 
 ```text
-current published generation validation
+after-cutover current published generation validation
   -> mandatory generation retention
   -> Scrob list + paginated history + Next Up + prior generation
   -> TMDB schedules and exact-ID enrichment
@@ -62,7 +71,7 @@ current published generation validation
   -> browse/detail/status/export readers
 ```
 
-The TV coordinator lease covers both retention passes and publication. The
+After cutover, the TV coordinator lease covers both retention passes and publication. The
 mandatory pass runs after the repository has loaded and validated the current
 published generation, but before Scrob or TMDB source collection, or staging.
 Failure therefore publishes and stages nothing. After
@@ -71,7 +80,7 @@ just crossed a bound; its failure or cancellation is deferred and cannot turn
 the successful publication into a failed result. The next sync retries
 retention in its mandatory pre-stage pass.
 
-The source catalog is the union of the configured Scrob-list membership,
+After cutover, the source catalog is the union of the configured Scrob-list membership,
 completed regular-episode history, Scrob Next Up, and rows retained by the
 previous generation. Before and after full collection, the adapter compares
 the list ID, `updated_at`, item count, membership hash, history total/newest
@@ -80,7 +89,7 @@ the candidate is rejected instead of publishing a mixed snapshot. Any source,
 identity, schedule, pagination, or fingerprint failure stages and publishes
 nothing; the previous published pointer remains readable.
 
-The hosted service polls the Scrob source fingerprint every five minutes and
+After cutover, the hosted service polls the Scrob source fingerprint every five minutes and
 runs a scheduled full generation every six hours. A changed fingerprint may
 request a full generation; an unchanged poll does not publish a duplicate.
 
@@ -130,7 +139,7 @@ backend-verified identity maps it to the same TVDB show.
 
 # Reversible Destination Semantics
 
-The backend publishes desired state; the worker independently collects live
+After cutover, the backend publishes desired state; the worker independently collects live
 Sonarr, Plex Watchlist, Plex TV-library, and SQLite ownership state before it
 plans or applies anything. The worker considers regular numbered seasons only:
 
@@ -173,9 +182,9 @@ generation. `collection=all` includes movies plus active TV rows only;
 `collection=tv` defaults to active and accepts the TV lifecycle filters
 documented in [Backend API](../apis/backend_api.md).
 
-`GET /api/export/tv/sync-state` is source-neutral schema version 3. Schema-v2
-exports remain read-only and supported only for the compatibility window. No
-export is a Sonarr command stream. The worker rejects an incapable, stale,
+After cutover, `GET /api/export/tv/sync-state` is source-neutral schema version
+3. Schema-v2 exports remain read-only and supported only for the compatibility
+window. No export is a Sonarr command stream. The worker rejects an incapable, stale,
 malformed, duplicate, raced, or credential-shaped payload and reports without
 destination writes. It records each successful reversible action immediately,
 then re-collects live state on a later run rather than replaying an old plan.

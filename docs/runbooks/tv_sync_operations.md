@@ -9,7 +9,7 @@ tags:
   - plex
   - operations
 timestamp: 2026-08-05T00:00:00Z
-version: 1.3.0
+version: 1.4.0
 ---
 
 # Safety Boundary
@@ -18,8 +18,11 @@ The approved [Scrob TV source replacement
 design](../superpowers/specs/2026-08-05-scrob-tv-source-replacement-design.md)
 and [implementation
 plan](../superpowers/plans/2026-08-05-scrob-tv-source-replacement.md) govern
-this runbook. Scrob is the runtime TV source. It is source-only: Scrob destination writes are prohibited,
-including direct Sonarr/Radarr writes, Plex
+this runbook. Scrob/schema-v3 is the approved target runtime contract, but it
+is not deployed until the later implementation and cutover tasks complete. The
+retained production binary remains Trakt-shaped and read-only; it must not make
+new Trakt calls while the rollback hold is active. After cutover, Scrob is the
+runtime TV source. It is source-only: Scrob destination writes are prohibited, including direct Sonarr/Radarr writes, Plex
 Watchlist push, and Plex-Watchlist-to-arr automation. The backend remains the
 only Scrob and TMDB client. The worker remains the sole Sonarr and Plex
 Watchlist writer.
@@ -30,12 +33,12 @@ API/worker release, retained schema-v2 generation, `trakt_connections`, Mongo
 backup, worker SQLite, and redacted evidence until the Scrob migration and
 rollback window closes.
 
-The TV worker consumes one immutable schema-v3 export and independently
-collects Sonarr, Plex TV-library, Plex Watchlist, and SQLite state before it
-plans. Schema-v2 exports are read-only compatibility input only during the
-migration and rollback window. Do not call Scrob from the worker or infer a
-destination action from a missing export: `404` means no published generation,
-not an empty desired state.
+After cutover, the TV worker consumes one immutable schema-v3 export and
+independently collects Sonarr, Plex TV-library, Plex Watchlist, and SQLite
+state before it plans. Until then, schema-v2 exports are read-only compatibility
+input during the migration and rollback window. Do not call Scrob from the
+worker or infer a destination action from a missing export: `404` means no
+published generation, not an empty desired state.
 
 Only `watchlist-api` publishes TV generations to MongoDB. The worker has no
 MongoDB generation-write path: it reads the backend export and writes only its
@@ -64,8 +67,11 @@ switch true for this release.
 Only the following destination transitions are in scope: exact-TVDB Sonarr
 lookup/add, series and selected-season monitoring, selected-season aired and
 unwatched episode search, and exact Plex Watchlist add/remove. Plex library
-media, Plex episode history, Scrob or Trakt history, movie state, Android, and Sonarr
-file, season, or whole-series removal are prohibited.
+media, legacy backend/worker Plex episode-history ingestion, Plex, Scrob, or
+Trakt history writes, movie state, Android, and Sonarr file, season, or
+whole-series removal are prohibited. Scrob's configured read-only Plex
+completed-watch-history pull is approved and required for automatic progress
+after cutover; it is not a backend or worker Plex-history operation.
 
 # Inspect The Backend Generation After Scrob Cutover
 
@@ -86,7 +92,7 @@ facts, and a `destinationSync` object. The backend must have collected only
 `GET /lists/{configured-list-id}`, fully paginated
 `GET /history?page=N&page_size=100&type=episode`, and
 `GET /history/next-up?include_hidden=true`; it must not use capped Continue
-Watching. `destinationSync.capable=false`, a stale or raced source fingerprint,
+Watching (`GET /history/continue-watching`). `destinationSync.capable=false`, a stale or raced source fingerprint,
 any duplicate identity, or a collection error is a stop condition. The retained
 `mutationCapable=false` value is expected and is not a reason to change a
 history or cleanup flag.
