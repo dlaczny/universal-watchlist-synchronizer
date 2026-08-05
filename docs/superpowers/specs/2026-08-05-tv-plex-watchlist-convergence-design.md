@@ -15,6 +15,12 @@ version: 1.0.0
 
 # Status
 
+Superseded on 2026-08-05 by
+[Scrob TV Source Replacement](2026-08-05-scrob-tv-source-replacement-design.md).
+The production Trakt API application can no longer provide the complete source
+reads required by this design. Retain this document as investigation evidence;
+do not implement its Trakt-specific source contract.
+
 This design supersedes the Plex Watchlist desired-state rules in
 [TV Reversible Sonarr And Plex Destination Sync](2026-07-24-tv-reversible-destination-sync-design.md).
 It does not change the approved Sonarr selected-season workflow, Plex-library
