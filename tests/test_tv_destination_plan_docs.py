@@ -45,6 +45,29 @@ def test_roadmap_points_to_current_reversible_destination_plan() -> None:
     assert "2026-07-13-tv-phase-3-reversible-destinations.md" not in roadmap
 
 
+def test_active_tv_docs_activate_the_approved_scrob_source_design() -> None:
+    roadmap = (ROOT / "docs/backlog/roadmap.md").read_text(encoding="utf-8")
+    runbook = (ROOT / "docs/runbooks/tv_sync_operations.md").read_text(encoding="utf-8")
+    read_model = (ROOT / "docs/architecture/tv_sync_read_model.md").read_text(
+        encoding="utf-8"
+    )
+    trakt = (ROOT / "docs/integrations/trakt.md").read_text(encoding="utf-8")
+
+    for document in (roadmap, runbook):
+        assert "2026-08-05-scrob-tv-source-replacement-design.md" in document
+        assert "2026-08-05-scrob-tv-source-replacement.md" in document
+
+    assert "Scrob is the runtime TV source" in read_model
+    assert "Historical runtime integration" in trakt
+
+
+def test_tv_operations_document_the_approved_scrob_destination_contract() -> None:
+    runbook = (ROOT / "docs/runbooks/tv_sync_operations.md").read_text(encoding="utf-8")
+
+    assert "desired Plex Watchlist = L union ((W union C) intersect A)" in runbook
+    assert "Scrob destination writes are prohibited" in runbook
+
+
 def test_rollout_ledger_records_redacted_production_evidence() -> None:
     rollout_ledger = (ROOT / "docs" / "reports" / "tv_integration_rollout.md").read_text(
         encoding="utf-8"

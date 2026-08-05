@@ -33,7 +33,7 @@ version: 0.8.0
   blockers, removals, or collection errors. Pre-feature disappearances are not
   backfilled as watched history.
 
-# Completed TV Phase 1 Read Model
+# Historical TV Phase 1 Read Model
 
 - Protected single-account Trakt device OAuth with a persistent server-side
   data-protection key ring and redacted public status.
@@ -48,6 +48,9 @@ version: 0.8.0
 
 This is implementation/test completion, not production rollout evidence. Track
 real deployment evidence in [TV Integration Rollout](../reports/tv_integration_rollout.md).
+The Trakt runtime described in this historical phase is no longer an approved
+production dependency; retain its generation and rollout evidence through the
+Scrob migration and rollback window.
 
 # Operations Next
 
@@ -76,10 +79,16 @@ real deployment evidence in [TV Integration Rollout](../reports/tv_integration_r
 
 # TV And Sonarr
 
-- Operate and collect rollout evidence for the completed Phase 1 backend read
-  model. Do not treat a successful read generation as destination authority.
-- The active next TV release is the [reversible Sonarr/Plex Watchlist
-  destination sync](../superpowers/plans/2026-07-24-tv-reversible-destination-sync.md).
+- Activate the approved [Scrob TV source replacement
+  design](../superpowers/specs/2026-08-05-scrob-tv-source-replacement-design.md)
+  through its [implementation
+  plan](../superpowers/plans/2026-08-05-scrob-tv-source-replacement.md).
+  Scrob is the runtime TV source; it is source-only and the worker remains the
+  sole Sonarr and Plex Watchlist writer.
+- Keep the prior Trakt-backed read model and the 2026-07-24 reversible
+  [destination plan](../superpowers/plans/2026-07-24-tv-reversible-destination-sync.md)
+  as historical migration and rollback evidence. Do not resume Trakt reads
+  while the current production rollback hold is active.
 - Keep the historical Plex-history bootstrap/outbox and the independently
   gated [season](../superpowers/plans/2026-07-13-tv-phase-4-season-cleanup.md)
   and [terminal-series](../superpowers/plans/2026-07-13-tv-phase-5-terminal-cleanup.md)

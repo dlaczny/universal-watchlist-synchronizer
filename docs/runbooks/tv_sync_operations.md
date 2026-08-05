@@ -1,24 +1,41 @@
 ---
 type: Runbook
 title: TV Sync Operations
-description: Safely inspect TV generations and stage the report-first reversible Sonarr and Plex Watchlist workflow.
+description: Safely operate the Scrob-sourced TV read model and retain historical Trakt rollback evidence.
 tags:
   - tv
-  - trakt
+  - scrob
   - sonarr
   - plex
   - operations
-timestamp: 2026-07-31T00:00:00Z
-version: 1.2.0
+timestamp: 2026-08-05T00:00:00Z
+version: 1.3.0
 ---
 
 # Safety Boundary
 
-The backend remains the only Trakt and TMDB client. The TV worker consumes one
-immutable schema-v2 export and independently collects Sonarr, Plex TV-library,
-Plex Watchlist, and SQLite state before it plans. Do not call Trakt from the
-worker or infer a destination action from a missing export: `404` means no
-published generation, not an empty desired state.
+The approved [Scrob TV source replacement
+design](../superpowers/specs/2026-08-05-scrob-tv-source-replacement-design.md)
+and [implementation
+plan](../superpowers/plans/2026-08-05-scrob-tv-source-replacement.md) govern
+this runbook. Scrob is the runtime TV source. It is source-only: Scrob destination writes are prohibited,
+including direct Sonarr/Radarr writes, Plex
+Watchlist push, and Plex-Watchlist-to-arr automation. The backend remains the
+only Scrob and TMDB client. The worker remains the sole Sonarr and Plex
+Watchlist writer.
+
+The current production state is a rollback hold. Make no new Trakt read, OAuth,
+API, or rollout attempt; keep `TV_SYNC_APPLY=false`; preserve the prior
+API/worker release, retained schema-v2 generation, `trakt_connections`, Mongo
+backup, worker SQLite, and redacted evidence until the Scrob migration and
+rollback window closes.
+
+The TV worker consumes one immutable schema-v3 export and independently
+collects Sonarr, Plex TV-library, Plex Watchlist, and SQLite state before it
+plans. Schema-v2 exports are read-only compatibility input only during the
+migration and rollback window. Do not call Scrob from the worker or infer a
+destination action from a missing export: `404` means no published generation,
+not an empty desired state.
 
 Only `watchlist-api` publishes TV generations to MongoDB. The worker has no
 MongoDB generation-write path: it reads the backend export and writes only its
@@ -47,25 +64,29 @@ switch true for this release.
 Only the following destination transitions are in scope: exact-TVDB Sonarr
 lookup/add, series and selected-season monitoring, selected-season aired and
 unwatched episode search, and exact Plex Watchlist add/remove. Plex library
-media, Plex episode history, Trakt history, movie state, Android, and Sonarr
+media, Plex episode history, Scrob or Trakt history, movie state, Android, and Sonarr
 file, season, or whole-series removal are prohibited.
 
-# Inspect The Backend Generation
+# Inspect The Backend Generation After Scrob Cutover
 
-Use the host-local sync key without printing it. Sync and integration routes
-require `X-Watchlist-Sync-Key`; browse, status, and exports do not.
+Do not run a TV source sync while the current rollback hold is active. After
+the reviewed Scrob adapter and schema-v3 export are deployed in report-only
+mode, use the host-local sync key without printing it. Sync routes require
+`X-Watchlist-Sync-Key`; browse, status, and exports do not.
 
 ```bash
-curl -fsS -H "X-Watchlist-Sync-Key: $SYNC_KEY" \
-  http://127.0.0.1:5000/api/integrations/trakt/status
 curl -fsS -X POST -H "X-Watchlist-Sync-Key: $SYNC_KEY" \
   http://127.0.0.1:5000/api/sync/tv
 curl -fsS http://127.0.0.1:5000/api/sync/status
 curl -fsS http://127.0.0.1:5000/api/export/tv/sync-state
 ```
 
-Confirm the export has `schemaVersion: "2"` and a
-`destinationSync` object. `destinationSync.capable=false`, a stale generation,
+Confirm the export has `schemaVersion: "3"`, source-neutral Scrob membership
+facts, and a `destinationSync` object. The backend must have collected only
+`GET /lists/{configured-list-id}`, fully paginated
+`GET /history?page=N&page_size=100&type=episode`, and
+`GET /history/next-up?include_hidden=true`; it must not use capped Continue
+Watching. `destinationSync.capable=false`, a stale or raced source fingerprint,
 any duplicate identity, or a collection error is a stop condition. The retained
 `mutationCapable=false` value is expected and is not a reason to change a
 history or cleanup flag.
@@ -75,22 +96,35 @@ are report blockers, not candidates for title/year matching. Plex needs an
 exact TVDB GUID, or an exact TMDB/IMDb GUID verified by the backend as the same
 TVDB show. An unknown or ambiguous Plex row must be reported and preserved.
 
-The worker selects regular seasons only: Season 1 for an unstarted show;
-otherwise Trakt's next-episode season, or the next aired numbered season after
+The worker selects regular seasons only: Season 1 for an unstarted Scrob-list
+show; otherwise Scrob Next Up's season, or the next aired numbered season after
 the latest fully watched season. Its selected season must have its own current
 Poland provider observation. `unknown` and `stale` block a new Sonarr action;
-only `confirmed_unavailable` permits a Sonarr add/monitor/search. Plex
-Watchlist is desired when the selected season is `available` or an exact Plex
-TV-library episode exists, and an exact Plex Watchlist row may be removed only
-when neither fact is true.
+only `confirmed_unavailable` permits a Sonarr add/monitor/search.
 
-# Reversible destination rollout
+For Plex Watchlist, use the approved complete desired-state formula exactly:
 
-Perform each stage only after the previous stage's redacted report has been
-reviewed by a human. Run these commands on the deployment host from the clean,
-exact-SHA checkout. The examples update protected host configuration without
-printing a credential; retain every history and cleanup setting above as
-`false` throughout.
+```text
+desired Plex Watchlist = L union ((W union C) intersect A)
+```
+
+`W` is the dedicated Scrob list, `C` is Scrob Next Up, `L` is the configured
+live Plex TV library, and `A` is any regular season available on a configured
+owned PL provider. Any available regular season is enough for Plex eligibility;
+specials never count. This any-season Plex rule does not change Sonarr's
+selected-season rule. Provider uncertainty preserves an existing exact Plex
+row and blocks a new add. A row outside the complete desired set is removable
+only through the bounded report-first workflow and exact identity checks.
+
+# Reversible destination rollout (Historical)
+
+The prior reversible-destination stages remain historical evidence. Do not
+resume them until Scrob cutover has passed the migration, source-fingerprint,
+schema-v3, report-only, and human-review gates. Then perform each stage only
+after the previous stage's redacted report has been reviewed by a human. Run
+these commands on the deployment host from the clean, exact-SHA checkout. The
+examples update protected host configuration without printing a credential;
+retain every history and cleanup setting above as `false` throughout.
 
 Set the shared Compose variables once for the commands below:
 
@@ -167,13 +201,13 @@ apply enabled only long enough to preserve evidence, return to report-only by
 setting `TV_SYNC_APPLY=false`, and investigate from fresh collection rather
 than replaying an old plan.
 
-# Device Authorization And Key-Ring Recovery
+# Historical Trakt Device Authorization And Key-Ring Recovery
 
-Start device authorization only when the protected status says disconnected,
-`refresh_required`, revoked, or unreadable. Complete the user interaction at
-the returned verification URL before expiry. Never put a device/user code,
-access/refresh token, client secret, protected ciphertext, sync key, Plex
-token, or connection string in a ticket, report, shell history, or ledger.
+This section is retained only for rollback and migration evidence. Do not start
+a Trakt device authorization while the current hold is active. Never put a
+device/user code, access/refresh token, client secret, protected ciphertext,
+sync key, Plex token, or connection string in a ticket, report, shell history,
+or ledger.
 
 ```bash
 curl -fsS -X POST -H "X-Watchlist-Sync-Key: $SYNC_KEY" \
@@ -932,4 +966,6 @@ cleanup, library, or file operation.
 
 - [Export Endpoints](../apis/export_endpoints.md)
 - [TV Sync Read Model](../architecture/tv_sync_read_model.md)
+- [Scrob TV Source Replacement](../superpowers/specs/2026-08-05-scrob-tv-source-replacement-design.md)
+- [Scrob TV Source Implementation Plan](../superpowers/plans/2026-08-05-scrob-tv-source-replacement.md)
 - [Homelab CD](homelab_cd.md)

@@ -1,20 +1,31 @@
 ---
 type: Integration
-title: Trakt
-description: Server-side TV watchlist and watched-progress source using protected OAuth device authorization.
+title: Trakt (Historical)
+description: Historical server-side TV source and OAuth integration retained only for migration and rollback evidence.
 tags:
   - trakt
   - tv
   - oauth
-timestamp: 2026-07-19T00:00:00Z
-version: 1.0.0
+timestamp: 2026-08-05T00:00:00Z
+version: 1.1.0
 ---
 
-# Purpose And Ownership
+# Historical runtime integration
 
-Trakt is the Phase 1 authority for TV watchlist membership, watched progress,
-episode/season schedules, and show status. Only the backend calls Trakt. No
-client, worker, CI job, or exported DTO receives a Trakt secret or token.
+Trakt was the Phase 1 authority for TV watchlist membership, watched progress,
+episode/season schedules, and show status. It is not an approved runtime
+dependency after the 2026-08-05 Scrob source-replacement decision. The OAuth,
+API, connection, and rate-limit material below is historical implementation
+and rollback evidence; it must not authorize a new Trakt call, OAuth flow, or
+deployment attempt. Retain it, the protected `trakt_connections` collection,
+and schema-v2 generations only through the Scrob migration and rollback window.
+
+Scrob is the runtime TV source. See the approved [Scrob TV source replacement
+design](../superpowers/specs/2026-08-05-scrob-tv-source-replacement-design.md)
+and its [implementation
+plan](../superpowers/plans/2026-08-05-scrob-tv-source-replacement.md).
+
+# Historical Connection Lifecycle
 
 # Connection Lifecycle
 
@@ -40,7 +51,7 @@ the connection only with the original key-ring and application name. An
 unreadable connection is recovered by reconnecting; do not delete the old
 key-ring, because doing so also prevents recovery of other protected state.
 
-# Complete Reads
+# Historical Complete Reads
 
 The client reads `last_activities`, the entire show watchlist, watched show
 progress, detailed per-show progress, full season schedules (including S00
@@ -75,4 +86,5 @@ the old generation in place.
 - [TV Sync Read Model](../architecture/tv_sync_read_model.md)
 - [Backend API](../apis/backend_api.md)
 - [TV Sync Operations](../runbooks/tv_sync_operations.md)
+- [Scrob TV Source Replacement](../superpowers/specs/2026-08-05-scrob-tv-source-replacement-design.md)
 - [Trakt OAuth documentation](https://docs.trakt.tv/docs/authentication-oauth)

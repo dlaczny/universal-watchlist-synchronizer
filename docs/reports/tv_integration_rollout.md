@@ -1,25 +1,38 @@
 ---
 type: Report
 title: TV Integration Rollout
-description: Cumulative evidence ledger for the TV read model and staged reversible destination rollout.
+description: Cumulative evidence ledger for the historical Trakt release and the approved Scrob source-replacement rollout.
 tags:
   - report
   - tv
   - rollout
-timestamp: 2026-07-29T00:00:00Z
-version: 1.2.0
+timestamp: 2026-08-05T00:00:00Z
+version: 1.3.0
 ---
 
-# Current Status
+# Current Status: Scrob Cutover Hold
 
-The schema-v2 reversible destination release is deployed and operating in
-production at commit `57f23f0805dcd0e98703e39bfb9cd57e84641192`. The worker
-performs scheduled Trakt-backed TV reconciliation for Sonarr and the Plex
-Watchlist. Existing Sonarr rows retain `manual` ownership; worker-created rows
-retain `worker` ownership. TV cleanup, terminal deletion, no-recycle-bin
-deletion, and Trakt-history writes remain disabled.
+The approved [Scrob source-replacement
+design](../superpowers/specs/2026-08-05-scrob-tv-source-replacement-design.md)
+and [implementation
+plan](../superpowers/plans/2026-08-05-scrob-tv-source-replacement.md) replace
+Trakt as the runtime TV-source direction. Production is in a rollback hold:
+make no new Trakt read, OAuth, API, or rollout attempt, keep destination apply
+disabled, and preserve the prior API/worker release, retained schema-v2
+generation, `trakt_connections` collection, Mongo backup, worker SQLite, and
+redacted evidence until the Scrob migration and rollback window close.
 
-# 2026-07-29 Reversible Destination Rollout
+Scrob is source-only. Its direct Sonarr/Radarr integrations and Plex Watchlist
+push remain disabled; the worker is the sole Sonarr and Plex Watchlist writer.
+TV cleanup, terminal deletion, no-recycle-bin deletion, Plex-library mutation,
+and history writes remain disabled.
+
+# Historical 2026-07-29 Reversible Destination Evidence
+
+The following evidence records the historical schema-v2 Trakt-backed release
+at commit `57f23f0805dcd0e98703e39bfb9cd57e84641192`. It is retained for
+migration reconciliation and rollback, not as authorization to resume the
+Trakt runtime.
 
 The production host reported the following redacted evidence. No protected
 credential, raw upstream body, or personal watch-history payload was retained.

@@ -1,46 +1,60 @@
 ---
 type: Architecture
 title: TV Sync Read Model
-description: Trakt-backed TV generations, per-season Polish provider observations, and the schema-v2 reversible destination contract.
+description: Scrob-sourced TV generations, per-season Polish provider observations, and the source-neutral destination contract.
 tags:
   - tv
-  - trakt
+  - scrob
   - mongodb
   - read-model
-timestamp: 2026-07-31T00:00:00Z
-version: 1.2.0
+timestamp: 2026-08-05T00:00:00Z
+version: 1.3.0
 ---
 
 # Source And Publication Boundary
 
-The backend-owned TV read model remains non-destructive. Trakt supplies TV
-watchlist membership, watched progress, episode schedules, and show status;
-TMDB supplies exact-ID metadata and Poland (`PL`) provider observations for
-the show and each regular season. MongoDB stores the protected Trakt connection,
-bounded immutable TV generations, and a pointer to the current published
-generation. Clients and the worker read that published generation only.
+The backend-owned TV read model remains non-destructive. Scrob is the runtime TV source.
+Its configured dedicated list supplies membership, its completed
+episode history supplies watched progress, and its Next Up result supplies
+active-show progress. TMDB supplies schedules, exact-ID metadata, and Poland
+(`PL`) provider observations for each regular season. MongoDB stores bounded
+immutable TV generations and a pointer to the current published generation.
+Clients and the worker read that published generation only.
+
+The backend authenticates to Scrob with `X-Api-Key` and reads only these source
+routes: `GET /lists/{configured-list-id}`, fully paginated
+`GET /history?page=N&page_size=100&type=episode`, and
+`GET /history/next-up?include_hidden=true`. It must not use capped
+`GET /history/continue-watching`. The configured list must belong to the API
+key user; non-series items are ignored. A missing or unauthorized list,
+malformed payload, duplicate or nonpositive identity, history page/count drift,
+or incomplete Next Up result rejects the candidate.
 
 The legacy `mutationCapable=false` field remains false for compatibility; it is
-not a destination permission or a cleanup permission. Schema version 2 adds a
-separate `destinationSync` envelope for the reversible TV worker. Its `capable`
-value is true only for a valid, published generation with no manifest validation
-failures. Stable envelope blockers are `tv_generation_not_valid`,
-`tv_generation_unpublished`, and `tv_generation_validation_failed`.
+not a destination permission or a cleanup permission. Schema-v2 generations
+and their `destinationSync` envelope remain immutable and readable only during
+the migration and rollback compatibility window. Schema-v3 publishes
+source-neutral `scrobWatchlist` and `scrobNextUp` membership facts. Its
+destination capability is true only for a valid, published generation with no
+manifest validation failures. Stable envelope blockers remain
+`tv_generation_not_valid`, `tv_generation_unpublished`, and
+`tv_generation_validation_failed`.
 
-Plex episode history, Trakt history writes, Plex library mutation, and Sonarr
-file/season/series removal remain prohibited. Internal TV generation retention
-is a storage-lifecycle boundary only: it grants no destination, history, or
-cleanup permission and changes none of those switches. Destination collection
-is disabled by default; a real destination write additionally needs both the
-host apply gate and a per-run `--apply` request.
+Plex episode history, Scrob and Trakt history writes, Plex library mutation,
+and Sonarr file/season/series removal remain prohibited. Scrob destination
+writes are prohibited. Internal TV generation retention is a storage-lifecycle
+boundary only: it grants no destination, history, or cleanup permission and
+changes none of those switches. Destination collection is disabled by default;
+a real worker destination write additionally needs both the host apply gate and
+a per-run `--apply` request.
 
 # Publication Flow
 
 ```text
 current published generation validation
   -> mandatory generation retention
-  -> Trakt watchlist + watched progress + prior generation
-  -> detailed schedules and exact-ID TMDB enrichment
+  -> Scrob list + paginated history + Next Up + prior generation
+  -> TMDB schedules and exact-ID enrichment
   -> lifecycle reduction and validation
   -> staged MongoDB generation
   -> immutable manifest published last
@@ -50,25 +64,25 @@ current published generation validation
 
 The TV coordinator lease covers both retention passes and publication. The
 mandatory pass runs after the repository has loaded and validated the current
-published generation, but before token acquisition, Trakt or TMDB source
-collection, or staging. Failure therefore publishes and stages nothing. After
+published generation, but before Scrob or TMDB source collection, or staging.
+Failure therefore publishes and stages nothing. After
 durable publication, a best-effort pass reclaims the generation that may have
 just crossed a bound; its failure or cancellation is deferred and cannot turn
 the successful publication into a failed result. The next sync retries
 retention in its mandatory pre-stage pass.
 
-The source catalog is the union of current Trakt watchlist membership, watched
-progress, and rows retained by the previous generation. A source, identity,
-schedule, pagination, or activity-cursor failure stages and publishes nothing;
-the previous published pointer remains readable. The Trakt activity cursor is
-read before and after a full collection while a single per-account coordinator
-lease is held. A change during collection rejects the candidate rather than
-publishing a mixed snapshot.
+The source catalog is the union of the configured Scrob-list membership,
+completed regular-episode history, Scrob Next Up, and rows retained by the
+previous generation. Before and after full collection, the adapter compares
+the list ID, `updated_at`, item count, membership hash, history total/newest
+event, and Next Up identity hash. Any source-head difference is a source race:
+the candidate is rejected instead of publishing a mixed snapshot. Any source,
+identity, schedule, pagination, or fingerprint failure stages and publishes
+nothing; the previous published pointer remains readable.
 
-`TvSyncHostedService` polls activity every five minutes. It performs a full
-generation when no generation exists, when the six-hour full-sync interval is
-due, or when the activity cursor changed; it does not synthesize generations
-while the connection is disconnected, revoked, or requires refresh.
+The hosted service polls the Scrob source fingerprint every five minutes and
+runs a scheduled full generation every six hours. A changed fingerprint may
+request a full generation; an unchanged poll does not publish a duplicate.
 
 # Generation Retention
 
@@ -121,19 +135,31 @@ Sonarr, Plex Watchlist, Plex TV-library, and SQLite ownership state before it
 plans or applies anything. The worker considers regular numbered seasons only:
 
 - An unstarted show selects Season 1.
-- Otherwise it selects Trakt's `nextEpisode` season, or the next numbered
+- Otherwise it selects Scrob Next Up's season, or the next numbered
   season after the latest fully watched season if that season already has an
   aired episode.
 - If no selected season exists, an existing Sonarr series is retained as-is;
   no unknown future season is added or searched.
 
-The selected season's own PL observation is authoritative. Only a selected
-season confirmed unavailable permits Sonarr add, selected-season monitor, and
-aired/unwatched episode search. `unknown` and `stale` are not proof of
-unavailability and block a new Sonarr action. A selected season confirmed
-available, or at least one exactly identified episode in the configured Plex
-TV library, makes its show desired on Plex Watchlist. When neither fact is
-true, the worker can remove only an exactly identified Plex Watchlist row.
+The selected season's own PL observation is authoritative for Sonarr. Only a
+selected season confirmed unavailable permits Sonarr add, selected-season
+monitor, and aired/unwatched episode search. `unknown` and `stale` are not
+proof of unavailability and block new Sonarr work.
+
+For Plex Watchlist, the worker applies the complete exact-identity formula:
+
+```text
+desired Plex Watchlist = L union ((W union C) intersect A)
+```
+
+`W` is the configured Scrob list, `C` is Scrob Next Up, `L` is the live Plex TV
+library, and `A` means that any regular season is available on a configured
+owned PL provider. Any available regular season is sufficient for Plex;
+specials never count. This any-season Plex rule never changes Sonarr's
+independently selected-season rule. Provider uncertainty preserves an existing
+exact Plex Watchlist row and blocks a new add. When the complete desired state
+excludes a show, the worker can remove only an exactly identified Plex row
+through the existing bounded report-first workflow.
 
 An existing exact-TVDB Sonarr row is an adoption candidate, not automatically
 worker-owned. After a report review, a separately armed adoption run records
@@ -147,16 +173,18 @@ generation. `collection=all` includes movies plus active TV rows only;
 `collection=tv` defaults to active and accepts the TV lifecycle filters
 documented in [Backend API](../apis/backend_api.md).
 
-`GET /api/export/tv/sync-state` is schema version 2 and is still read-only: it
-is an immutable input to a worker plan, never a Sonarr command stream. The
-worker rejects an incapable, stale, malformed, duplicate, or credential-shaped
-payload and reports without destination writes. It records each successful
-reversible action immediately, then re-collects live state on a later run
-rather than replaying an old plan.
+`GET /api/export/tv/sync-state` is source-neutral schema version 3. Schema-v2
+exports remain read-only and supported only for the compatibility window. No
+export is a Sonarr command stream. The worker rejects an incapable, stale,
+malformed, duplicate, raced, or credential-shaped payload and reports without
+destination writes. It records each successful reversible action immediately,
+then re-collects live state on a later run rather than replaying an old plan.
 
 # Links
 
-- [Trakt Integration](../integrations/trakt.md)
+- [Scrob TV Source Replacement](../superpowers/specs/2026-08-05-scrob-tv-source-replacement-design.md)
+- [Scrob TV Source Implementation Plan](../superpowers/plans/2026-08-05-scrob-tv-source-replacement.md)
+- [Trakt Integration (Historical)](../integrations/trakt.md)
 - [TV Show](../data_models/tv_show.md)
 - [TV Sync Operations](../runbooks/tv_sync_operations.md)
 - [TV Integration Rollout](../reports/tv_integration_rollout.md)
