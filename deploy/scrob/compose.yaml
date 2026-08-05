@@ -1,0 +1,45 @@
+name: watchlist-scrob
+
+services:
+  scrob:
+    image: ghcr.io/ellite/scrob:1.52.1-omnibus@sha256:9c62a92d2952ff53445f9b95c785d9ecb9dd628698f4398667359129d9eeb0dd
+    container_name: watchlist-scrob
+    restart: unless-stopped
+    init: true
+    env_file:
+      - ${SCROB_ENV_FILE:-/opt/watchlist-prod/scrob/scrob.env}
+    environment:
+      ENABLE_REGISTRATIONS: "false"
+      TZ: Europe/Warsaw
+    ports:
+      - "192.168.50.163:7330:7330"
+    volumes:
+      - scrob_app_data:/app/backend/data
+      - scrob_postgres_data:/app/postgres/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen("http://127.0.0.1:7331/health", timeout=5).read();
+          urllib.request.urlopen("http://127.0.0.1:7330", timeout=5).read()
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    cpus: "1.0"
+    mem_limit: "1200m"
+    stop_grace_period: 60s
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  scrob_app_data:
+  scrob_postgres_data:

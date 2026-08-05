@@ -9,7 +9,7 @@ tags:
   - plex
   - operations
 timestamp: 2026-08-05T00:00:00Z
-version: 1.4.0
+version: 1.5.0
 ---
 
 # Safety Boundary
@@ -72,6 +72,105 @@ Trakt history writes, movie state, Android, and Sonarr file, season, or
 whole-series removal are prohibited. Scrob's configured read-only Plex
 completed-watch-history pull is approved and required for automatic progress
 after cutover; it is not a backend or worker Plex-history operation.
+
+# Prepare The Independently Managed Scrob Service
+
+These commands package the approved target; they do not authorize running it
+while the current rollback hold is active. Scrob has its own Compose project,
+environment file, container, app-data volume, and PostgreSQL volume. None is
+part of `deploy/production/compose.yaml`, so Scrob lifecycle operations must
+not recreate, stop, or remove the API or worker.
+
+The approved image is the multi-architecture OCI index for
+`ghcr.io/ellite/scrob:1.52.1-omnibus`, pinned as:
+
+```text
+ghcr.io/ellite/scrob:1.52.1-omnibus@sha256:9c62a92d2952ff53445f9b95c785d9ecb9dd628698f4398667359129d9eeb0dd
+```
+
+`scripts/resolve-scrob-image.sh` accepts only `1.52.1-omnibus` and prints the
+immutable reference. A different output blocks release review. The service
+binds only `192.168.50.163:7330`, caps itself at one CPU and 1200 MiB, keeps
+registrations disabled explicitly, and persists `/app/backend/data` separately
+from `/app/postgres/data`. The first user can still register under Scrob's
+bootstrap rule; account, list, and API-key bootstrap belongs to the later
+cutover task.
+
+Create `/opt/watchlist-prod/scrob/scrob.env` from the example without printing
+its values. Generate `SECRET_KEY` with `openssl rand -hex 32`, keep the file
+outside Git, and require exact mode `0600`. The only accepted keys are that
+64-character lowercase hexadecimal `SECRET_KEY`, numeric `PUID`, and numeric
+`PGID`; any extra key fails closed:
+
+```bash
+install -d -m 0700 /opt/watchlist-prod/scrob
+install -m 0600 deploy/scrob/scrob.env.example \
+  /opt/watchlist-prod/scrob/scrob.env
+chmod 0600 /opt/watchlist-prod/scrob/scrob.env
+```
+
+The later approved dark-deploy stage runs:
+
+```bash
+cd /opt/watchlist-prod/repository
+scripts/deploy-scrob.sh
+```
+
+The deployer validates the independent Compose file before starting anything
+and records only numeric resource observations and health hashes. Its
+conservative gates require at least one CPU, at least 1800 MiB total memory,
+at least 1024 MiB available memory, memory pressure `some avg10` no greater
+than `1.00`, at least 4096 MiB free disk, and a healthy local API at
+`http://127.0.0.1:5000/healthz`. It checks the available-memory, memory
+pressure, disk, and exact API-health body again after Scrob becomes healthy.
+Any failed gate stops only Scrob and leaves both Scrob volumes intact and
+dark. It never invokes the API/worker Compose project. Do not weaken the API
+health comparison or a resource threshold to force the one-CPU, two-GiB host
+through this gate. Deploy, backup, and restore verification take the same
+`/opt/watchlist-prod/scrob.lock`, so no operation can recreate or restart
+Scrob while another operation has quiesced its writers.
+
+## Back Up Scrob
+
+After a healthy approved Scrob deployment, create one restricted backup:
+
+```bash
+cd /opt/watchlist-prod/repository
+scripts/backup-scrob.sh
+```
+
+The script stops the Scrob backend and frontend under Supervisor while keeping
+the embedded PostgreSQL process available, captures exact aggregate table and
+row counts, writes a custom-format `pg_dump`, and archives the app-data volume.
+A trap always attempts to restart the backend and frontend and requires Scrob
+health before success. Output is limited to protected artifact paths,
+SHA-256 checksums, byte sizes, and redacted aggregate counts. Preserve the
+entire mode-`0700` backup directory; do not copy individual files without its
+mode-`0600` manifest.
+
+## Verify A Scrob Restore
+
+Verify a backup without touching either production volume:
+
+```bash
+cd /opt/watchlist-prod/repository
+scripts/restore-scrob-backup.sh \
+  /opt/watchlist-prod/backups/scrob/<backup-id>
+```
+
+The restore verifier checks checksums, sizes, archive paths, and the protected
+environment-file mode before it creates resources. It restores into uniquely
+named, labeled temporary volumes on a uniquely named, labeled Docker
+`--internal` network, publishes the temporary UI only through a Docker-assigned
+`127.0.0.1` port, and starts the exact pinned image. The internal network has
+no external route, so restored provider credentials or schedules cannot reach
+LAN or Internet services. Health, exact aggregate database counts, and the
+app-file count must match the backup. Cleanup validates the exact
+`watchlist-scrob-restore-...` names, internal-network state, and labels before
+removing only those temporary resources. A label or name mismatch preserves
+the resource and fails closed; production volumes are never restore targets.
+Restoring into production requires a separate supervised incident procedure
+and explicit authorization.
 
 # Inspect The Backend Generation After Scrob Cutover
 
