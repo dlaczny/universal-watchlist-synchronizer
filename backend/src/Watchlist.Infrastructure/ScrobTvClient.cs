@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Watchlist.Application;
@@ -32,7 +30,7 @@ public sealed class ScrobTvClient(
         EnsureConfiguredListId(listId, configuredOptions);
         using HttpClient httpClient = CreateHttpClient(configuredOptions);
 
-        ScrobListRead list = await ReadListAsync(
+        ScrobWatchlistRead list = await ReadListAsync(
             httpClient,
             listId,
             configuredOptions,
@@ -48,17 +46,14 @@ public sealed class ScrobTvClient(
             configuredOptions,
             cancellationToken).ConfigureAwait(false);
 
-        return new ScrobTvSourceFingerprint(
-            list.ListId,
-            list.UpdatedAt,
-            list.ItemCount,
-            HashWatchlist(list.Shows),
+        return ScrobTvSourceFingerprintBuilder.Build(
+            list,
             history.TotalResults,
             history.Items.FirstOrDefault(),
-            HashNextUp(nextUp));
+            nextUp);
     }
 
-    public async Task<IReadOnlyList<ScrobWatchlistShow>> GetWatchlistAsync(
+    public async Task<ScrobWatchlistRead> GetWatchlistAsync(
         int listId,
         CancellationToken cancellationToken)
     {
@@ -66,12 +61,12 @@ public sealed class ScrobTvClient(
         ScrobOptions configuredOptions = options.Value;
         EnsureConfiguredListId(listId, configuredOptions);
         using HttpClient httpClient = CreateHttpClient(configuredOptions);
-        ScrobListRead list = await ReadListAsync(
+        ScrobWatchlistRead list = await ReadListAsync(
             httpClient,
             listId,
             configuredOptions,
             cancellationToken).ConfigureAwait(false);
-        return list.Shows;
+        return list;
     }
 
     public async Task<ScrobHistoryPage> GetCompletedHistoryPageAsync(
@@ -107,7 +102,7 @@ public sealed class ScrobTvClient(
             cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<ScrobListRead> ReadListAsync(
+    private static async Task<ScrobWatchlistRead> ReadListAsync(
         HttpClient httpClient,
         int listId,
         ScrobOptions configuredOptions,
@@ -167,7 +162,9 @@ public sealed class ScrobTvClient(
 
             JsonElement media = RequireObject(ReadRequiredProperty(item, "media"));
             string mediaType = ReadRequiredString(media, "type");
-            if (string.Equals(mediaType, "movie", StringComparison.Ordinal))
+            if (string.Equals(mediaType, "movie", StringComparison.Ordinal)
+                || string.Equals(mediaType, "episode", StringComparison.Ordinal)
+                || string.Equals(mediaType, "person", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -189,7 +186,7 @@ public sealed class ScrobTvClient(
         ScrobWatchlistShow[] orderedShows = shows
             .OrderBy(show => show.TmdbId)
             .ToArray();
-        return new ScrobListRead(
+        return new ScrobWatchlistRead(
             responseListId,
             updatedAt,
             itemCount,
@@ -479,34 +476,6 @@ public sealed class ScrobTvClient(
         return httpClient;
     }
 
-    private static string HashWatchlist(IReadOnlyList<ScrobWatchlistShow> shows)
-    {
-        IEnumerable<string> canonicalRows = shows
-            .OrderBy(show => show.TmdbId)
-            .Select(show => show.TmdbId.ToString(CultureInfo.InvariantCulture));
-        return HashCanonicalRows(canonicalRows);
-    }
-
-    private static string HashNextUp(IReadOnlyList<ScrobNextUpShow> shows)
-    {
-        IEnumerable<string> canonicalRows = shows
-            .OrderBy(show => show.TmdbId)
-            .ThenBy(show => show.SeasonNumber)
-            .ThenBy(show => show.EpisodeNumber)
-            .Select(show => string.Create(
-                CultureInfo.InvariantCulture,
-                $"{show.TmdbId}:{show.TmdbEpisodeId}:{show.SeasonNumber}:{show.EpisodeNumber}"));
-        return HashCanonicalRows(canonicalRows);
-    }
-
-    private static string HashCanonicalRows(IEnumerable<string> rows)
-    {
-        string canonical = string.Join('\n', rows);
-        byte[] bytes = Encoding.UTF8.GetBytes(canonical);
-        byte[] hash = SHA256.HashData(bytes);
-        return Convert.ToHexStringLower(hash);
-    }
-
     private static JsonElement RequireObject(JsonElement element)
     {
         if (element.ValueKind != JsonValueKind.Object)
@@ -651,9 +620,4 @@ public sealed class ScrobTvClient(
         }
     }
 
-    private sealed record ScrobListRead(
-        int ListId,
-        DateTimeOffset UpdatedAt,
-        int ItemCount,
-        IReadOnlyList<ScrobWatchlistShow> Shows);
 }

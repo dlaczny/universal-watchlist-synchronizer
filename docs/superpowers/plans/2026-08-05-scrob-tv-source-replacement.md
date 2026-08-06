@@ -684,6 +684,10 @@ client, access-token provider, token protector, and operation coordinator from
 runtime dependency injection. Remove Trakt and data-protection environment
 requirements after verifying the key ring protects no other feature.
 
+Activate `ValidateOnStart` for `ScrobOptions` in this task, after the production
+Scrob configuration is present. Task 3 intentionally keeps validation lazy so
+the held Trakt runtime can still start without Scrob settings.
+
 Keep the `trakt_connections` collection and legacy code required to read v2
 state through the rollback window. Do not automatically drop the collection.
 

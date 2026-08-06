@@ -170,12 +170,20 @@ public static class DependencyInjection
         });
         services.AddSingleton<ITraktTvClient, TraktTvClient>();
         services.AddHttpClient(ScrobTvClient.HttpClientName, (serviceProvider, httpClient) =>
-        {
-            ScrobOptions options = serviceProvider.GetRequiredService<IOptions<ScrobOptions>>().Value;
-            httpClient.BaseAddress = new Uri(options.BaseUrl);
-            httpClient.Timeout = options.HttpTimeout;
-            httpClient.MaxResponseContentBufferSize = options.MaximumResponseBytes;
-        });
+            {
+                ScrobOptions options = serviceProvider
+                    .GetRequiredService<IOptions<ScrobOptions>>()
+                    .Value;
+                httpClient.BaseAddress = new Uri(options.BaseUrl);
+                httpClient.Timeout = options.HttpTimeout;
+                httpClient.MaxResponseContentBufferSize = options.MaximumResponseBytes;
+            })
+            .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseProxy = false,
+                UseCookies = false
+            });
         services.AddSingleton<IScrobTvClient, ScrobTvClient>();
         services.AddSingleton<ScrobTvSourceCollector>();
         services.AddSingleton<TraktConnectionService>(serviceProvider =>

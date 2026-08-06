@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
@@ -26,16 +27,52 @@ public sealed class ScrobTvClientTests
         TrackingScrobHttpClientFactory factory = new(handler);
         ScrobTvClient client = CreateClient(factory);
 
-        IReadOnlyList<ScrobWatchlistShow> shows = await client.GetWatchlistAsync(
+        ScrobWatchlistRead watchlist = await client.GetWatchlistAsync(
             ListId,
             CancellationToken.None);
 
-        shows.Should().Equal(new ScrobWatchlistShow(123));
+        watchlist.ListId.Should().Be(ListId);
+        watchlist.UpdatedAt.Should().Be(
+            new DateTimeOffset(2026, 8, 5, 20, 0, 0, TimeSpan.Zero));
+        watchlist.ItemCount.Should().Be(2);
+        watchlist.Shows.Should().Equal(new ScrobWatchlistShow(123));
         RecordedScrobRequest request = handler.Requests.Should().ContainSingle().Subject;
         request.Method.Should().Be(HttpMethod.Get);
         request.PathAndQuery.Should().Be("/lists/42");
         request.ApiKey.Should().Be(ApiKey);
         request.Authorization.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GetWatchlistAsync_AllRecognizedNonSeriesTypes_AreIgnored()
+    {
+        RecordingScrobHandler handler = new(_ => JsonResponse(PrivateListWithMediaTypesJson(
+            (123, "series"),
+            (456, "movie"),
+            (789, "episode"),
+            (987, "person"))));
+        ScrobTvClient client = CreateClient(new TrackingScrobHttpClientFactory(handler));
+
+        ScrobWatchlistRead watchlist = await client.GetWatchlistAsync(
+            ListId,
+            CancellationToken.None);
+
+        watchlist.ItemCount.Should().Be(4);
+        watchlist.Shows.Should().Equal(new ScrobWatchlistShow(123));
+    }
+
+    [Fact]
+    public async Task GetWatchlistAsync_UnknownMediaType_RejectsResponse()
+    {
+        RecordingScrobHandler handler = new(_ => JsonResponse(
+            PrivateListWithMediaTypesJson((123, "collection"))));
+        ScrobTvClient client = CreateClient(new TrackingScrobHttpClientFactory(handler));
+
+        Func<Task> action = async () => await client.GetWatchlistAsync(
+            ListId,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<ScrobSourceMalformedException>();
     }
 
     [Theory]
@@ -547,6 +584,80 @@ public sealed class ScrobTvClientTests
         options.ShouldRedactHeaderValue("Accept").Should().BeTrue();
     }
 
+    [Fact]
+    public void AddWatchlistInfrastructure_ScrobPrimaryHandlerDisablesAmbientForwarding()
+    {
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(ValidScrobConfiguration())
+            .Build();
+        ServiceCollection services = new();
+        services.AddWatchlistInfrastructure(configuration);
+        using ServiceProvider provider = services.BuildServiceProvider();
+
+        HttpMessageHandler handler = provider
+            .GetRequiredService<IHttpMessageHandlerFactory>()
+            .CreateHandler(ScrobTvClient.HttpClientName);
+        while (handler is DelegatingHandler delegatingHandler)
+        {
+            handler = delegatingHandler.InnerHandler!;
+        }
+
+        SocketsHttpHandler primaryHandler = handler.Should()
+            .BeOfType<SocketsHttpHandler>()
+            .Subject;
+        primaryHandler.AllowAutoRedirect.Should().BeFalse();
+        primaryHandler.UseProxy.Should().BeFalse();
+        primaryHandler.UseCookies.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task GetWatchlistAsync_Redirect_DoesNotFollowOrForwardApiKey()
+    {
+        using TcpListener sourceListener = new(IPAddress.Loopback, 0);
+        using TcpListener redirectTargetListener = new(IPAddress.Loopback, 0);
+        sourceListener.Start();
+        redirectTargetListener.Start();
+        int sourcePort = ((IPEndPoint)sourceListener.LocalEndpoint).Port;
+        int redirectTargetPort = ((IPEndPoint)redirectTargetListener.LocalEndpoint).Port;
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
+        Task<string> sourceRequest = ServeSingleRequestAsync(
+            sourceListener,
+            HttpStatusCode.Found,
+            $"Location: http://127.0.0.1:{redirectTargetPort}/redirect-target\r\n",
+            timeout.Token);
+        Task<string> redirectTargetRequest = ServeSingleRequestAsync(
+            redirectTargetListener,
+            HttpStatusCode.OK,
+            "Content-Type: application/json\r\n",
+            timeout.Token,
+            "{}");
+
+        Dictionary<string, string?> settings = ValidScrobConfiguration();
+        settings["Scrob:BaseUrl"] = $"http://127.0.0.1:{sourcePort}";
+        settings["Scrob:AllowPrivateLanHttp"] = "true";
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(settings)
+            .Build();
+        ServiceCollection services = new();
+        services.AddWatchlistInfrastructure(configuration);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        IScrobTvClient client = provider.GetRequiredService<IScrobTvClient>();
+
+        Func<Task> action = async () => await client.GetWatchlistAsync(
+            ListId,
+            timeout.Token);
+
+        await action.Should().ThrowAsync<ScrobSourceUnavailableException>();
+        (await sourceRequest).Should().Contain($"X-Api-Key: {ApiKey}");
+        Task completed = await Task.WhenAny(
+            redirectTargetRequest,
+            Task.Delay(TimeSpan.FromMilliseconds(250), timeout.Token));
+        completed.Should().NotBeSameAs(redirectTargetRequest);
+        timeout.Cancel();
+        Func<Task> waitForRedirectTarget = async () => await redirectTargetRequest;
+        await waitForRedirectTarget.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     public static TheoryData<string> MalformedListResponses => new()
     {
         PublicListJson(ListId, [123]),
@@ -563,7 +674,9 @@ public sealed class ScrobTvClientTests
         PrivateListJson(ListId, [123], [])
             .Replace("\"is_owner\": true", "\"is_owner\": false"),
         PrivateListWithoutItemListIdJson(ListId),
-        PrivateListWithMismatchedMovieItemListIdJson(ListId, 99)
+        PrivateListWithMismatchedMediaItemListIdJson(ListId, 99, "movie"),
+        PrivateListWithMismatchedMediaItemListIdJson(ListId, 99, "episode"),
+        PrivateListWithMismatchedMediaItemListIdJson(ListId, 99, "person")
     };
 
     private static void AssertRedacted(ScrobSourceMalformedException exception)
@@ -636,6 +749,33 @@ public sealed class ScrobTvClientTests
             """;
     }
 
+    private static string PrivateListWithMediaTypesJson(
+        params (int TmdbId, string MediaType)[] mediaItems)
+    {
+        string items = string.Join(
+            ",",
+            mediaItems.Select((item, index) => ListItemJson(
+                index + 1,
+                ListId,
+                item.TmdbId,
+                item.MediaType,
+                "Private media title")));
+        return $$"""
+            {
+              "id": {{ListId}},
+              "name": "TV Watchlist",
+              "description": null,
+              "privacy_level": "private",
+              "item_count": {{mediaItems.Length}},
+              "created_at": "2026-08-01T10:00:00",
+              "updated_at": "2026-08-05T20:00:00",
+              "preview_posters": [],
+              "items": [{{items}}],
+              "is_owner": true
+            }
+            """;
+    }
+
     private static string PublicListJson(int listId, IReadOnlyList<int> seriesIds)
     {
         return PrivateListJson(listId, seriesIds, [])
@@ -673,11 +813,12 @@ public sealed class ScrobTvClientTests
             .Replace($"\"list_id\": {listId},", string.Empty);
     }
 
-    private static string PrivateListWithMismatchedMovieItemListIdJson(
+    private static string PrivateListWithMismatchedMediaItemListIdJson(
         int listId,
-        int itemListId)
+        int itemListId,
+        string mediaType)
     {
-        return PrivateListJson(listId, [], [456])
+        return PrivateListWithMediaTypesJson((456, mediaType))
             .Replace($"\"list_id\": {listId},", $"\"list_id\": {itemListId},");
     }
 
@@ -823,6 +964,30 @@ public sealed class ScrobTvClientTests
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json")
         };
+    }
+
+    private static async Task<string> ServeSingleRequestAsync(
+        TcpListener listener,
+        HttpStatusCode statusCode,
+        string headers,
+        CancellationToken cancellationToken,
+        string body = "")
+    {
+        using TcpClient client = await listener.AcceptTcpClientAsync(cancellationToken);
+        await using NetworkStream stream = client.GetStream();
+        byte[] requestBuffer = new byte[8 * 1024];
+        int requestLength = await stream.ReadAsync(requestBuffer, cancellationToken);
+        string request = Encoding.ASCII.GetString(requestBuffer, 0, requestLength);
+        byte[] bodyBytes = Encoding.UTF8.GetBytes(body);
+        string responseHead =
+            $"HTTP/1.1 {(int)statusCode} {statusCode}\r\n"
+            + headers
+            + $"Content-Length: {bodyBytes.Length}\r\n"
+            + "Connection: close\r\n\r\n";
+        byte[] responseHeadBytes = Encoding.ASCII.GetBytes(responseHead);
+        await stream.WriteAsync(responseHeadBytes, cancellationToken);
+        await stream.WriteAsync(bodyBytes, cancellationToken);
+        return request;
     }
 
     private sealed class RecordingScrobHandler(

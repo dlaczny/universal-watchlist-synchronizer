@@ -17,7 +17,7 @@ public sealed class ScrobTvSourceCollectorTests
             .Select(sourceEventId => HistoryEvent(sourceEventId, 700, 1, 1, watchedAt))
             .ToArray();
         StubScrobTvClient client = new(
-            fingerprints: [Fingerprint("a"), Fingerprint("a")],
+            fingerprints: null,
             watchlist: [new ScrobWatchlistShow(700), new ScrobWatchlistShow(701)],
             historyPages:
             [
@@ -36,7 +36,7 @@ public sealed class ScrobTvSourceCollectorTests
             ListId,
             CancellationToken.None);
 
-        snapshot.Fingerprint.Should().Be(Fingerprint("a"));
+        snapshot.Fingerprint.Should().Be(client.MiddleFingerprint);
         snapshot.Watchlist.Should().Equal(
             new ScrobWatchlistShow(700),
             new ScrobWatchlistShow(701));
@@ -198,7 +198,7 @@ public sealed class ScrobTvSourceCollectorTests
             .Select(sourceEventId => HistoryEvent(sourceEventId, 700, 1, 1, null))
             .ToArray();
         StubScrobTvClient client = new(
-            fingerprints: [Fingerprint("a"), Fingerprint("a")],
+            fingerprints: null,
             watchlist: [new ScrobWatchlistShow(700)],
             historyPages:
             [
@@ -231,7 +231,7 @@ public sealed class ScrobTvSourceCollectorTests
             .Select(sourceEventId => HistoryEvent(sourceEventId, 700, 1, 1, null))
             .ToArray();
         StubScrobTvClient client = new(
-            fingerprints: [Fingerprint("a"), Fingerprint("a")],
+            fingerprints: null,
             watchlist: [new ScrobWatchlistShow(700), new ScrobWatchlistShow(701)],
             historyPages:
             [
@@ -257,7 +257,7 @@ public sealed class ScrobTvSourceCollectorTests
     public async Task CollectAsync_DuplicateWatchlistOrNextUpIdentity_RejectsSnapshot()
     {
         StubScrobTvClient client = new(
-            fingerprints: [Fingerprint("a"), Fingerprint("a")],
+            fingerprints: null,
             watchlist:
             [
                 new ScrobWatchlistShow(700),
@@ -282,12 +282,88 @@ public sealed class ScrobTvSourceCollectorTests
         await action.Should().ThrowAsync<ScrobSourceSnapshotRejectedException>();
     }
 
+    [Fact]
+    public async Task CollectAsync_AbaWatchlistMetadata_RejectsMiddlePayload()
+    {
+        ScrobWatchlistRead outerWatchlist = WatchlistRead(
+            [new ScrobWatchlistShow(700)]);
+        ScrobWatchlistRead middleWatchlist = outerWatchlist with
+        {
+            UpdatedAt = outerWatchlist.UpdatedAt.AddMinutes(1)
+        };
+        ScrobCompletedHistoryEvent[] history = [HistoryEvent(1, 700, 1, 1, null)];
+        ScrobTvSourceFingerprint outerFingerprint =
+            ScrobTvSourceFingerprintBuilder.Build(outerWatchlist, history, []);
+        StubScrobTvClient client = new(
+            fingerprints: [outerFingerprint, outerFingerprint],
+            watchlist: middleWatchlist.Shows,
+            historyPages: [new ScrobHistoryPage(1, 100, 1, 1, history)],
+            nextUp: [],
+            watchlistRead: middleWatchlist);
+        ScrobTvSourceCollector collector = new(client);
+
+        Func<Task> action = async () => await collector.CollectAsync(
+            ListId,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<ScrobSourceRaceException>();
+    }
+
+    [Fact]
+    public async Task CollectAsync_AbaHistoryEvent_RejectsMiddlePayload()
+    {
+        ScrobWatchlistRead watchlist = WatchlistRead([new ScrobWatchlistShow(700)]);
+        ScrobCompletedHistoryEvent[] outerHistory =
+            [HistoryEvent(1, 700, 1, 1, null)];
+        ScrobCompletedHistoryEvent[] middleHistory =
+            [HistoryEvent(2, 700, 1, 1, null)];
+        ScrobTvSourceFingerprint outerFingerprint =
+            ScrobTvSourceFingerprintBuilder.Build(watchlist, outerHistory, []);
+        StubScrobTvClient client = new(
+            fingerprints: [outerFingerprint, outerFingerprint],
+            watchlist: watchlist.Shows,
+            historyPages: [new ScrobHistoryPage(1, 100, 1, 1, middleHistory)],
+            nextUp: [],
+            watchlistRead: watchlist);
+        ScrobTvSourceCollector collector = new(client);
+
+        Func<Task> action = async () => await collector.CollectAsync(
+            ListId,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<ScrobSourceRaceException>();
+    }
+
+    [Fact]
+    public async Task CollectAsync_AbaNextUp_RejectsMiddlePayload()
+    {
+        ScrobWatchlistRead watchlist = WatchlistRead([new ScrobWatchlistShow(700)]);
+        ScrobCompletedHistoryEvent[] history = [HistoryEvent(1, 700, 1, 1, null)];
+        ScrobNextUpShow[] outerNextUp = [new ScrobNextUpShow(700, 9001, 1, 2)];
+        ScrobNextUpShow[] middleNextUp = [new ScrobNextUpShow(700, 9002, 1, 3)];
+        ScrobTvSourceFingerprint outerFingerprint =
+            ScrobTvSourceFingerprintBuilder.Build(watchlist, history, outerNextUp);
+        StubScrobTvClient client = new(
+            fingerprints: [outerFingerprint, outerFingerprint],
+            watchlist: watchlist.Shows,
+            historyPages: [new ScrobHistoryPage(1, 100, 1, 1, history)],
+            nextUp: middleNextUp,
+            watchlistRead: watchlist);
+        ScrobTvSourceCollector collector = new(client);
+
+        Func<Task> action = async () => await collector.CollectAsync(
+            ListId,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<ScrobSourceRaceException>();
+    }
+
     private static StubScrobTvClient OnePageClient(
         IReadOnlyList<ScrobCompletedHistoryEvent> history,
         IReadOnlyList<ScrobNextUpShow>? nextUp = null)
     {
         return new StubScrobTvClient(
-            fingerprints: [Fingerprint("a"), Fingerprint("a")],
+            fingerprints: null,
             watchlist: [new ScrobWatchlistShow(700)],
             historyPages:
             [
@@ -299,6 +375,16 @@ public sealed class ScrobTvSourceCollectorTests
                     history)
             ],
             nextUp: nextUp ?? []);
+    }
+
+    private static ScrobWatchlistRead WatchlistRead(
+        IReadOnlyList<ScrobWatchlistShow> shows)
+    {
+        return new ScrobWatchlistRead(
+            ListId,
+            new DateTimeOffset(2026, 8, 5, 20, 0, 0, TimeSpan.Zero),
+            shows.Count,
+            shows);
     }
 
     private static ScrobTvSourceFingerprint Fingerprint(string marker)
@@ -330,15 +416,33 @@ public sealed class ScrobTvSourceCollectorTests
     }
 
     private sealed class StubScrobTvClient(
-        IReadOnlyList<ScrobTvSourceFingerprint> fingerprints,
+        IReadOnlyList<ScrobTvSourceFingerprint>? fingerprints,
         IReadOnlyList<ScrobWatchlistShow> watchlist,
         IReadOnlyList<ScrobHistoryPage> historyPages,
-        IReadOnlyList<ScrobNextUpShow> nextUp)
+        IReadOnlyList<ScrobNextUpShow> nextUp,
+        ScrobWatchlistRead? watchlistRead = null)
         : IScrobTvClient
     {
-        private readonly Queue<ScrobTvSourceFingerprint> _fingerprints = new(fingerprints);
+        private readonly ScrobWatchlistRead _watchlistRead =
+            watchlistRead ?? WatchlistRead(watchlist);
+
+        private readonly Queue<ScrobTvSourceFingerprint> _fingerprints = new(
+            fingerprints ?? MatchingFingerprints(
+                watchlistRead ?? WatchlistRead(watchlist),
+                historyPages,
+                nextUp));
+
         private readonly IReadOnlyDictionary<int, ScrobHistoryPage> _historyPages =
             historyPages.ToDictionary(page => page.Page);
+
+        public ScrobTvSourceFingerprint MiddleFingerprint =>
+            ScrobTvSourceFingerprintBuilder.Build(
+                _watchlistRead,
+                _historyPages
+                    .OrderBy(pair => pair.Key)
+                    .SelectMany(pair => pair.Value.Items)
+                    .ToArray(),
+                nextUp);
 
         public List<int> RequestedHistoryPages { get; } = [];
 
@@ -353,13 +457,13 @@ public sealed class ScrobTvSourceCollectorTests
             return Task.FromResult(_fingerprints.Dequeue());
         }
 
-        public Task<IReadOnlyList<ScrobWatchlistShow>> GetWatchlistAsync(
+        public Task<ScrobWatchlistRead> GetWatchlistAsync(
             int listId,
             CancellationToken cancellationToken)
         {
             listId.Should().Be(ListId);
             Operations.Add("watchlist");
-            return Task.FromResult(watchlist);
+            return Task.FromResult(_watchlistRead);
         }
 
         public Task<ScrobHistoryPage> GetCompletedHistoryPageAsync(
@@ -378,6 +482,22 @@ public sealed class ScrobTvSourceCollectorTests
         {
             Operations.Add("next-up");
             return Task.FromResult(nextUp);
+        }
+
+        private static IReadOnlyList<ScrobTvSourceFingerprint> MatchingFingerprints(
+            ScrobWatchlistRead sourceWatchlist,
+            IReadOnlyList<ScrobHistoryPage> sourceHistoryPages,
+            IReadOnlyList<ScrobNextUpShow> sourceNextUp)
+        {
+            ScrobCompletedHistoryEvent[] history = sourceHistoryPages
+                .OrderBy(page => page.Page)
+                .SelectMany(page => page.Items)
+                .ToArray();
+            ScrobTvSourceFingerprint fingerprint = ScrobTvSourceFingerprintBuilder.Build(
+                sourceWatchlist,
+                history,
+                sourceNextUp);
+            return [fingerprint, fingerprint];
         }
     }
 }

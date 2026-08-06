@@ -24,7 +24,7 @@ public sealed class ScrobTvSourceCollector(IScrobTvClient scrobTvClient)
             throw new ScrobSourceSnapshotRejectedException();
         }
 
-        IReadOnlyList<ScrobWatchlistShow> sourceWatchlist =
+        ScrobWatchlistRead sourceWatchlist =
             await scrobTvClient.GetWatchlistAsync(
                 listId,
                 cancellationToken).ConfigureAwait(false);
@@ -35,20 +35,24 @@ public sealed class ScrobTvSourceCollector(IScrobTvClient scrobTvClient)
         ScrobTvSourceFingerprint after = await scrobTvClient.GetFingerprintAsync(
             listId,
             cancellationToken).ConfigureAwait(false);
+        ScrobTvSourceFingerprint middle = ScrobTvSourceFingerprintBuilder.Build(
+            sourceWatchlist,
+            sourceHistory,
+            sourceNextUp);
 
-        if (after.ListId != listId || before != after)
+        if (after.ListId != listId || before != middle || middle != after)
         {
             throw new ScrobSourceRaceException();
         }
 
-        ScrobWatchlistShow[] watchlist = ValidateWatchlist(sourceWatchlist);
+        ScrobWatchlistShow[] watchlist = ValidateWatchlist(sourceWatchlist.Shows);
         ScrobCompletedEpisode[] completedEpisodes = CollapseCompletedHistory(sourceHistory);
         ScrobNextUpShow[] nextUp = ValidateAndFilterNextUp(
             sourceNextUp,
             completedEpisodes);
 
         return new ScrobTvSourceSnapshot(
-            before,
+            middle,
             watchlist,
             completedEpisodes,
             nextUp);

@@ -9,7 +9,7 @@ public interface IScrobTvClient
         int listId,
         CancellationToken cancellationToken);
 
-    Task<IReadOnlyList<ScrobWatchlistShow>> GetWatchlistAsync(
+    Task<ScrobWatchlistRead> GetWatchlistAsync(
         int listId,
         CancellationToken cancellationToken);
 
