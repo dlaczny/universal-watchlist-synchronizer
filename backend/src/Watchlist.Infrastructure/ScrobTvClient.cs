@@ -135,8 +135,7 @@ public sealed class ScrobTvClient(
             throw new ScrobSourceMalformedException();
         }
 
-        if (TryReadUniqueProperty(root, "is_owner", out JsonElement isOwner)
-            && isOwner.ValueKind is not JsonValueKind.True and not JsonValueKind.False)
+        if (!ReadRequiredBoolean(root, "is_owner"))
         {
             throw new ScrobSourceMalformedException();
         }
@@ -160,9 +159,8 @@ public sealed class ScrobTvClient(
         foreach (JsonElement itemElement in itemsElement.EnumerateArray())
         {
             JsonElement item = RequireObject(itemElement);
-            if (TryReadUniqueProperty(item, "list_id", out JsonElement itemListIdElement)
-                && (!itemListIdElement.TryGetInt32(out int itemListId)
-                    || itemListId != listId))
+            int itemListId = ReadRequiredInt32(item, "list_id");
+            if (itemListId != listId)
             {
                 throw new ScrobSourceMalformedException();
             }
@@ -258,11 +256,14 @@ public sealed class ScrobTvClient(
             throw new ScrobSourceMalformedException();
         }
 
-        List<ScrobCompletedEpisode> items = [];
+        HashSet<int> sourceEventIds = [];
+        List<ScrobCompletedHistoryEvent> items = [];
         foreach (JsonElement eventElement in resultsElement.EnumerateArray())
         {
             JsonElement historyEvent = RequireObject(eventElement);
-            if (ReadRequiredInt32(historyEvent, "id") <= 0
+            int sourceEventId = ReadRequiredInt32(historyEvent, "id");
+            if (sourceEventId <= 0
+                || !sourceEventIds.Add(sourceEventId)
                 || !ReadRequiredBoolean(historyEvent, "completed"))
             {
                 throw new ScrobSourceMalformedException();
@@ -288,7 +289,8 @@ public sealed class ScrobTvClient(
             DateTimeOffset? watchedAt = ReadRequiredNullableTimestamp(
                 historyEvent,
                 "watched_at");
-            items.Add(new ScrobCompletedEpisode(
+            items.Add(new ScrobCompletedHistoryEvent(
+                sourceEventId,
                 tmdbId,
                 seasonNumber,
                 episodeNumber,

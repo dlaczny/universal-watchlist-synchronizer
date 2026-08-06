@@ -55,6 +55,21 @@ public sealed class ScrobTvClientTests
         AssertRedacted(exception);
     }
 
+    [Theory]
+    [MemberData(nameof(InvalidOwnershipEvidenceResponses))]
+    public async Task GetWatchlistAsync_MissingOrInvalidOwnershipEvidence_RejectsResponse(
+        string responseBody)
+    {
+        RecordingScrobHandler handler = new(_ => JsonResponse(responseBody));
+        ScrobTvClient client = CreateClient(new TrackingScrobHttpClientFactory(handler));
+
+        Func<Task> action = async () => await client.GetWatchlistAsync(
+            ListId,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<ScrobSourceMalformedException>();
+    }
+
     [Fact]
     public async Task GetWatchlistAsync_MalformedSecretBearingBody_RedactsBodyAndCredential()
     {
@@ -117,7 +132,8 @@ public sealed class ScrobTvClientTests
         page.PageSize.Should().Be(100);
         page.TotalResults.Should().Be(101);
         page.TotalPages.Should().Be(2);
-        page.Items.Should().Equal(new ScrobCompletedEpisode(
+        page.Items.Should().Equal(new ScrobCompletedHistoryEvent(
+            101,
             700,
             3,
             4,
@@ -200,6 +216,72 @@ public sealed class ScrobTvClientTests
         await action.Should().ThrowAsync<ScrobSourceMalformedException>();
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task GetCompletedHistoryPageAsync_NonpositiveSourceEventId_RejectsResponse(
+        int sourceEventId)
+    {
+        RecordingScrobHandler handler = new(_ => JsonResponse(HistoryJson(
+            page: 1,
+            pageSize: 100,
+            totalResults: 1,
+            totalPages: 1,
+            events: [HistoryEventJson(sourceEventId, 700, 1, 1, null)])));
+        ScrobTvClient client = CreateClient(new TrackingScrobHttpClientFactory(handler));
+
+        Func<Task> action = async () => await client.GetCompletedHistoryPageAsync(
+            1,
+            100,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<ScrobSourceMalformedException>();
+    }
+
+    [Fact]
+    public async Task GetCompletedHistoryPageAsync_MissingSourceEventId_RejectsResponse()
+    {
+        string historyEvent = HistoryEventJson(7, 700, 1, 1, null)
+            .Replace("\"id\": 7,", string.Empty);
+        RecordingScrobHandler handler = new(_ => JsonResponse(HistoryJson(
+            page: 1,
+            pageSize: 100,
+            totalResults: 1,
+            totalPages: 1,
+            events: [historyEvent])));
+        ScrobTvClient client = CreateClient(new TrackingScrobHttpClientFactory(handler));
+
+        Func<Task> action = async () => await client.GetCompletedHistoryPageAsync(
+            1,
+            100,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<ScrobSourceMalformedException>();
+    }
+
+    [Fact]
+    public async Task GetCompletedHistoryPageAsync_DuplicateSourceEventId_RejectsResponse()
+    {
+        RecordingScrobHandler handler = new(_ => JsonResponse(HistoryJson(
+            page: 1,
+            pageSize: 100,
+            totalResults: 2,
+            totalPages: 1,
+            events:
+            [
+                HistoryEventJson(7, 700, 1, 1, null),
+                HistoryEventJson(7, 700, 1, 2, null)
+            ])));
+        ScrobTvClient client = CreateClient(new TrackingScrobHttpClientFactory(handler));
+
+        Func<Task> action = async () => await client.GetCompletedHistoryPageAsync(
+            1,
+            100,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<ScrobSourceMalformedException>();
+    }
+
     [Fact]
     public async Task GetNextUpAsync_UsesCompleteNextUpRouteAndNeverContinueWatching()
     {
@@ -221,7 +303,7 @@ public sealed class ScrobTvClientTests
     }
 
     [Fact]
-    public async Task GetFingerprintAsync_UsesDeterministicIdentityOnlyHashes()
+    public async Task GetFingerprintAsync_DifferentSourceEventId_ChangesHistoryHead()
     {
         Queue<HttpResponseMessage> firstResponses = new(
         [
@@ -257,9 +339,56 @@ public sealed class ScrobTvClientTests
             ListId,
             CancellationToken.None);
 
-        first.Should().Be(second);
+        first.Should().NotBe(second);
+        first.ListMembershipHash.Should().Be(second.ListMembershipHash);
+        first.NextUpIdentityHash.Should().Be(second.NextUpIdentityHash);
+        first.NewestCompletedEvent!.SourceEventId.Should().Be(1);
+        second.NewestCompletedEvent!.SourceEventId.Should().Be(99);
+        ScrobCompletedHistoryEvent normalizedFirst =
+            first.NewestCompletedEvent with { SourceEventId = 99 };
+        normalizedFirst.Should().Be(second.NewestCompletedEvent);
         first.ListMembershipHash.Should().MatchRegex("^[0-9a-f]{64}$");
         first.NextUpIdentityHash.Should().MatchRegex("^[0-9a-f]{64}$");
+    }
+
+    [Fact]
+    public async Task GetFingerprintAsync_DifferentNullableTimestamp_ChangesHistoryHead()
+    {
+        Queue<HttpResponseMessage> firstResponses = new(
+        [
+            JsonResponse(PrivateListJson(ListId, [123], [])),
+            JsonResponse(HistoryJson(
+                1,
+                100,
+                1,
+                1,
+                [HistoryEventJson(7, 123, 1, 2, null)])),
+            JsonResponse(NextUpJson())
+        ]);
+        Queue<HttpResponseMessage> secondResponses = new(
+        [
+            JsonResponse(PrivateListJson(ListId, [123], [])),
+            JsonResponse(HistoryJson(
+                1,
+                100,
+                1,
+                1,
+                [HistoryEventJson(7, 123, 1, 2, "2026-08-05T20:30:00")])),
+            JsonResponse(NextUpJson())
+        ]);
+        ScrobTvClient firstClient = CreateClient(new TrackingScrobHttpClientFactory(
+            new RecordingScrobHandler(_ => firstResponses.Dequeue())));
+        ScrobTvClient secondClient = CreateClient(new TrackingScrobHttpClientFactory(
+            new RecordingScrobHandler(_ => secondResponses.Dequeue())));
+
+        ScrobTvSourceFingerprint first = await firstClient.GetFingerprintAsync(
+            ListId,
+            CancellationToken.None);
+        ScrobTvSourceFingerprint second = await secondClient.GetFingerprintAsync(
+            ListId,
+            CancellationToken.None);
+
+        first.Should().NotBe(second);
     }
 
     [Fact]
@@ -428,6 +557,15 @@ public sealed class ScrobTvClientTests
         PrivateListWithMismatchedItemListIdJson(ListId, 99)
     };
 
+    public static TheoryData<string> InvalidOwnershipEvidenceResponses => new()
+    {
+        PrivateListWithoutOwnerEvidenceJson(ListId),
+        PrivateListJson(ListId, [123], [])
+            .Replace("\"is_owner\": true", "\"is_owner\": false"),
+        PrivateListWithoutItemListIdJson(ListId),
+        PrivateListWithMismatchedMovieItemListIdJson(ListId, 99)
+    };
+
     private static void AssertRedacted(ScrobSourceMalformedException exception)
     {
         exception.Message.Should().Be("The Scrob response could not be parsed.");
@@ -520,6 +658,27 @@ public sealed class ScrobTvClientTests
               "is_owner": true
             }
             """;
+    }
+
+    private static string PrivateListWithoutOwnerEvidenceJson(int listId)
+    {
+        return PrivateListJson(listId, [123], [])
+            .Replace(",\r\n  \"is_owner\": true", string.Empty)
+            .Replace(",\n  \"is_owner\": true", string.Empty);
+    }
+
+    private static string PrivateListWithoutItemListIdJson(int listId)
+    {
+        return PrivateListJson(listId, [], [456])
+            .Replace($"\"list_id\": {listId},", string.Empty);
+    }
+
+    private static string PrivateListWithMismatchedMovieItemListIdJson(
+        int listId,
+        int itemListId)
+    {
+        return PrivateListJson(listId, [], [456])
+            .Replace($"\"list_id\": {listId},", $"\"list_id\": {itemListId},");
     }
 
     private static string ListItemJson(

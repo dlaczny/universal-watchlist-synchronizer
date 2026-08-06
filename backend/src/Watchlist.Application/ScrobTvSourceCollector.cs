@@ -28,7 +28,7 @@ public sealed class ScrobTvSourceCollector(IScrobTvClient scrobTvClient)
             await scrobTvClient.GetWatchlistAsync(
                 listId,
                 cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<ScrobCompletedEpisode> sourceHistory =
+        IReadOnlyList<ScrobCompletedHistoryEvent> sourceHistory =
             await ReadCompleteHistoryAsync(cancellationToken).ConfigureAwait(false);
         IReadOnlyList<ScrobNextUpShow> sourceNextUp = await scrobTvClient.GetNextUpAsync(
             cancellationToken).ConfigureAwait(false);
@@ -54,7 +54,7 @@ public sealed class ScrobTvSourceCollector(IScrobTvClient scrobTvClient)
             nextUp);
     }
 
-    private async Task<IReadOnlyList<ScrobCompletedEpisode>> ReadCompleteHistoryAsync(
+    private async Task<IReadOnlyList<ScrobCompletedHistoryEvent>> ReadCompleteHistoryAsync(
         CancellationToken cancellationToken)
     {
         ScrobHistoryPage firstPage = await scrobTvClient.GetCompletedHistoryPageAsync(
@@ -63,7 +63,9 @@ public sealed class ScrobTvSourceCollector(IScrobTvClient scrobTvClient)
             cancellationToken).ConfigureAwait(false);
         ValidatePageEnvelope(firstPage, 1, firstPage.TotalResults, firstPage.TotalPages);
 
-        List<ScrobCompletedEpisode> items = [.. firstPage.Items];
+        HashSet<int> sourceEventIds = [];
+        List<ScrobCompletedHistoryEvent> items = [];
+        AddHistoryEvents(firstPage.Items, sourceEventIds, items);
         for (int pageNumber = 2; pageNumber <= firstPage.TotalPages; pageNumber++)
         {
             ScrobHistoryPage page = await scrobTvClient.GetCompletedHistoryPageAsync(
@@ -75,7 +77,7 @@ public sealed class ScrobTvSourceCollector(IScrobTvClient scrobTvClient)
                 pageNumber,
                 firstPage.TotalResults,
                 firstPage.TotalPages);
-            items.AddRange(page.Items);
+            AddHistoryEvents(page.Items, sourceEventIds, items);
         }
 
         if (items.Count != firstPage.TotalResults)
@@ -84,6 +86,24 @@ public sealed class ScrobTvSourceCollector(IScrobTvClient scrobTvClient)
         }
 
         return Array.AsReadOnly(items.ToArray());
+    }
+
+    private static void AddHistoryEvents(
+        IReadOnlyList<ScrobCompletedHistoryEvent> pageItems,
+        HashSet<int> sourceEventIds,
+        List<ScrobCompletedHistoryEvent> items)
+    {
+        foreach (ScrobCompletedHistoryEvent? historyEvent in pageItems)
+        {
+            if (historyEvent is null
+                || historyEvent.SourceEventId <= 0
+                || !sourceEventIds.Add(historyEvent.SourceEventId))
+            {
+                throw new ScrobSourceSnapshotRejectedException();
+            }
+
+            items.Add(historyEvent);
+        }
     }
 
     private static void ValidatePageEnvelope(
@@ -142,12 +162,12 @@ public sealed class ScrobTvSourceCollector(IScrobTvClient scrobTvClient)
     }
 
     private static ScrobCompletedEpisode[] CollapseCompletedHistory(
-        IReadOnlyList<ScrobCompletedEpisode> sourceHistory)
+        IReadOnlyList<ScrobCompletedHistoryEvent> sourceHistory)
     {
         ArgumentNullException.ThrowIfNull(sourceHistory);
         Dictionary<(int TmdbId, int SeasonNumber, int EpisodeNumber), DateTimeOffset?>
             latestTimestamps = [];
-        foreach (ScrobCompletedEpisode? episode in sourceHistory)
+        foreach (ScrobCompletedHistoryEvent? episode in sourceHistory)
         {
             if (episode is null
                 || episode.TmdbId <= 0

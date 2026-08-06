@@ -8,9 +8,9 @@ public sealed record ScrobHistoryPage(
     int PageSize,
     int TotalResults,
     int TotalPages,
-    IReadOnlyList<ScrobCompletedEpisode> Items)
+    IReadOnlyList<ScrobCompletedHistoryEvent> Items)
 {
-    private IReadOnlyList<ScrobCompletedEpisode> _items = Snapshot(Items);
+    private IReadOnlyList<ScrobCompletedHistoryEvent> _items = Snapshot(Items);
 
     public int Page { get; init; } = Page > 0
         ? Page
@@ -28,14 +28,14 @@ public sealed record ScrobHistoryPage(
         ? TotalPages
         : throw new ArgumentOutOfRangeException(nameof(TotalPages));
 
-    public IReadOnlyList<ScrobCompletedEpisode> Items
+    public IReadOnlyList<ScrobCompletedHistoryEvent> Items
     {
         get => _items;
         init => _items = Snapshot(value);
     }
 
-    private static IReadOnlyList<ScrobCompletedEpisode> Snapshot(
-        IReadOnlyList<ScrobCompletedEpisode> items)
+    private static IReadOnlyList<ScrobCompletedHistoryEvent> Snapshot(
+        IReadOnlyList<ScrobCompletedHistoryEvent> items)
     {
         ArgumentNullException.ThrowIfNull(items);
         return Array.AsReadOnly(items.ToArray());

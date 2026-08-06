@@ -9,7 +9,7 @@ public sealed record ScrobTvSourceFingerprint(
     int ListItemCount,
     string ListMembershipHash,
     int HistoryTotalCount,
-    ScrobCompletedEpisode? NewestCompletedEvent,
+    ScrobCompletedHistoryEvent? NewestCompletedEvent,
     string NextUpIdentityHash)
 {
     public int ListId { get; init; } = ListId > 0

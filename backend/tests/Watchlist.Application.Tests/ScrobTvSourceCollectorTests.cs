@@ -12,8 +12,9 @@ public sealed class ScrobTvSourceCollectorTests
     {
         DateTimeOffset watchedAt = new(2026, 8, 5, 20, 30, 0, TimeSpan.Zero);
         ScrobCompletedEpisode repeated = new(700, 1, 1, watchedAt);
-        ScrobCompletedEpisode[] firstPageItems = Enumerable
-            .Repeat(repeated, 100)
+        ScrobCompletedHistoryEvent[] firstPageItems = Enumerable
+            .Range(1, 100)
+            .Select(sourceEventId => HistoryEvent(sourceEventId, 700, 1, 1, watchedAt))
             .ToArray();
         StubScrobTvClient client = new(
             fingerprints: [Fingerprint("a"), Fingerprint("a")],
@@ -26,7 +27,7 @@ public sealed class ScrobTvSourceCollectorTests
                     100,
                     101,
                     2,
-                    [new ScrobCompletedEpisode(701, 2, 3, null)])
+                    [HistoryEvent(101, 701, 2, 3, null)])
             ],
             nextUp: [new ScrobNextUpShow(700, 9001, 1, 2)]);
         ScrobTvSourceCollector collector = new(client);
@@ -61,9 +62,9 @@ public sealed class ScrobTvSourceCollectorTests
         StubScrobTvClient client = OnePageClient(
             history:
             [
-                new ScrobCompletedEpisode(700, 1, 2, null),
-                new ScrobCompletedEpisode(700, 1, 2, earlier),
-                new ScrobCompletedEpisode(700, 1, 2, later)
+                HistoryEvent(1, 700, 1, 2, null),
+                HistoryEvent(2, 700, 1, 2, earlier),
+                HistoryEvent(3, 700, 1, 2, later)
             ]);
         ScrobTvSourceCollector collector = new(client);
 
@@ -81,8 +82,8 @@ public sealed class ScrobTvSourceCollectorTests
         StubScrobTvClient client = OnePageClient(
             history:
             [
-                new ScrobCompletedEpisode(700, 1, 2, null),
-                new ScrobCompletedEpisode(700, 1, 2, null)
+                HistoryEvent(1, 700, 1, 2, null),
+                HistoryEvent(2, 700, 1, 2, null)
             ]);
         ScrobTvSourceCollector collector = new(client);
 
@@ -100,8 +101,8 @@ public sealed class ScrobTvSourceCollectorTests
         StubScrobTvClient client = OnePageClient(
             history:
             [
-                new ScrobCompletedEpisode(700, 0, 1, DateTimeOffset.UtcNow),
-                new ScrobCompletedEpisode(700, 1, 1, null)
+                HistoryEvent(1, 700, 0, 1, DateTimeOffset.UtcNow),
+                HistoryEvent(2, 700, 1, 1, null)
             ],
             nextUp: [new ScrobNextUpShow(700, 9001, 1, 2)]);
         ScrobTvSourceCollector collector = new(client);
@@ -119,7 +120,7 @@ public sealed class ScrobTvSourceCollectorTests
     public async Task CollectAsync_UnstartedNextUpRow_IsExcludedWithoutRejectingGeneration()
     {
         StubScrobTvClient client = OnePageClient(
-            history: [new ScrobCompletedEpisode(700, 1, 1, null)],
+            history: [HistoryEvent(1, 700, 1, 1, null)],
             nextUp:
             [
                 new ScrobNextUpShow(700, 9001, 1, 2),
@@ -147,7 +148,7 @@ public sealed class ScrobTvSourceCollectorTests
                     100,
                     1,
                     1,
-                    [new ScrobCompletedEpisode(700, 1, 1, null)])
+                    [HistoryEvent(1, 700, 1, 1, null)])
             ],
             nextUp: []);
         ScrobTvSourceCollector collector = new(client);
@@ -177,7 +178,7 @@ public sealed class ScrobTvSourceCollectorTests
                     100,
                     1,
                     1,
-                    [new ScrobCompletedEpisode(700, 1, 1, null)])
+                    [HistoryEvent(1, 700, 1, 1, null)])
             ],
             nextUp: []);
         ScrobTvSourceCollector collector = new(client);
@@ -192,8 +193,9 @@ public sealed class ScrobTvSourceCollectorTests
     [Fact]
     public async Task CollectAsync_HistoryTotalDriftsAfterFirstPage_RejectsSnapshot()
     {
-        ScrobCompletedEpisode[] firstPageItems = Enumerable
-            .Repeat(new ScrobCompletedEpisode(700, 1, 1, null), 100)
+        ScrobCompletedHistoryEvent[] firstPageItems = Enumerable
+            .Range(1, 100)
+            .Select(sourceEventId => HistoryEvent(sourceEventId, 700, 1, 1, null))
             .ToArray();
         StubScrobTvClient client = new(
             fingerprints: [Fingerprint("a"), Fingerprint("a")],
@@ -207,9 +209,39 @@ public sealed class ScrobTvSourceCollectorTests
                     102,
                     2,
                     [
-                        new ScrobCompletedEpisode(700, 1, 2, null),
-                        new ScrobCompletedEpisode(700, 1, 3, null)
+                        HistoryEvent(101, 700, 1, 2, null),
+                        HistoryEvent(102, 700, 1, 3, null)
                     ])
+            ],
+            nextUp: []);
+        ScrobTvSourceCollector collector = new(client);
+
+        Func<Task> action = async () => await collector.CollectAsync(
+            ListId,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<ScrobSourceSnapshotRejectedException>();
+    }
+
+    [Fact]
+    public async Task CollectAsync_DuplicateSourceEventIdAcrossPages_RejectsSnapshot()
+    {
+        ScrobCompletedHistoryEvent[] firstPageItems = Enumerable
+            .Range(1, 100)
+            .Select(sourceEventId => HistoryEvent(sourceEventId, 700, 1, 1, null))
+            .ToArray();
+        StubScrobTvClient client = new(
+            fingerprints: [Fingerprint("a"), Fingerprint("a")],
+            watchlist: [new ScrobWatchlistShow(700), new ScrobWatchlistShow(701)],
+            historyPages:
+            [
+                new ScrobHistoryPage(1, 100, 101, 2, firstPageItems),
+                new ScrobHistoryPage(
+                    2,
+                    100,
+                    101,
+                    2,
+                    [HistoryEvent(100, 701, 1, 1, null)])
             ],
             nextUp: []);
         ScrobTvSourceCollector collector = new(client);
@@ -238,7 +270,7 @@ public sealed class ScrobTvSourceCollectorTests
                     100,
                     1,
                     1,
-                    [new ScrobCompletedEpisode(700, 1, 1, null)])
+                    [HistoryEvent(1, 700, 1, 1, null)])
             ],
             nextUp: [new ScrobNextUpShow(700, 9001, 1, 2)]);
         ScrobTvSourceCollector collector = new(client);
@@ -251,7 +283,7 @@ public sealed class ScrobTvSourceCollectorTests
     }
 
     private static StubScrobTvClient OnePageClient(
-        IReadOnlyList<ScrobCompletedEpisode> history,
+        IReadOnlyList<ScrobCompletedHistoryEvent> history,
         IReadOnlyList<ScrobNextUpShow>? nextUp = null)
     {
         return new StubScrobTvClient(
@@ -278,8 +310,23 @@ public sealed class ScrobTvSourceCollectorTests
             1,
             new string(character, 64),
             1,
-            new ScrobCompletedEpisode(700, 1, 1, null),
+            HistoryEvent(1, 700, 1, 1, null),
             new string(character, 64));
+    }
+
+    private static ScrobCompletedHistoryEvent HistoryEvent(
+        int sourceEventId,
+        int tmdbId,
+        int seasonNumber,
+        int episodeNumber,
+        DateTimeOffset? watchedAt)
+    {
+        return new ScrobCompletedHistoryEvent(
+            sourceEventId,
+            tmdbId,
+            seasonNumber,
+            episodeNumber,
+            watchedAt);
     }
 
     private sealed class StubScrobTvClient(
