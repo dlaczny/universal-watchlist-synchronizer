@@ -9,7 +9,7 @@ tags:
   - plex
   - operations
 timestamp: 2026-08-05T00:00:00Z
-version: 1.5.0
+version: 1.5.1
 ---
 
 # Safety Boundary
@@ -117,16 +117,23 @@ scripts/deploy-scrob.sh
 ```
 
 The deployer validates the independent Compose file before starting anything
-and records only numeric resource observations and health hashes. Its
-conservative gates require at least one CPU, at least 1800 MiB total memory,
-at least 1024 MiB available memory, memory pressure `some avg10` no greater
-than `1.00`, at least 4096 MiB free disk, and a healthy local API at
+and records only numeric resource observations and health hashes. Every Compose
+call explicitly selects project `watchlist-scrob`; an inherited
+`COMPOSE_PROJECT_NAME` cannot redirect the lifecycle operation. The deployer
+requires a local Unix-socket Docker endpoint, obtains `DockerRootDir`
+structurally from Docker, and applies the disk gate to the filesystem that
+actually stores Docker data. A remote endpoint, missing data root, or relative
+data-root path fails closed before Scrob starts. Its conservative gates require
+at least one CPU, at least 1800 MiB total memory, at least 1024 MiB available
+memory, memory pressure `some avg10` no greater than `1.00`, at least 4096 MiB
+free on the Docker data-root filesystem, and a healthy local API at
 `http://127.0.0.1:5000/healthz`. It checks the available-memory, memory
-pressure, disk, and exact API-health body again after Scrob becomes healthy.
-Any failed gate stops only Scrob and leaves both Scrob volumes intact and
-dark. It never invokes the API/worker Compose project. Do not weaken the API
-health comparison or a resource threshold to force the one-CPU, two-GiB host
-through this gate. Deploy, backup, and restore verification take the same
+pressure, Docker data-root disk space, and exact API-health body again after
+Scrob becomes healthy. Any failed gate stops only the exact Scrob Compose
+service and leaves both Scrob volumes intact and dark. It never invokes the
+API/worker Compose project. Do not weaken the API health comparison or a
+resource threshold to force the one-CPU, two-GiB host through this gate.
+Deploy, backup, and restore verification take the same
 `/opt/watchlist-prod/scrob.lock`, so no operation can recreate or restart
 Scrob while another operation has quiesced its writers.
 
@@ -142,11 +149,17 @@ scripts/backup-scrob.sh
 The script stops the Scrob backend and frontend under Supervisor while keeping
 the embedded PostgreSQL process available, captures exact aggregate table and
 row counts, writes a custom-format `pg_dump`, and archives the app-data volume.
-A trap always attempts to restart the backend and frontend and requires Scrob
-health before success. Output is limited to protected artifact paths,
-SHA-256 checksums, byte sizes, and redacted aggregate counts. Preserve the
-entire mode-`0700` backup directory; do not copy individual files without its
-mode-`0600` manifest.
+Before any container action, it captures the Compose-selected 64-hex container
+ID and validates the exact immutable image plus Compose project/service labels.
+It revalidates and uses that ID for each exec, copy, restart, health, and
+cleanup action; a replaced or mismatched container fails closed. Cleanup
+removes the in-container temporary directory only after this invocation
+created it. A trap always attempts to restart the backend and frontend, keeps
+the writers marked quiesced until health succeeds, and retries recovery during
+failure handling when an earlier recovery attempt was incomplete. Output is
+limited to protected artifact paths, SHA-256 checksums, byte sizes, and
+redacted aggregate counts. Preserve the entire mode-`0700` backup directory;
+do not copy individual files without its mode-`0600` manifest.
 
 ## Verify A Scrob Restore
 

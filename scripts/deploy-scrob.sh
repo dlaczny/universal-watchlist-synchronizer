@@ -3,7 +3,6 @@ set -Eeuo pipefail
 
 umask 077
 
-readonly DEPLOY_ROOT="/opt/watchlist-prod"
 readonly SCROB_ENV_FILE="/opt/watchlist-prod/scrob/scrob.env"
 readonly COMPOSE_FILE="/opt/watchlist-prod/repository/deploy/scrob/compose.yaml"
 readonly BACKEND_HEALTH_URL="http://127.0.0.1:5000/healthz"
@@ -20,7 +19,9 @@ readonly HEALTH_SLEEP_SECONDS="5"
 
 accepted=false
 lock_acquired=false
+local_docker_verified=false
 temporary_directory=""
+docker_root=""
 
 fail() {
   printf 'ERROR: %s\n' "$*" >&2
@@ -28,7 +29,11 @@ fail() {
 }
 
 compose() {
-  docker compose --env-file "$SCROB_ENV_FILE" -f "$COMPOSE_FILE" "$@"
+  docker compose \
+    --project-name watchlist-scrob \
+    --env-file "$SCROB_ENV_FILE" \
+    -f "$COMPOSE_FILE" \
+    "$@"
 }
 
 validate_scrob_env() {
@@ -81,6 +86,46 @@ is_expected_scrob_container() {
   [[ "$identity" == "$SCROB_IMAGE|watchlist-scrob|scrob" ]]
 }
 
+json_string() {
+  python3 -c '
+import json
+import sys
+
+try:
+    value = json.load(sys.stdin)
+except (json.JSONDecodeError, TypeError) as error:
+    raise SystemExit(f"invalid Docker JSON: {error}")
+if not isinstance(value, str):
+    raise SystemExit("Docker JSON value is not a string")
+print(value)
+'
+}
+
+require_local_docker() {
+  local context endpoint configured_host root_json
+  configured_host="${DOCKER_HOST:-}"
+  if [[ -n "$configured_host" && ! "$configured_host" =~ ^unix:///[^[:space:]]+$ ]]; then
+    fail "A local Docker endpoint is required."
+  fi
+
+  context="$(docker context show)"
+  [[ -n "$context" && ! "$context" =~ [[:space:]] ]] \
+    || fail "The active Docker context is invalid."
+  endpoint="$(
+    docker context inspect "$context" \
+      --format '{{json .Endpoints.docker.Host}}' |
+      json_string
+  )"
+  [[ "$endpoint" =~ ^unix:///[^[:space:]]+$ ]] \
+    || fail "A local Docker endpoint is required."
+
+  root_json="$(docker info --format '{{json .DockerRootDir}}')"
+  docker_root="$(printf '%s\n' "$root_json" | json_string)"
+  [[ "$docker_root" == /* && -d "$docker_root" ]] \
+    || fail "Docker data-root is missing or invalid."
+  local_docker_verified=true
+}
+
 leave_dark() {
   local running
   if ! docker inspect "$SCROB_CONTAINER" >/dev/null 2>&1; then
@@ -107,7 +152,7 @@ handle_exit() {
   local status="$?" dark_status=0 cleanup_status=0 should_dark=false
   trap - EXIT INT TERM
   set +e
-  if [[ "$lock_acquired" == "true" \
+  if [[ "$lock_acquired" == "true" && "$local_docker_verified" == "true" \
     && ("$status" -ne 0 || "$accepted" != "true") ]]; then
     should_dark=true
     leave_dark || dark_status="$?"
@@ -116,7 +161,7 @@ handle_exit() {
     rm -rf -- "$temporary_directory" || cleanup_status="$?"
   fi
   if [[ "$cleanup_status" -ne 0 && "$should_dark" == "false" \
-    && "$lock_acquired" == "true" ]]; then
+    && "$lock_acquired" == "true" && "$local_docker_verified" == "true" ]]; then
     leave_dark || dark_status="$?"
   fi
   if [[ "$dark_status" -ne 0 ]]; then
@@ -134,7 +179,7 @@ trap handle_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for command in awk curl df docker flock grep mktemp nproc rm sha256sum stat; do
+for command in awk curl df docker flock grep mktemp nproc python3 rm sha256sum stat; do
   command -v "$command" >/dev/null || fail "Required command is unavailable: $command"
 done
 
@@ -150,6 +195,7 @@ exec 9>"$LOCK_FILE"
 flock -n 9 || fail "Another Scrob lifecycle operation is already running."
 lock_acquired=true
 
+require_local_docker
 compose config --quiet
 
 temporary_directory="$(mktemp -d)"
@@ -176,7 +222,7 @@ memory_pressure_avg10="$(
     }
   ' /proc/pressure/memory
 )"
-free_disk_mib="$(df -Pm "$DEPLOY_ROOT" | awk 'NR == 2 { print $4 }')"
+free_disk_mib="$(df -Pm "$docker_root" | awk 'NR == 2 { print $4 }')"
 pre_api_code="$(
   curl -sS --max-time 5 --output "$pre_api_body" \
     --write-out '%{http_code}' "$BACKEND_HEALTH_URL" || true
@@ -205,7 +251,7 @@ awk -v actual="$memory_pressure_avg10" -v maximum="$MAX_MEMORY_PRESSURE_AVG10" \
   'BEGIN { exit !(actual <= maximum) }' \
   || fail "Memory-pressure gate failed; Scrob remains dark."
 [[ "$free_disk_mib" =~ ^[0-9]+$ && "$free_disk_mib" -ge "$MIN_FREE_DISK_MIB" ]] \
-  || fail "Free-disk gate failed; Scrob remains dark."
+  || fail "Docker data-root free-disk gate failed; Scrob remains dark."
 [[ "$pre_api_code" =~ ^2[0-9][0-9]$ && "$pre_api_sha256" =~ ^[0-9a-f]{64}$ ]] \
   || fail "API health gate failed; Scrob remains dark."
 
@@ -243,7 +289,7 @@ post_memory_pressure_avg10="$(
     }
   ' /proc/pressure/memory
 )"
-post_free_disk_mib="$(df -Pm "$DEPLOY_ROOT" | awk 'NR == 2 { print $4 }')"
+post_free_disk_mib="$(df -Pm "$docker_root" | awk 'NR == 2 { print $4 }')"
 post_api_code="$(
   curl -sS --max-time 5 --output "$post_api_body" \
     --write-out '%{http_code}' "$BACKEND_HEALTH_URL" || true
@@ -260,7 +306,7 @@ awk -v actual="$post_memory_pressure_avg10" -v maximum="$MAX_MEMORY_PRESSURE_AVG
   || fail "Post-start memory-pressure gate failed."
 [[ "$post_free_disk_mib" =~ ^[0-9]+$ \
   && "$post_free_disk_mib" -ge "$MIN_FREE_DISK_MIB" ]] \
-  || fail "Post-start free-disk gate failed."
+  || fail "Post-start Docker data-root free-disk gate failed."
 [[ "$post_api_code" == "$pre_api_code" \
   && "$post_api_sha256" == "$pre_api_sha256" ]] \
   || fail "API health changed after starting Scrob."

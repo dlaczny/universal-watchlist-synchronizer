@@ -14,6 +14,8 @@ readonly HEALTH_SLEEP_SECONDS="5"
 
 writers_quiesced=false
 lock_acquired=false
+approved_container_id=""
+container_temporary_directory_created=false
 container_temporary_directory="/tmp/watchlist-scrob-backup-$$"
 backup_directory=""
 
@@ -23,7 +25,11 @@ fail() {
 }
 
 compose() {
-  docker compose --env-file "$SCROB_ENV_FILE" -f "$COMPOSE_FILE" "$@"
+  docker compose \
+    --project-name watchlist-scrob \
+    --env-file "$SCROB_ENV_FILE" \
+    -f "$COMPOSE_FILE" \
+    "$@"
 }
 
 validate_scrob_env() {
@@ -66,13 +72,46 @@ validate_scrob_env() {
     || fail "Scrob environment file is missing a required key."
 }
 
+validate_approved_container() {
+  local running_image compose_identity
+  [[ "$approved_container_id" =~ ^[0-9a-f]{64}$ ]] || return 1
+  running_image="$(
+    docker inspect \
+      --format '{{.Config.Image}}' \
+      "$approved_container_id" 2>/dev/null
+  )" || return 1
+  [[ "$running_image" == "$SCROB_IMAGE" ]] || return 1
+  compose_identity="$(
+    docker inspect \
+      --format '{{ index .Config.Labels "com.docker.compose.project" }}|{{ index .Config.Labels "com.docker.compose.service" }}' \
+      "$approved_container_id" 2>/dev/null
+  )" || return 1
+  [[ "$compose_identity" == "watchlist-scrob|scrob" ]]
+}
+
+docker_exec_approved() {
+  validate_approved_container \
+    || fail "Approved Scrob container identity changed during backup."
+  docker exec "$approved_container_id" "$@"
+}
+
+docker_cp_from_approved() {
+  local source_path="$1" destination_path="$2"
+  validate_approved_container \
+    || fail "Approved Scrob container identity changed during backup."
+  docker cp \
+    "$approved_container_id:$source_path" \
+    "$destination_path"
+}
+
 wait_for_scrob_health() {
   local attempt health
   for ((attempt = 1; attempt <= HEALTH_ATTEMPTS; attempt++)); do
+    validate_approved_container || return 1
     health="$(
       docker inspect \
         --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' \
-        "$SCROB_CONTAINER" 2>/dev/null || true
+        "$approved_container_id" 2>/dev/null || true
     )"
     if [[ "$health" == "healthy" ]]; then
       return 0
@@ -84,27 +123,38 @@ wait_for_scrob_health() {
 
 resume_writes() {
   if [[ "$writers_quiesced" == "true" ]]; then
-    docker exec "$SCROB_CONTAINER" \
-      supervisorctl start backend frontend >/dev/null
+    docker_exec_approved \
+      supervisorctl start backend frontend >/dev/null || return 1
+    wait_for_scrob_health || return 1
     writers_quiesced=false
-    wait_for_scrob_health
   fi
 }
 
 handle_exit() {
-  local status="$?" restart_status=0
+  local status="$?" restart_status=0 cleanup_status=0
   trap - EXIT INT TERM
+  set +e
   if [[ "$writers_quiesced" == "true" ]]; then
     resume_writes || restart_status="$?"
   fi
-  if [[ "$lock_acquired" == "true" \
+  if [[ "$container_temporary_directory_created" == "true" \
+    && "$lock_acquired" == "true" \
     && "$container_temporary_directory" =~ ^/tmp/watchlist-scrob-backup-[0-9]+$ ]]; then
-    docker exec "$SCROB_CONTAINER" \
-      rm -rf -- "$container_temporary_directory" >/dev/null 2>&1 || true
+    if validate_approved_container; then
+      docker exec "$approved_container_id" \
+        rm -rf -- "$container_temporary_directory" >/dev/null 2>&1 \
+        || cleanup_status="$?"
+    else
+      cleanup_status=1
+    fi
   fi
   if [[ "$restart_status" -ne 0 ]]; then
     printf 'ERROR: Scrob writers did not recover after backup.\n' >&2
-    status="$restart_status"
+    status=1
+  fi
+  if [[ "$cleanup_status" -ne 0 ]]; then
+    printf 'ERROR: Scrob backup temporary data could not be safely removed.\n' >&2
+    status=1
   fi
   exit "$status"
 }
@@ -128,18 +178,12 @@ exec 9>"$LOCK_FILE"
 flock -n 9 || fail "Another Scrob lifecycle operation is already running."
 lock_acquired=true
 compose config --quiet
-wait_for_scrob_health || fail "Scrob is not healthy; backup did not start."
-running_image="$(
-  docker inspect --format '{{.Config.Image}}' "$SCROB_CONTAINER"
-)"
-[[ "$running_image" == "$SCROB_IMAGE" ]] \
-  || fail "Running Scrob image does not match the approved immutable image."
-[[ "$(
-  docker inspect \
-    --format '{{ index .Config.Labels "com.docker.compose.project" }}|{{ index .Config.Labels "com.docker.compose.service" }}' \
-    "$SCROB_CONTAINER"
-)" == "watchlist-scrob|scrob" ]] \
+approved_container_id="$(compose ps -q scrob)"
+[[ "$approved_container_id" =~ ^[0-9a-f]{64}$ ]] \
+  || fail "Compose did not return one immutable Scrob container ID."
+validate_approved_container \
   || fail "Running Scrob container does not have the approved Compose identity."
+wait_for_scrob_health || fail "Scrob is not healthy; backup did not start."
 [[ "$container_temporary_directory" =~ ^/tmp/watchlist-scrob-backup-[0-9]+$ ]] \
   || fail "Container backup path is unsafe."
 
@@ -149,13 +193,14 @@ backup_directory="$BACKUP_ROOT/$backup_id"
 mkdir -p "$BACKUP_ROOT"
 mkdir -m 0700 "$backup_directory"
 
-docker exec "$SCROB_CONTAINER" \
+docker_exec_approved \
   mkdir -m 0700 "$container_temporary_directory"
+container_temporary_directory_created=true
 
 writers_quiesced=true
-docker exec "$SCROB_CONTAINER" \
+docker_exec_approved \
   supervisorctl stop backend frontend >/dev/null
-docker exec "$SCROB_CONTAINER" \
+docker_exec_approved \
   supervisorctl status postgres |
   grep -q 'RUNNING'
 
@@ -186,7 +231,7 @@ FROM watchlist_scrob_backup_counts;
 SQL
 
 database_counts="$(
-  docker exec "$SCROB_CONTAINER" \
+  docker_exec_approved \
     psql -h 127.0.0.1 -U scrob -d scrob \
       --quiet --tuples-only --no-align \
       --command "$count_sql" |
@@ -197,16 +242,16 @@ database_counts="$(
 table_count="${database_counts%%|*}"
 row_count="${database_counts##*|}"
 
-docker exec "$SCROB_CONTAINER" \
+docker_exec_approved \
   pg_dump -h 127.0.0.1 -U scrob -d scrob \
     --format=custom --no-owner --no-acl \
     --file="$container_temporary_directory/scrob-postgres.dump"
-docker exec "$SCROB_CONTAINER" \
+docker_exec_approved \
   tar --create --gzip \
     --file="$container_temporary_directory/scrob-app-data.tar.gz" \
     --directory=/app/backend/data .
 app_file_count="$(
-  docker exec "$SCROB_CONTAINER" \
+  docker_exec_approved \
     sh -c 'find /app/backend/data -type f | wc -l' |
     tr -d '[:space:]'
 )"
@@ -215,11 +260,11 @@ app_file_count="$(
 postgres_path="$backup_directory/scrob-postgres.dump"
 app_data_path="$backup_directory/scrob-app-data.tar.gz"
 manifest_path="$backup_directory/manifest.txt"
-docker cp \
-  "$SCROB_CONTAINER:$container_temporary_directory/scrob-postgres.dump" \
+docker_cp_from_approved \
+  "$container_temporary_directory/scrob-postgres.dump" \
   "$postgres_path" >/dev/null
-docker cp \
-  "$SCROB_CONTAINER:$container_temporary_directory/scrob-app-data.tar.gz" \
+docker_cp_from_approved \
+  "$container_temporary_directory/scrob-app-data.tar.gz" \
   "$app_data_path" >/dev/null
 [[ -s "$postgres_path" && -s "$app_data_path" ]] \
   || fail "Backup artifacts must be nonempty."
@@ -245,8 +290,9 @@ app_data_size_bytes="$(stat -c '%s' "$app_data_path")"
 chmod 0600 "$manifest_path" "$postgres_path" "$app_data_path"
 
 resume_writes || fail "Scrob writers did not recover after backup."
-docker exec "$SCROB_CONTAINER" \
+docker_exec_approved \
   rm -rf -- "$container_temporary_directory" >/dev/null
+container_temporary_directory_created=false
 
 printf 'backupPath=%s\n' "$backup_directory"
 printf 'manifestPath=%s\n' "$manifest_path"
