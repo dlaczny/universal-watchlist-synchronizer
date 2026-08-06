@@ -18,6 +18,7 @@ approved_container_id=""
 container_temporary_directory_created=false
 container_temporary_directory="/tmp/watchlist-scrob-backup-$$"
 backup_directory=""
+manifest_temporary_path=""
 
 fail() {
   printf 'ERROR: %s\n' "$*" >&2
@@ -148,6 +149,11 @@ handle_exit() {
       cleanup_status=1
     fi
   fi
+  if [[ -n "$manifest_temporary_path" \
+    && "$manifest_temporary_path" == "$backup_directory/.manifest.txt.$$" \
+    && -f "$manifest_temporary_path" ]]; then
+    rm -f -- "$manifest_temporary_path" || cleanup_status=1
+  fi
   if [[ "$restart_status" -ne 0 ]]; then
     printf 'ERROR: Scrob writers did not recover after backup.\n' >&2
     status=1
@@ -163,7 +169,7 @@ trap handle_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for command in awk chmod date docker flock grep mkdir rm sha256sum sleep stat tr; do
+for command in awk chmod date docker flock grep mkdir mv rm sha256sum sleep stat tr; do
   command -v "$command" >/dev/null || fail "Required command is unavailable: $command"
 done
 
@@ -260,6 +266,9 @@ app_file_count="$(
 postgres_path="$backup_directory/scrob-postgres.dump"
 app_data_path="$backup_directory/scrob-app-data.tar.gz"
 manifest_path="$backup_directory/manifest.txt"
+manifest_temporary_path="$backup_directory/.manifest.txt.$$"
+[[ ! -e "$manifest_path" && ! -e "$manifest_temporary_path" ]] \
+  || fail "Backup manifest path already exists."
 docker_cp_from_approved \
   "$container_temporary_directory/scrob-postgres.dump" \
   "$postgres_path" >/dev/null
@@ -286,8 +295,10 @@ app_data_size_bytes="$(stat -c '%s' "$app_data_path")"
   printf 'tableCount=%s\n' "$table_count"
   printf 'rowCount=%s\n' "$row_count"
   printf 'appFileCount=%s\n' "$app_file_count"
-} >"$manifest_path"
-chmod 0600 "$manifest_path" "$postgres_path" "$app_data_path"
+} >"$manifest_temporary_path"
+chmod 0600 "$manifest_temporary_path" "$postgres_path" "$app_data_path"
+mv -- "$manifest_temporary_path" "$manifest_path"
+manifest_temporary_path=""
 
 resume_writes || fail "Scrob writers did not recover after backup."
 docker_exec_approved \

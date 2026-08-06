@@ -17,10 +17,11 @@ temporary_container="$restore_prefix-service"
 temporary_app_volume="$restore_prefix-app-data"
 temporary_postgres_volume="$restore_prefix-postgres-data"
 temporary_network="$restore_prefix-network"
-container_created=false
-app_volume_created=false
-postgres_volume_created=false
-network_created=false
+container_creation_attempted=false
+app_volume_creation_attempted=false
+postgres_volume_creation_attempted=false
+network_creation_attempted=false
+effective_uid=""
 
 fail() {
   printf 'ERROR: %s\n' "$*" >&2
@@ -68,36 +69,170 @@ validate_scrob_env() {
 }
 
 validate_resource_names() {
-  [[ "$restore_prefix" =~ ^watchlist-scrob-restore-[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]]
-  [[ "$temporary_container" == "$restore_prefix-service" ]]
-  [[ "$temporary_app_volume" == "$restore_prefix-app-data" ]]
-  [[ "$temporary_postgres_volume" == "$restore_prefix-postgres-data" ]]
-  [[ "$temporary_network" == "$restore_prefix-network" ]]
+  [[ "$restore_prefix" =~ ^watchlist-scrob-restore-[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]] \
+    || return 1
+  [[ "$temporary_container" == "$restore_prefix-service" ]] || return 1
+  [[ "$temporary_app_volume" == "$restore_prefix-app-data" ]] || return 1
+  [[ "$temporary_postgres_volume" == "$restore_prefix-postgres-data" ]] \
+    || return 1
+  [[ "$temporary_network" == "$restore_prefix-network" ]] || return 1
 }
 
-container_has_restore_label() {
-  [[ "$(
-    docker inspect \
-      --format '{{ index .Config.Labels "io.watchlist.scrob.restore" }}' \
-      "$temporary_container" 2>/dev/null || true
-  )" == "$restore_prefix" ]]
+container_has_restore_identity() {
+  local identity format
+  format="{{.Name}}|{{.Config.Image}}|"
+  format+='{{ index .Config.Labels "io.watchlist.scrob.restore" }}|'
+  format+="{{if index .NetworkSettings.Networks \"$temporary_network\"}}"
+  format+="$temporary_network"
+  format+='{{end}}|{{len .NetworkSettings.Networks}}'
+  identity="$(
+    docker container inspect \
+      --format "$format" \
+      "$temporary_container" 2>/dev/null
+  )" || return 1
+  [[ "$identity" == \
+    "/$temporary_container|$SCROB_IMAGE|$restore_prefix|$temporary_network|1" ]]
 }
 
-volume_has_restore_label() {
-  local volume_name="$1"
-  [[ "$(
+volume_has_restore_identity() {
+  local volume_name="$1" identity
+  identity="$(
     docker volume inspect \
-      --format '{{ index .Labels "io.watchlist.scrob.restore" }}' \
-      "$volume_name" 2>/dev/null || true
-  )" == "$restore_prefix" ]]
+      --format '{{.Name}}|{{.Driver}}|{{ index .Labels "io.watchlist.scrob.restore" }}' \
+      "$volume_name" 2>/dev/null
+  )" || return 1
+  [[ "$identity" == "$volume_name|local|$restore_prefix" ]]
 }
 
-network_has_restore_label() {
-  [[ "$(
+network_has_restore_identity() {
+  local identity
+  identity="$(
     docker network inspect \
-      --format '{{.Internal}}|{{ index .Labels "io.watchlist.scrob.restore" }}' \
-      "$temporary_network" 2>/dev/null || true
-  )" == "true|$restore_prefix" ]]
+      --format '{{.Name}}|{{.Driver}}|{{.Internal}}|{{ index .Labels "io.watchlist.scrob.restore" }}' \
+      "$temporary_network" 2>/dev/null
+  )" || return 1
+  [[ "$identity" == \
+    "$temporary_network|bridge|true|$restore_prefix" ]]
+}
+
+exact_resource_is_absent() {
+  local kind="$1" resource_name="$2" found
+  case "$kind" in
+    container)
+      found="$(
+        docker container ls --all \
+          --filter "name=^/$resource_name$" \
+          --format '{{.Names}}'
+      )" || return 1
+      ;;
+    network)
+      found="$(
+        docker network ls \
+          --filter "name=^$resource_name$" \
+          --format '{{.Name}}'
+      )" || return 1
+      ;;
+    volume)
+      found="$(
+        docker volume ls \
+          --filter "name=^$resource_name$" \
+          --format '{{.Name}}'
+      )" || return 1
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+  [[ -z "$found" ]]
+}
+
+preflight_restore_resource_names() {
+  exact_resource_is_absent container "$temporary_container" \
+    || fail "Temporary restore container already exists or absence was not verified."
+  exact_resource_is_absent network "$temporary_network" \
+    || fail "Temporary restore network already exists or absence was not verified."
+  exact_resource_is_absent volume "$temporary_app_volume" \
+    || fail "Temporary app-data volume already exists or absence was not verified."
+  exact_resource_is_absent volume "$temporary_postgres_volume" \
+    || fail "Temporary PostgreSQL volume already exists or absence was not verified."
+}
+
+require_safe_input_metadata() {
+  local path="$1" expected_type="$2" expected_mode="$3" require_single_link="$4"
+  local description="$5" metadata mode_hex actual_mode owner links
+  local type_bits expected_type_bits
+  metadata="$(stat -c '%f|%a|%u|%h' -- "$path" 2>/dev/null)" \
+    || fail "$description metadata is unsafe."
+  IFS='|' read -r mode_hex actual_mode owner links <<<"$metadata"
+  [[ "$mode_hex" =~ ^[0-9a-fA-F]+$ ]] \
+    || fail "$description metadata is unsafe."
+  type_bits=$((16#$mode_hex & 0170000))
+  case "$expected_type" in
+    directory) expected_type_bits=$((0040000)) ;;
+    "regular file") expected_type_bits=$((0100000)) ;;
+    *) fail "$description metadata policy is invalid." ;;
+  esac
+  [[ "$type_bits" -eq "$expected_type_bits" \
+    && "$actual_mode" == "$expected_mode" \
+    && "$owner" =~ ^[0-9]+$ \
+    && ("$owner" == "$effective_uid" || "$owner" == "0") \
+    && "$links" =~ ^[1-9][0-9]*$ ]] \
+    || fail "$description metadata is unsafe."
+  if [[ "$require_single_link" == "true" ]]; then
+    [[ "$links" == "1" ]] || fail "$description metadata is unsafe."
+  fi
+}
+
+cleanup_attempted_container() {
+  if [[ "$container_creation_attempted" != "true" ]]; then
+    return 0
+  fi
+  if container_has_restore_identity; then
+    docker rm -f "$temporary_container" >/dev/null || return 1
+    container_creation_attempted=false
+    return 0
+  fi
+  if exact_resource_is_absent container "$temporary_container"; then
+    container_creation_attempted=false
+    return 0
+  fi
+  printf 'ERROR: Refusing to remove a conflicting restore container.\n' >&2
+  return 1
+}
+
+cleanup_attempted_network() {
+  if [[ "$network_creation_attempted" != "true" ]]; then
+    return 0
+  fi
+  if network_has_restore_identity; then
+    docker network rm "$temporary_network" >/dev/null || return 1
+    network_creation_attempted=false
+    return 0
+  fi
+  if exact_resource_is_absent network "$temporary_network"; then
+    network_creation_attempted=false
+    return 0
+  fi
+  printf 'ERROR: Refusing to remove a conflicting restore network.\n' >&2
+  return 1
+}
+
+cleanup_attempted_volume() {
+  local volume_name="$1" attempted_variable="$2"
+  if [[ "${!attempted_variable}" != "true" ]]; then
+    return 0
+  fi
+  if volume_has_restore_identity "$volume_name"; then
+    docker volume rm "$volume_name" >/dev/null || return 1
+    printf -v "$attempted_variable" '%s' false
+    return 0
+  fi
+  if exact_resource_is_absent volume "$volume_name"; then
+    printf -v "$attempted_variable" '%s' false
+    return 0
+  fi
+  printf 'ERROR: Refusing to remove a conflicting restore volume.\n' >&2
+  return 1
 }
 
 cleanup_restore_resources() {
@@ -107,45 +242,14 @@ cleanup_restore_resources() {
     return 1
   }
 
-  if [[ "$container_created" == "true" ]]; then
-    if container_has_restore_label; then
-      docker rm -f "$temporary_container" >/dev/null || cleanup_status="$?"
-      container_created=false
-    else
-      printf 'ERROR: Refusing to remove an unlabeled restore container.\n' >&2
-      cleanup_status=1
-    fi
-  fi
-
-  if [[ "$network_created" == "true" ]]; then
-    if network_has_restore_label; then
-      docker network rm "$temporary_network" >/dev/null || cleanup_status="$?"
-      network_created=false
-    else
-      printf 'ERROR: Refusing to remove an unverified restore network.\n' >&2
-      cleanup_status=1
-    fi
-  fi
-
-  if [[ "$app_volume_created" == "true" ]]; then
-    if volume_has_restore_label "$temporary_app_volume"; then
-      docker volume rm "$temporary_app_volume" >/dev/null || cleanup_status="$?"
-      app_volume_created=false
-    else
-      printf 'ERROR: Refusing to remove an unlabeled app-data restore volume.\n' >&2
-      cleanup_status=1
-    fi
-  fi
-
-  if [[ "$postgres_volume_created" == "true" ]]; then
-    if volume_has_restore_label "$temporary_postgres_volume"; then
-      docker volume rm "$temporary_postgres_volume" >/dev/null || cleanup_status="$?"
-      postgres_volume_created=false
-    else
-      printf 'ERROR: Refusing to remove an unlabeled PostgreSQL restore volume.\n' >&2
-      cleanup_status=1
-    fi
-  fi
+  cleanup_attempted_container || cleanup_status=1
+  cleanup_attempted_network || cleanup_status=1
+  cleanup_attempted_volume \
+    "$temporary_app_volume" app_volume_creation_attempted \
+    || cleanup_status=1
+  cleanup_attempted_volume \
+    "$temporary_postgres_volume" postgres_volume_creation_attempted \
+    || cleanup_status=1
 
   return "$cleanup_status"
 }
@@ -153,6 +257,7 @@ cleanup_restore_resources() {
 handle_exit() {
   local status="$?" cleanup_status=0
   trap - EXIT INT TERM
+  set +e
   cleanup_restore_resources || cleanup_status="$?"
   if [[ "$cleanup_status" -ne 0 ]]; then
     status="$cleanup_status"
@@ -196,13 +301,15 @@ trap handle_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for command in awk date docker flock sha256sum sleep stat tar tr; do
+for command in awk date docker flock id sha256sum sleep stat tar tr; do
   command -v "$command" >/dev/null || fail "Required command is unavailable: $command"
 done
 
 [[ "$#" -eq 1 ]] || fail "Usage: restore-scrob-backup.sh BACKUP_DIRECTORY"
-[[ -d "$backup_directory" && ! -L "$backup_directory" ]] \
-  || fail "Backup directory must be a regular directory."
+effective_uid="$(id -u)"
+[[ "$effective_uid" =~ ^[0-9]+$ ]] || fail "Effective user identity is invalid."
+require_safe_input_metadata \
+  "$backup_directory" directory 700 false "Backup directory"
 [[ -f "$SCROB_ENV_FILE" && ! -L "$SCROB_ENV_FILE" ]] \
   || fail "Missing regular Scrob environment file: $SCROB_ENV_FILE"
 [[ "$(stat -c '%a' "$SCROB_ENV_FILE")" == "600" ]] \
@@ -211,11 +318,10 @@ validate_scrob_env
 validate_resource_names || fail "Temporary restore resource names are unsafe."
 exec 9>"$LOCK_FILE"
 flock -n 9 || fail "Another Scrob lifecycle operation is already running."
-docker image inspect "$SCROB_IMAGE" >/dev/null
 
 manifest_path="$backup_directory/manifest.txt"
-[[ -f "$manifest_path" && ! -L "$manifest_path" ]] \
-  || fail "Backup manifest is missing."
+require_safe_input_metadata \
+  "$manifest_path" "regular file" 600 true "Backup manifest"
 [[ "$(manifest_value formatVersion "$manifest_path")" == "1" ]] \
   || fail "Backup manifest version is unsupported."
 [[ "$(manifest_value image "$manifest_path")" == "$SCROB_IMAGE" ]] \
@@ -229,9 +335,13 @@ app_data_file="$(manifest_value appDataFile "$manifest_path")"
   || fail "App-data backup filename is invalid."
 postgres_path="$backup_directory/$postgres_file"
 app_data_path="$backup_directory/$app_data_file"
-[[ -f "$postgres_path" && ! -L "$postgres_path" && -s "$postgres_path" ]] \
+require_safe_input_metadata \
+  "$postgres_path" "regular file" 600 true "PostgreSQL backup artifact"
+require_safe_input_metadata \
+  "$app_data_path" "regular file" 600 true "App-data backup artifact"
+[[ -s "$postgres_path" ]] \
   || fail "PostgreSQL backup artifact is invalid."
-[[ -f "$app_data_path" && ! -L "$app_data_path" && -s "$app_data_path" ]] \
+[[ -s "$app_data_path" ]] \
   || fail "App-data backup artifact is invalid."
 
 expected_postgres_sha256="$(manifest_value postgresSha256 "$manifest_path")"
@@ -246,9 +356,12 @@ expected_app_file_count="$(manifest_value appFileCount "$manifest_path")"
   || fail "PostgreSQL checksum is invalid."
 [[ "$expected_app_data_sha256" =~ ^[0-9a-f]{64}$ ]] \
   || fail "App-data checksum is invalid."
-for count in \
+for size in \
   "$expected_postgres_size" \
-  "$expected_app_data_size" \
+  "$expected_app_data_size"; do
+  [[ "$size" =~ ^[1-9][0-9]*$ ]] || fail "Backup manifest size is invalid."
+done
+for count in \
   "$expected_table_count" \
   "$expected_row_count" \
   "$expected_app_file_count"; do
@@ -273,30 +386,32 @@ tar --list --gzip --file="$app_data_path" |
         ;;
     esac
   done
+docker image inspect "$SCROB_IMAGE" >/dev/null
+preflight_restore_resource_names
 docker run --rm --network none --entrypoint pg_restore \
   --volume "$backup_directory:/backup:ro" \
   "$SCROB_IMAGE" --list "/backup/$postgres_file" >/dev/null
 
+network_creation_attempted=true
 docker network create \
   --driver bridge \
   --internal \
   --label "$RESTORE_LABEL=$restore_prefix" \
   "$temporary_network" >/dev/null
-network_created=true
-network_has_restore_label \
+network_has_restore_identity \
   || fail "Temporary restore network isolation or label verification failed."
 
+app_volume_creation_attempted=true
 docker volume create \
   --label "$RESTORE_LABEL=$restore_prefix" \
   "$temporary_app_volume" >/dev/null
-app_volume_created=true
+postgres_volume_creation_attempted=true
 docker volume create \
   --label "$RESTORE_LABEL=$restore_prefix" \
   "$temporary_postgres_volume" >/dev/null
-postgres_volume_created=true
-volume_has_restore_label "$temporary_app_volume" \
+volume_has_restore_identity "$temporary_app_volume" \
   || fail "Temporary app-data volume label verification failed."
-volume_has_restore_label "$temporary_postgres_volume" \
+volume_has_restore_identity "$temporary_postgres_volume" \
   || fail "Temporary PostgreSQL volume label verification failed."
 
 docker run --rm --network none \
@@ -307,6 +422,7 @@ docker run --rm --network none \
   "$SCROB_IMAGE" \
   --extract --gzip --file="/backup/$app_data_file" --directory=/restore
 
+container_creation_attempted=true
 docker run --detach \
   --name "$temporary_container" \
   --label "$RESTORE_LABEL=$restore_prefix" \
@@ -327,14 +443,13 @@ docker run --detach \
   --volume "$temporary_app_volume:/app/backend/data" \
   --volume "$temporary_postgres_volume:/app/postgres/data" \
   "$SCROB_IMAGE" >/dev/null
-container_created=true
-container_has_restore_label \
+container_has_restore_identity \
   || fail "Temporary restore container label verification failed."
 wait_for_restore_health || fail "Temporary Scrob did not become healthy."
 
 docker exec "$temporary_container" \
   supervisorctl stop backend frontend >/dev/null
-container_has_restore_label \
+container_has_restore_identity \
   || fail "Temporary restore container identity changed before database restore."
 docker cp "$postgres_path" "$temporary_container:/tmp/scrob-postgres.dump" >/dev/null
 docker exec "$temporary_container" \

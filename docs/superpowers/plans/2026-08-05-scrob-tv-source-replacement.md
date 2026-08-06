@@ -11,7 +11,7 @@ tags:
   - migration
   - rollout
 timestamp: 2026-08-05T00:00:00Z
-version: 1.0.0
+version: 1.0.1
 ---
 
 # Scrob TV Source Replacement Implementation Plan
@@ -765,8 +765,14 @@ false.
 - [ ] **Step 2: Re-verify backups before mutation**
 
 Verify the existing Mongo dump checksums and restore evidence. Create and
-restore-verify a fresh Scrob backup. Back up worker SQLite. Confirm the prior
-API SHA, compose configuration, environment-file modes, and rollback commands.
+restore-verify a fresh Scrob backup. This is the required exact-image
+integration smoke: execute the real backup and isolated restore scripts against
+the approved immutable Scrob image on the deployment host, require both health
+phases, database replacement with `pg_restore --exit-on-error`, matching
+database/app counts, and complete labeled temporary-resource cleanup. Local
+stateful shell tests do not satisfy this host gate. Back up worker SQLite.
+Confirm the prior API SHA, compose configuration, environment-file modes, and
+rollback commands.
 
 - [ ] **Step 3: Dark-deploy and bootstrap Scrob**
 

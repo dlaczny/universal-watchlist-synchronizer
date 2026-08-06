@@ -9,7 +9,7 @@ tags:
   - plex
   - operations
 timestamp: 2026-08-05T00:00:00Z
-version: 1.5.1
+version: 1.5.2
 ---
 
 # Safety Boundary
@@ -159,7 +159,9 @@ the writers marked quiesced until health succeeds, and retries recovery during
 failure handling when an earlier recovery attempt was incomplete. Output is
 limited to protected artifact paths, SHA-256 checksums, byte sizes, and
 redacted aggregate counts. Preserve the entire mode-`0700` backup directory;
-do not copy individual files without its mode-`0600` manifest.
+do not copy individual files without its mode-`0600` manifest. The manifest is
+published by an atomic rename only after both restricted artifacts, their
+checksums, sizes, and redacted counts are complete.
 
 ## Verify A Scrob Restore
 
@@ -171,19 +173,37 @@ scripts/restore-scrob-backup.sh \
   /opt/watchlist-prod/backups/scrob/<backup-id>
 ```
 
-The restore verifier checks checksums, sizes, archive paths, and the protected
-environment-file mode before it creates resources. It restores into uniquely
-named, labeled temporary volumes on a uniquely named, labeled Docker
-`--internal` network, publishes the temporary UI only through a Docker-assigned
-`127.0.0.1` port, and starts the exact pinned image. The internal network has
-no external route, so restored provider credentials or schedules cannot reach
-LAN or Internet services. Health, exact aggregate database counts, and the
-app-file count must match the backup. Cleanup validates the exact
-`watchlist-scrob-restore-...` names, internal-network state, and labels before
-removing only those temporary resources. A label or name mismatch preserves
-the resource and fails closed; production volumes are never restore targets.
-Restoring into production requires a separate supervised incident procedure
-and explicit authorization.
+The restore verifier requires the backup directory to be an exact mode-`0700`
+directory. The manifest, PostgreSQL dump, and app-data archive must each be an
+exact mode-`0600` regular non-symlink file with one hard link. The accepted
+owner policy is exact: each directory or file must be owned by the effective
+invoking UID or by root (`UID 0`). Checksums, positive artifact sizes, archive
+paths, and the protected environment-file mode are validated before any Docker
+mutation.
+
+The verifier preflights that every generated exact container, network, and
+volume name is absent. It records each named-resource creation attempt before
+calling Docker, so its exit trap also handles the case where the daemon created
+the resource but the client returned failure. Cleanup inspects every attempted
+exact name and removes it only when its type, name, restore label, and relevant
+driver/internal-network/image/network identity all match this invocation. A
+missing resource needs no cleanup; an unlabeled or conflicting resource is
+preserved and causes a hard failure.
+
+The verifier restores into uniquely named, labeled temporary volumes on a
+uniquely named, labeled Docker `--internal` network, publishes the temporary UI
+only through a Docker-assigned `127.0.0.1` port, and starts the exact pinned
+image. The internal network has no external route, so restored provider
+credentials or schedules cannot reach LAN or Internet services. Health before
+and after database replacement, exact aggregate database counts, and the
+app-file count must match the backup. Production volumes are never restore
+targets. Restoring into production requires a separate supervised incident
+procedure and explicit authorization.
+
+Stateful local shell tests prove command ordering and failure cleanup without a
+Docker daemon. They are not an exact-image integration result. Task 12 must run
+one successful backup plus isolated restore smoke on the deployment host with
+the approved immutable Scrob image before production cutover.
 
 # Inspect The Backend Generation After Scrob Cutover
 
