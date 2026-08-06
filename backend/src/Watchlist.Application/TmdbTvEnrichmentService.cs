@@ -22,7 +22,13 @@ public sealed class TmdbTvEnrichmentService(
             previous,
             now,
             errors,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
+        ScheduleState schedule = await ResolveScheduleAsync(
+            current.Ids.TraktId,
+            metadata.TmdbId,
+            orderedSeasonNumbers,
+            errors,
+            cancellationToken).ConfigureAwait(false);
         TvShow? providerPrevious = metadata.TmdbId is > 0
             && previous?.TmdbId == metadata.TmdbId
             ? previous
@@ -33,7 +39,7 @@ public sealed class TmdbTvEnrichmentService(
             providerPrevious?.Availability,
             now,
             errors,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
         IReadOnlyDictionary<int, TvProviderAvailability> seasonAvailability =
             await ResolveSeasonAvailabilityAsync(
                 current.Ids.TraktId,
@@ -42,7 +48,7 @@ public sealed class TmdbTvEnrichmentService(
                 providerPrevious,
                 now,
                 errors,
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
 
         return new TmdbTvEnrichmentResult(
             metadata.TvdbId,
@@ -57,7 +63,15 @@ public sealed class TmdbTvEnrichmentService(
             metadata.FetchedAt,
             showAvailability,
             seasonAvailability,
-            errors);
+            errors)
+        {
+            Seasons = schedule.Seasons,
+            ScheduleComplete = schedule.IsComplete,
+            AnyRegularSeasonAvailability = AggregateRegularSeasonAvailability(
+                orderedSeasonNumbers,
+                seasonAvailability,
+                schedule.IsComplete)
+        };
     }
 
     private async Task<MetadataState> ResolveMetadataAsync(
@@ -97,7 +111,7 @@ public sealed class TmdbTvEnrichmentService(
         {
             TmdbTvMetadataDto metadata = await metadataClient.GetTvMetadataAsync(
                 tmdbId,
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
             ValidateMetadata(metadata, tmdbId);
             (TvIdentityStatus status, int? resolvedTvdbId, string? identityError) =
                 ResolveTvdbIdentity(current.Ids.TvdbId, metadata.ExternalIds.TvdbId);
@@ -116,6 +130,78 @@ public sealed class TmdbTvEnrichmentService(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+    }
+
+    private async Task<ScheduleState> ResolveScheduleAsync(
+        long traktId,
+        int? tmdbId,
+        IReadOnlyList<int> seasonNumbers,
+        List<string> errors,
+        CancellationToken cancellationToken)
+    {
+        if (seasonNumbers.Count == 0)
+        {
+            return new ScheduleState([], true);
+        }
+
+        if (tmdbId is not int exactTmdbId)
+        {
+            return new ScheduleState([], false);
+        }
+
+        List<TmdbTvSeasonDto> seasons = [];
+        bool isComplete = true;
+        foreach (int[] batch in seasonNumbers.Chunk(4))
+        {
+            Task<ScheduleRead>[] requests = batch
+                .Select(seasonNumber => ReadSeasonAsync(
+                    exactTmdbId,
+                    seasonNumber,
+                    cancellationToken))
+                .ToArray();
+            ScheduleRead[] reads = await Task.WhenAll(requests).ConfigureAwait(false);
+            foreach (ScheduleRead read in reads)
+            {
+                if (read.Season is not null)
+                {
+                    seasons.Add(read.Season);
+                    continue;
+                }
+
+                isComplete = false;
+                errors.Add(Error(
+                    traktId,
+                    exactTmdbId,
+                    $"season_{read.SeasonNumber}_schedule",
+                    read.ErrorCode!));
+            }
+        }
+
+        return new ScheduleState(seasons, isComplete);
+    }
+
+    private async Task<ScheduleRead> ReadSeasonAsync(
+        int tmdbId,
+        int seasonNumber,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            TmdbTvSeasonDto season = await metadataClient.GetSeasonAsync(
+                tmdbId,
+                seasonNumber,
+                cancellationToken).ConfigureAwait(false);
+            ValidateSeason(season, seasonNumber);
+            return new ScheduleRead(seasonNumber, season, null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (TryGetErrorCode(exception, out string? code))
+        {
+            return new ScheduleRead(seasonNumber, null, code);
         }
     }
 
@@ -141,7 +227,7 @@ public sealed class TmdbTvEnrichmentService(
         {
             TmdbTvProviderDataDto providers = await metadataClient.GetTvProvidersAsync(
                 exactTmdbId,
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
             return MapAvailability(providers);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -186,7 +272,7 @@ public sealed class TmdbTvEnrichmentService(
                 TmdbTvProviderDataDto providers = await metadataClient.GetSeasonProvidersAsync(
                     exactTmdbId,
                     seasonNumber,
-                    cancellationToken);
+                    cancellationToken).ConfigureAwait(false);
                 result.Add(seasonNumber, MapAvailability(providers));
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -205,6 +291,32 @@ public sealed class TmdbTvEnrichmentService(
         }
 
         return result;
+    }
+
+    private static TvAnyRegularSeasonAvailabilityState AggregateRegularSeasonAvailability(
+        IReadOnlyList<int> seasonNumbers,
+        IReadOnlyDictionary<int, TvProviderAvailability> availability,
+        bool scheduleComplete)
+    {
+        if (seasonNumbers.Any(seasonNumber =>
+                availability.TryGetValue(
+                    seasonNumber,
+                    out TvProviderAvailability? seasonAvailability)
+                && seasonAvailability.State == TvProviderState.Available))
+        {
+            return TvAnyRegularSeasonAvailabilityState.Available;
+        }
+
+        bool everySeasonConfirmedUnavailable = scheduleComplete
+            && seasonNumbers.Count > 0
+            && seasonNumbers.All(seasonNumber =>
+                availability.TryGetValue(
+                    seasonNumber,
+                    out TvProviderAvailability? seasonAvailability)
+                && seasonAvailability.State == TvProviderState.ConfirmedUnavailable);
+        return everySeasonConfirmedUnavailable
+            ? TvAnyRegularSeasonAvailabilityState.ConfirmedUnavailable
+            : TvAnyRegularSeasonAvailabilityState.Uncertain;
     }
 
     private TvProviderAvailability MapAvailability(TmdbTvProviderDataDto providers)
@@ -421,6 +533,26 @@ public sealed class TmdbTvEnrichmentService(
         }
     }
 
+    private static void ValidateSeason(TmdbTvSeasonDto season, int expectedSeasonNumber)
+    {
+        if (season is null
+            || season.TmdbId <= 0
+            || season.SeasonNumber != expectedSeasonNumber
+            || season.Episodes is null
+            || season.Episodes.Any(episode =>
+                episode is null
+                || episode.TmdbId <= 0
+                || episode.SeasonNumber != expectedSeasonNumber
+                || episode.EpisodeNumber <= 0)
+            || season.Episodes.Select(episode => episode.TmdbId).Distinct().Count()
+                != season.Episodes.Count
+            || season.Episodes.Select(episode => episode.EpisodeNumber).Distinct().Count()
+                != season.Episodes.Count)
+        {
+            throw new TmdbParseException("TMDB TV season schedule was invalid.");
+        }
+    }
+
     private static string Error(long traktId, int? tmdbId, string stage, string code)
     {
         return $"trakt_id={traktId};tmdb_id={tmdbId?.ToString() ?? "missing"};stage={stage};code={code}";
@@ -503,4 +635,13 @@ public sealed class TmdbTvEnrichmentService(
             return string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant();
         }
     }
+
+    private sealed record ScheduleRead(
+        int SeasonNumber,
+        TmdbTvSeasonDto? Season,
+        string? ErrorCode);
+
+    private sealed record ScheduleState(
+        IReadOnlyList<TmdbTvSeasonDto> Seasons,
+        bool IsComplete);
 }

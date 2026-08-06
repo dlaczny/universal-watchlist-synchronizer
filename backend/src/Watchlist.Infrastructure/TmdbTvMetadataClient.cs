@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -30,12 +31,12 @@ public sealed class TmdbTvMetadataClient(
             httpClient,
             tmdbId,
             tmdbOptions,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
         TmdbTvExternalIdsResponse externalIds = await GetExternalIdsAsync(
             httpClient,
             tmdbId,
             tmdbOptions.AccessToken,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
 
         string? posterPath = NormalizeOptionalString(details.PosterPath);
         string? backdropPath = NormalizeOptionalString(details.BackdropPath);
@@ -60,7 +61,10 @@ public sealed class TmdbTvMetadataClient(
             details.VoteCount,
             new TmdbTvExternalIdsDto(
                 NormalizeOptionalString(externalIds.ImdbId),
-                externalIds.TvdbId is > 0 ? externalIds.TvdbId : null));
+                externalIds.TvdbId is > 0 ? externalIds.TvdbId : null))
+        {
+            RegularSeasonNumbers = GetRegularSeasonNumbers(details.Seasons)
+        };
     }
 
     public async Task<TmdbTvProviderDataDto> GetTvProvidersAsync(
@@ -94,7 +98,45 @@ public sealed class TmdbTvMetadataClient(
             $"/tv/{tmdbId}/season/{seasonNumber}/watch/providers",
             null,
             tmdbOptions.AccessToken,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<TmdbTvSeasonDto> GetSeasonAsync(
+        int tmdbId,
+        int seasonNumber,
+        CancellationToken cancellationToken)
+    {
+        EnsurePositive(tmdbId, nameof(tmdbId));
+        EnsurePositive(seasonNumber, nameof(seasonNumber));
+        TmdbOptions tmdbOptions = options.Value;
+        EnsureConfigured(tmdbOptions);
+        using HttpClient httpClient = httpClientFactory.CreateClient(HttpClientName);
+        string requestUri =
+            $"/tv/{tmdbId}/season/{seasonNumber}?language={tmdbOptions.Language}";
+        using HttpResponseMessage response = await GetAsync(
+            httpClient,
+            requestUri,
+            tmdbOptions.AccessToken,
+            cancellationToken).ConfigureAwait(false);
+
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            throw new TmdbTvNotFoundException(
+                $"TMDB TV show {tmdbId} season {seasonNumber} was not found.");
+        }
+
+        EnsureSuccess(response);
+        try
+        {
+            TmdbTvSeasonResponse season = await ReadJsonAsync<TmdbTvSeasonResponse>(
+                response,
+                cancellationToken).ConfigureAwait(false);
+            return MapSeason(season, seasonNumber);
+        }
+        catch (Exception exception) when (IsSourceShapeException(exception))
+        {
+            throw new TmdbParseException("TMDB TV season response was invalid.");
+        }
     }
 
     public async Task<TmdbWatchProviderCatalogDto> GetProviderCatalogAsync(
@@ -183,7 +225,7 @@ public sealed class TmdbTvMetadataClient(
             httpClient,
             requestUri,
             tmdbOptions.AccessToken,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
 
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
@@ -191,18 +233,28 @@ public sealed class TmdbTvMetadataClient(
         }
 
         EnsureSuccess(response);
-        TmdbTvDetailsResponse details = await ReadJsonAsync<TmdbTvDetailsResponse>(
-            response,
-            cancellationToken);
-        if (details.Id != tmdbId
-            || string.IsNullOrWhiteSpace(details.Name)
-            || string.IsNullOrWhiteSpace(details.OriginalName)
-            || details.Genres is null)
+        try
+        {
+            TmdbTvDetailsResponse details = await ReadJsonAsync<TmdbTvDetailsResponse>(
+                response,
+                cancellationToken).ConfigureAwait(false);
+            if (details.Id != tmdbId
+                || string.IsNullOrWhiteSpace(details.Name)
+                || string.IsNullOrWhiteSpace(details.OriginalName)
+                || details.Genres is null
+                || details.Seasons is null)
+            {
+                throw new TmdbParseException(
+                    "TMDB TV details response returned an invalid item.");
+            }
+
+            _ = GetRegularSeasonNumbers(details.Seasons);
+            return details;
+        }
+        catch (Exception exception) when (IsSourceShapeException(exception))
         {
             throw new TmdbParseException("TMDB TV details response returned an invalid item.");
         }
-
-        return details;
     }
 
     private async Task<TmdbTvExternalIdsResponse> GetExternalIdsAsync(
@@ -216,18 +268,102 @@ public sealed class TmdbTvMetadataClient(
             httpClient,
             requestUri,
             accessToken,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
 
         EnsureSuccess(response);
         TmdbTvExternalIdsResponse ids = await ReadJsonAsync<TmdbTvExternalIdsResponse>(
             response,
-            cancellationToken);
+            cancellationToken).ConfigureAwait(false);
         if (ids.Id != tmdbId || ids.TvdbId is <= 0)
         {
             throw new TmdbParseException("TMDB TV external IDs response returned an invalid item.");
         }
 
         return ids;
+    }
+
+    private static IReadOnlyList<int> GetRegularSeasonNumbers(
+        IReadOnlyList<TmdbTvSeasonSummaryResponse?>? seasons)
+    {
+        if (seasons is null)
+        {
+            throw new TmdbParseException("TMDB TV details response returned an invalid item.");
+        }
+
+        HashSet<int> seasonIds = [];
+        HashSet<int> seasonNumbers = [];
+        foreach (TmdbTvSeasonSummaryResponse? season in seasons)
+        {
+            if (season is null
+                || season.Id <= 0
+                || season.SeasonNumber < 0
+                || !seasonIds.Add(season.Id)
+                || !seasonNumbers.Add(season.SeasonNumber))
+            {
+                throw new TmdbParseException(
+                    "TMDB TV details response returned an invalid item.");
+            }
+        }
+
+        int[] regularSeasonNumbers = seasonNumbers
+            .Where(seasonNumber => seasonNumber > 0)
+            .Order()
+            .ToArray();
+        return Array.AsReadOnly(regularSeasonNumbers);
+    }
+
+    private static TmdbTvSeasonDto MapSeason(
+        TmdbTvSeasonResponse season,
+        int expectedSeasonNumber)
+    {
+        if (season.Id <= 0
+            || season.SeasonNumber != expectedSeasonNumber
+            || season.Episodes is null)
+        {
+            throw new TmdbParseException("TMDB TV season response was invalid.");
+        }
+
+        List<TmdbTvEpisodeDto> episodes = [];
+        HashSet<int> tmdbIds = [];
+        HashSet<int> episodeNumbers = [];
+        foreach (TmdbTvEpisodeResponse? episode in season.Episodes)
+        {
+            if (episode is null
+                || episode.Id <= 0
+                || episode.SeasonNumber != expectedSeasonNumber
+                || episode.EpisodeNumber <= 0
+                || !tmdbIds.Add(episode.Id)
+                || !episodeNumbers.Add(episode.EpisodeNumber))
+            {
+                throw new TmdbParseException("TMDB TV season response was invalid.");
+            }
+
+            episodes.Add(new TmdbTvEpisodeDto(
+                episode.Id,
+                episode.SeasonNumber,
+                episode.EpisodeNumber,
+                episode.Name,
+                ParseAirDate(episode.AirDate)));
+        }
+
+        return new TmdbTvSeasonDto(season.Id, season.SeasonNumber, episodes);
+    }
+
+    private static DateOnly? ParseAirDate(string? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        return DateOnly.TryParseExact(
+            value,
+            "yyyy-MM-dd",
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.None,
+            out DateOnly parsed)
+            ? parsed
+            : throw new TmdbParseException("TMDB TV season response was invalid.");
     }
 
     private async Task<TmdbTvProviderDataDto> GetProvidersAsync(
@@ -470,11 +606,30 @@ public sealed class TmdbTvMetadataClient(
         [property: JsonPropertyName("original_language")] string? OriginalLanguage,
         [property: JsonPropertyName("vote_average")] double? VoteAverage,
         [property: JsonPropertyName("vote_count")] int? VoteCount,
-        [property: JsonPropertyName("genres")] IReadOnlyList<TmdbGenreResponse>? Genres);
+        [property: JsonPropertyName("genres")] IReadOnlyList<TmdbGenreResponse>? Genres,
+        [property: JsonPropertyName("seasons"), JsonRequired]
+        IReadOnlyList<TmdbTvSeasonSummaryResponse?>? Seasons);
 
     private sealed record TmdbGenreResponse(
         [property: JsonPropertyName("id")] int Id,
         [property: JsonPropertyName("name")] string Name);
+
+    private sealed record TmdbTvSeasonSummaryResponse(
+        [property: JsonPropertyName("id")] int Id,
+        [property: JsonPropertyName("season_number"), JsonRequired] int SeasonNumber);
+
+    private sealed record TmdbTvSeasonResponse(
+        [property: JsonPropertyName("id")] int Id,
+        [property: JsonPropertyName("season_number")] int SeasonNumber,
+        [property: JsonPropertyName("episodes"), JsonRequired]
+        IReadOnlyList<TmdbTvEpisodeResponse?>? Episodes);
+
+    private sealed record TmdbTvEpisodeResponse(
+        [property: JsonPropertyName("id")] int Id,
+        [property: JsonPropertyName("season_number")] int SeasonNumber,
+        [property: JsonPropertyName("episode_number")] int EpisodeNumber,
+        [property: JsonPropertyName("name")] string? Name,
+        [property: JsonPropertyName("air_date")] string? AirDate);
 
     private sealed record TmdbTvExternalIdsResponse(
         int Id,

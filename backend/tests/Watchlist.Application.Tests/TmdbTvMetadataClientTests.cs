@@ -28,7 +28,12 @@ public sealed class TmdbTvMetadataClientTests
               "original_language": "en",
               "vote_average": 8.5,
               "vote_count": 25000,
-              "genres": [{ "id": 18, "name": "Drama" }]
+              "genres": [{ "id": 18, "name": "Drama" }],
+              "seasons": [
+                { "id": 1000, "season_number": 0 },
+                { "id": 1002, "season_number": 2 },
+                { "id": 1001, "season_number": 1 }
+              ]
             }
             """,
             ["/3/tv/1399/external_ids"] = """
@@ -58,7 +63,121 @@ public sealed class TmdbTvMetadataClientTests
             "en",
             8.5,
             25000,
-            new TmdbTvExternalIdsDto("tt0944947", 121361)));
+            new TmdbTvExternalIdsDto("tt0944947", 121361))
+        {
+            RegularSeasonNumbers = [1, 2]
+        });
+        result.RegularSeasonNumbers.Should().Equal(1, 2);
+    }
+
+    [Theory]
+    [InlineData("""{ "id": 1399, "name": "GOT", "original_name": "GOT", "genres": [], "seasons": null }""")]
+    [InlineData("""{ "id": 1399, "name": "GOT", "original_name": "GOT", "genres": [], "seasons": [null] }""")]
+    [InlineData("""{ "id": 1399, "name": "GOT", "original_name": "GOT", "genres": [], "seasons": [{ "id": 0, "season_number": 0 }] }""")]
+    [InlineData("""{ "id": 1399, "name": "GOT", "original_name": "GOT", "genres": [], "seasons": [{ "id": 1000 }] }""")]
+    [InlineData("""{ "id": 1399, "name": "GOT", "original_name": "GOT", "genres": [], "seasons": [{ "id": 1001, "season_number": -1 }] }""")]
+    [InlineData("""{ "id": 1399, "name": "GOT", "original_name": "GOT", "genres": [], "seasons": [{ "id": 1001, "season_number": 1 }, { "id": 1002, "season_number": 1 }] }""")]
+    [InlineData("""{ "id": 1399, "name": "GOT", "original_name": "GOT", "genres": [], "seasons": [{ "id": 1001, "season_number": 1 }, { "id": 1001, "season_number": 2 }] }""")]
+    public async Task GetTvMetadataAsync_WhenSeasonSummariesAreMalformed_ThrowsFixedParseException(
+        string payload)
+    {
+        TmdbTvMetadataClient client = CreateClient(new Dictionary<string, string>
+        {
+            ["/3/tv/1399?language=en-US"] = payload
+        });
+
+        Func<Task> action = () => client.GetTvMetadataAsync(1399, CancellationToken.None);
+
+        TmdbParseException exception = (await action.Should()
+            .ThrowAsync<TmdbParseException>())
+            .Which;
+        exception.Message.Should().Be("TMDB TV details response returned an invalid item.");
+        exception.ToString().Should().NotContain(payload);
+    }
+
+    [Fact]
+    public async Task GetSeasonAsync_MapsCompleteOrderedDateOnlyScheduleAndExactPath()
+    {
+        StaticTmdbHandler handler = new(new Dictionary<string, string>
+        {
+            ["/3/tv/1399/season/1?language=en-US"] = """
+            {
+              "id": 3624,
+              "season_number": 1,
+              "episodes": [
+                {
+                  "id": 63056,
+                  "season_number": 1,
+                  "episode_number": 2,
+                  "name": " The Kingsroad ",
+                  "air_date": null
+                },
+                {
+                  "id": 63055,
+                  "season_number": 1,
+                  "episode_number": 1,
+                  "name": "Winter Is Coming",
+                  "air_date": "2011-04-17"
+                }
+              ]
+            }
+            """
+        });
+        TmdbTvMetadataClient client = CreateClient(handler);
+
+        TmdbTvSeasonDto result = await client.GetSeasonAsync(
+            1399,
+            1,
+            CancellationToken.None);
+
+        handler.RequestedPathAndQueries.Should().Equal(
+            "/3/tv/1399/season/1?language=en-US");
+        result.TmdbId.Should().Be(3624);
+        result.SeasonNumber.Should().Be(1);
+        result.Episodes.Should().Equal(
+            new TmdbTvEpisodeDto(63055, 1, 1, "Winter Is Coming", new DateOnly(2011, 4, 17)),
+            new TmdbTvEpisodeDto(63056, 1, 2, "The Kingsroad", null));
+    }
+
+    [Theory]
+    [InlineData("""{ "id": 0, "season_number": 1, "episodes": [] }""")]
+    [InlineData("""{ "id": 3624, "season_number": 2, "episodes": [] }""")]
+    [InlineData("""{ "id": 3624, "season_number": 1, "episodes": null }""")]
+    [InlineData("""{ "id": 3624, "season_number": 1, "episodes": [null] }""")]
+    [InlineData("""{ "id": 3624, "season_number": 1, "episodes": [{ "id": 0, "season_number": 1, "episode_number": 1 }] }""")]
+    [InlineData("""{ "id": 3624, "season_number": 1, "episodes": [{ "id": 63055, "season_number": 0, "episode_number": 1 }] }""")]
+    [InlineData("""{ "id": 3624, "season_number": 1, "episodes": [{ "id": 63055, "season_number": 1, "episode_number": 0 }] }""")]
+    [InlineData("""{ "id": 3624, "season_number": 1, "episodes": [{ "id": 63055, "season_number": 1, "episode_number": 1, "air_date": "not-a-date" }] }""")]
+    [InlineData("""{ "id": 3624, "season_number": 1, "episodes": [{ "id": 63055, "season_number": 1, "episode_number": 1 }, { "id": 63055, "season_number": 1, "episode_number": 2 }] }""")]
+    [InlineData("""{ "id": 3624, "season_number": 1, "episodes": [{ "id": 63055, "season_number": 1, "episode_number": 1 }, { "id": 63056, "season_number": 1, "episode_number": 1 }] }""")]
+    public async Task GetSeasonAsync_WhenRequiredScheduleIsMalformed_ThrowsFixedParseException(
+        string payload)
+    {
+        TmdbTvMetadataClient client = CreateClient(new Dictionary<string, string>
+        {
+            ["/3/tv/1399/season/1?language=en-US"] = payload
+        });
+
+        Func<Task> action = () => client.GetSeasonAsync(1399, 1, CancellationToken.None);
+
+        TmdbParseException exception = (await action.Should()
+            .ThrowAsync<TmdbParseException>())
+            .Which;
+        exception.Message.Should().Be("TMDB TV season response was invalid.");
+        exception.ToString().Should().NotContain(payload);
+    }
+
+    [Fact]
+    public async Task GetSeasonAsync_WhenRequiredSeasonIsMissing_ThrowsTmdbTvNotFoundException()
+    {
+        TmdbTvMetadataClient client = CreateClient(new Dictionary<string, string>
+        {
+            ["/3/tv/1399/season/3?language=en-US"] = "__404__"
+        });
+
+        Func<Task> action = () => client.GetSeasonAsync(1399, 3, CancellationToken.None);
+
+        await action.Should().ThrowAsync<TmdbTvNotFoundException>();
     }
 
     [Fact]
@@ -162,7 +281,8 @@ public sealed class TmdbTvMetadataClientTests
               "id": 1399,
               "name": "GOT",
               "original_name": "GOT",
-              "genres": [{ "id": 18, "name": "Drama" }]
+              "genres": [{ "id": 18, "name": "Drama" }],
+              "seasons": []
             }
             """,
             ["/3/tv/1399/external_ids"] = """{ "id": 1399 }"""
@@ -178,10 +298,11 @@ public sealed class TmdbTvMetadataClientTests
     }
 
     [Theory]
-    [InlineData("""{ "id": 0, "name": "GOT", "original_name": "GOT", "genres": [] }""")]
-    [InlineData("""{ "id": 1399, "name": "", "original_name": "GOT", "genres": [] }""")]
-    [InlineData("""{ "id": 1399, "name": "GOT", "original_name": "", "genres": [] }""")]
-    [InlineData("""{ "id": 1399, "name": "GOT", "original_name": "GOT" }""")]
+    [InlineData("""{ "id": 0, "name": "GOT", "original_name": "GOT", "genres": [], "seasons": [] }""")]
+    [InlineData("""{ "id": 1399, "name": "", "original_name": "GOT", "genres": [], "seasons": [] }""")]
+    [InlineData("""{ "id": 1399, "name": "GOT", "original_name": "", "genres": [], "seasons": [] }""")]
+    [InlineData("""{ "id": 1399, "name": "GOT", "original_name": "GOT", "seasons": [] }""")]
+    [InlineData("""{ "id": 1399, "name": "GOT", "original_name": "GOT", "genres": [] }""")]
     public async Task GetTvMetadataAsync_WhenDetailsInvalid_ThrowsTmdbParseException(string detailsResponse)
     {
         TmdbTvMetadataClient client = CreateClient(new Dictionary<string, string>
@@ -474,10 +595,15 @@ public sealed class TmdbTvMetadataClientTests
             1399,
             0,
             CancellationToken.None);
+        Func<Task> schedule = () => client.GetSeasonAsync(
+            1399,
+            0,
+            CancellationToken.None);
 
         await metadata.Should().ThrowAsync<ArgumentOutOfRangeException>();
         await providers.Should().ThrowAsync<ArgumentOutOfRangeException>();
         await season.Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await schedule.Should().ThrowAsync<ArgumentOutOfRangeException>();
         factory.CreatedNames.Should().BeEmpty();
     }
 

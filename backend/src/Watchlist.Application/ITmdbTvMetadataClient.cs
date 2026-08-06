@@ -13,6 +13,14 @@ public interface ITmdbTvMetadataClient
         int seasonNumber,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Gets one complete regular-season schedule by exact TMDB show identity and season number.
+    /// </summary>
+    Task<TmdbTvSeasonDto> GetSeasonAsync(
+        int tmdbId,
+        int seasonNumber,
+        CancellationToken cancellationToken);
+
     Task<TmdbWatchProviderCatalogDto> GetProviderCatalogAsync(
         CancellationToken cancellationToken);
 

@@ -236,6 +236,11 @@ public sealed class TmdbTvWatchlistSyncServiceTests
             int seasonNumber,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        public Task<TmdbTvSeasonDto> GetSeasonAsync(
+            int tmdbId,
+            int seasonNumber,
+            CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public Task<TmdbWatchProviderCatalogDto> GetProviderCatalogAsync(
             CancellationToken cancellationToken) => throw new NotSupportedException();
 

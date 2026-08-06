@@ -615,6 +615,14 @@ public sealed class MongoTmdbProviderCatalogRepositoryTests : IAsyncLifetime
             throw new NotSupportedException();
         }
 
+        public Task<TmdbTvSeasonDto> GetSeasonAsync(
+            int tmdbId,
+            int seasonNumber,
+            CancellationToken cancellationToken)
+        {
+            throw new NotSupportedException();
+        }
+
         public async Task<TmdbWatchProviderCatalogDto> GetProviderCatalogAsync(
             CancellationToken cancellationToken)
         {
