@@ -1,0 +1,336 @@
+using FluentAssertions;
+using Watchlist.Application;
+
+namespace Watchlist.Application.Tests;
+
+public sealed class ScrobTvSourceCollectorTests
+{
+    private const int ListId = 42;
+
+    [Fact]
+    public async Task CollectAsync_ReadsEveryHistoryPageAndReturnsCoherentSnapshot()
+    {
+        DateTimeOffset watchedAt = new(2026, 8, 5, 20, 30, 0, TimeSpan.Zero);
+        ScrobCompletedEpisode repeated = new(700, 1, 1, watchedAt);
+        ScrobCompletedEpisode[] firstPageItems = Enumerable
+            .Repeat(repeated, 100)
+            .ToArray();
+        StubScrobTvClient client = new(
+            fingerprints: [Fingerprint("a"), Fingerprint("a")],
+            watchlist: [new ScrobWatchlistShow(700), new ScrobWatchlistShow(701)],
+            historyPages:
+            [
+                new ScrobHistoryPage(1, 100, 101, 2, firstPageItems),
+                new ScrobHistoryPage(
+                    2,
+                    100,
+                    101,
+                    2,
+                    [new ScrobCompletedEpisode(701, 2, 3, null)])
+            ],
+            nextUp: [new ScrobNextUpShow(700, 9001, 1, 2)]);
+        ScrobTvSourceCollector collector = new(client);
+
+        ScrobTvSourceSnapshot snapshot = await collector.CollectAsync(
+            ListId,
+            CancellationToken.None);
+
+        snapshot.Fingerprint.Should().Be(Fingerprint("a"));
+        snapshot.Watchlist.Should().Equal(
+            new ScrobWatchlistShow(700),
+            new ScrobWatchlistShow(701));
+        snapshot.CompletedEpisodes.Should().Equal(
+            repeated,
+            new ScrobCompletedEpisode(701, 2, 3, null));
+        snapshot.NextUp.Should().Equal(new ScrobNextUpShow(700, 9001, 1, 2));
+        client.RequestedHistoryPages.Should().Equal(1, 2);
+        client.Operations.Should().Equal(
+            "fingerprint",
+            "watchlist",
+            "history:1:100",
+            "history:2:100",
+            "next-up",
+            "fingerprint");
+    }
+
+    [Fact]
+    public async Task CollectAsync_DuplicateCompletedPlays_RetainsLatestKnownTimestamp()
+    {
+        DateTimeOffset earlier = new(2026, 8, 1, 10, 0, 0, TimeSpan.Zero);
+        DateTimeOffset later = new(2026, 8, 2, 10, 0, 0, TimeSpan.Zero);
+        StubScrobTvClient client = OnePageClient(
+            history:
+            [
+                new ScrobCompletedEpisode(700, 1, 2, null),
+                new ScrobCompletedEpisode(700, 1, 2, earlier),
+                new ScrobCompletedEpisode(700, 1, 2, later)
+            ]);
+        ScrobTvSourceCollector collector = new(client);
+
+        ScrobTvSourceSnapshot snapshot = await collector.CollectAsync(
+            ListId,
+            CancellationToken.None);
+
+        snapshot.CompletedEpisodes.Should().Equal(
+            new ScrobCompletedEpisode(700, 1, 2, later));
+    }
+
+    [Fact]
+    public async Task CollectAsync_OnlyUnknownDuplicateTimestamps_RemainsUnknown()
+    {
+        StubScrobTvClient client = OnePageClient(
+            history:
+            [
+                new ScrobCompletedEpisode(700, 1, 2, null),
+                new ScrobCompletedEpisode(700, 1, 2, null)
+            ]);
+        ScrobTvSourceCollector collector = new(client);
+
+        ScrobTvSourceSnapshot snapshot = await collector.CollectAsync(
+            ListId,
+            CancellationToken.None);
+
+        snapshot.CompletedEpisodes.Should().Equal(
+            new ScrobCompletedEpisode(700, 1, 2, null));
+    }
+
+    [Fact]
+    public async Task CollectAsync_SeasonZero_IsIgnored()
+    {
+        StubScrobTvClient client = OnePageClient(
+            history:
+            [
+                new ScrobCompletedEpisode(700, 0, 1, DateTimeOffset.UtcNow),
+                new ScrobCompletedEpisode(700, 1, 1, null)
+            ],
+            nextUp: [new ScrobNextUpShow(700, 9001, 1, 2)]);
+        ScrobTvSourceCollector collector = new(client);
+
+        ScrobTvSourceSnapshot snapshot = await collector.CollectAsync(
+            ListId,
+            CancellationToken.None);
+
+        snapshot.CompletedEpisodes.Should().Equal(
+            new ScrobCompletedEpisode(700, 1, 1, null));
+        snapshot.NextUp.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task CollectAsync_UnstartedNextUpRow_IsExcludedWithoutRejectingGeneration()
+    {
+        StubScrobTvClient client = OnePageClient(
+            history: [new ScrobCompletedEpisode(700, 1, 1, null)],
+            nextUp:
+            [
+                new ScrobNextUpShow(700, 9001, 1, 2),
+                new ScrobNextUpShow(701, 9002, 1, 1)
+            ]);
+        ScrobTvSourceCollector collector = new(client);
+
+        ScrobTvSourceSnapshot snapshot = await collector.CollectAsync(
+            ListId,
+            CancellationToken.None);
+
+        snapshot.NextUp.Should().Equal(new ScrobNextUpShow(700, 9001, 1, 2));
+    }
+
+    [Fact]
+    public async Task CollectAsync_DifferentBeforeAndAfterFingerprints_ThrowsRace()
+    {
+        StubScrobTvClient client = new(
+            fingerprints: [Fingerprint("a"), Fingerprint("b")],
+            watchlist: [new ScrobWatchlistShow(700)],
+            historyPages:
+            [
+                new ScrobHistoryPage(
+                    1,
+                    100,
+                    1,
+                    1,
+                    [new ScrobCompletedEpisode(700, 1, 1, null)])
+            ],
+            nextUp: []);
+        ScrobTvSourceCollector collector = new(client);
+
+        Func<Task> action = async () => await collector.CollectAsync(
+            ListId,
+            CancellationToken.None);
+
+        ScrobSourceRaceException exception = (await action.Should()
+            .ThrowAsync<ScrobSourceRaceException>())
+            .Which;
+        exception.Message.Should().Be("The Scrob source changed during collection.");
+        exception.InnerException.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task CollectAsync_FingerprintForDifferentConfiguredList_RejectsSnapshot()
+    {
+        ScrobTvSourceFingerprint mismatched = Fingerprint("a") with { ListId = 99 };
+        StubScrobTvClient client = new(
+            fingerprints: [mismatched, mismatched],
+            watchlist: [new ScrobWatchlistShow(700)],
+            historyPages:
+            [
+                new ScrobHistoryPage(
+                    1,
+                    100,
+                    1,
+                    1,
+                    [new ScrobCompletedEpisode(700, 1, 1, null)])
+            ],
+            nextUp: []);
+        ScrobTvSourceCollector collector = new(client);
+
+        Func<Task> action = async () => await collector.CollectAsync(
+            ListId,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<ScrobSourceSnapshotRejectedException>();
+    }
+
+    [Fact]
+    public async Task CollectAsync_HistoryTotalDriftsAfterFirstPage_RejectsSnapshot()
+    {
+        ScrobCompletedEpisode[] firstPageItems = Enumerable
+            .Repeat(new ScrobCompletedEpisode(700, 1, 1, null), 100)
+            .ToArray();
+        StubScrobTvClient client = new(
+            fingerprints: [Fingerprint("a"), Fingerprint("a")],
+            watchlist: [new ScrobWatchlistShow(700)],
+            historyPages:
+            [
+                new ScrobHistoryPage(1, 100, 101, 2, firstPageItems),
+                new ScrobHistoryPage(
+                    2,
+                    100,
+                    102,
+                    2,
+                    [
+                        new ScrobCompletedEpisode(700, 1, 2, null),
+                        new ScrobCompletedEpisode(700, 1, 3, null)
+                    ])
+            ],
+            nextUp: []);
+        ScrobTvSourceCollector collector = new(client);
+
+        Func<Task> action = async () => await collector.CollectAsync(
+            ListId,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<ScrobSourceSnapshotRejectedException>();
+    }
+
+    [Fact]
+    public async Task CollectAsync_DuplicateWatchlistOrNextUpIdentity_RejectsSnapshot()
+    {
+        StubScrobTvClient client = new(
+            fingerprints: [Fingerprint("a"), Fingerprint("a")],
+            watchlist:
+            [
+                new ScrobWatchlistShow(700),
+                new ScrobWatchlistShow(700)
+            ],
+            historyPages:
+            [
+                new ScrobHistoryPage(
+                    1,
+                    100,
+                    1,
+                    1,
+                    [new ScrobCompletedEpisode(700, 1, 1, null)])
+            ],
+            nextUp: [new ScrobNextUpShow(700, 9001, 1, 2)]);
+        ScrobTvSourceCollector collector = new(client);
+
+        Func<Task> action = async () => await collector.CollectAsync(
+            ListId,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<ScrobSourceSnapshotRejectedException>();
+    }
+
+    private static StubScrobTvClient OnePageClient(
+        IReadOnlyList<ScrobCompletedEpisode> history,
+        IReadOnlyList<ScrobNextUpShow>? nextUp = null)
+    {
+        return new StubScrobTvClient(
+            fingerprints: [Fingerprint("a"), Fingerprint("a")],
+            watchlist: [new ScrobWatchlistShow(700)],
+            historyPages:
+            [
+                new ScrobHistoryPage(
+                    1,
+                    100,
+                    history.Count,
+                    1,
+                    history)
+            ],
+            nextUp: nextUp ?? []);
+    }
+
+    private static ScrobTvSourceFingerprint Fingerprint(string marker)
+    {
+        char character = marker.Single();
+        return new ScrobTvSourceFingerprint(
+            ListId,
+            new DateTimeOffset(2026, 8, 5, 20, 0, 0, TimeSpan.Zero),
+            1,
+            new string(character, 64),
+            1,
+            new ScrobCompletedEpisode(700, 1, 1, null),
+            new string(character, 64));
+    }
+
+    private sealed class StubScrobTvClient(
+        IReadOnlyList<ScrobTvSourceFingerprint> fingerprints,
+        IReadOnlyList<ScrobWatchlistShow> watchlist,
+        IReadOnlyList<ScrobHistoryPage> historyPages,
+        IReadOnlyList<ScrobNextUpShow> nextUp)
+        : IScrobTvClient
+    {
+        private readonly Queue<ScrobTvSourceFingerprint> _fingerprints = new(fingerprints);
+        private readonly IReadOnlyDictionary<int, ScrobHistoryPage> _historyPages =
+            historyPages.ToDictionary(page => page.Page);
+
+        public List<int> RequestedHistoryPages { get; } = [];
+
+        public List<string> Operations { get; } = [];
+
+        public Task<ScrobTvSourceFingerprint> GetFingerprintAsync(
+            int listId,
+            CancellationToken cancellationToken)
+        {
+            listId.Should().Be(ListId);
+            Operations.Add("fingerprint");
+            return Task.FromResult(_fingerprints.Dequeue());
+        }
+
+        public Task<IReadOnlyList<ScrobWatchlistShow>> GetWatchlistAsync(
+            int listId,
+            CancellationToken cancellationToken)
+        {
+            listId.Should().Be(ListId);
+            Operations.Add("watchlist");
+            return Task.FromResult(watchlist);
+        }
+
+        public Task<ScrobHistoryPage> GetCompletedHistoryPageAsync(
+            int page,
+            int pageSize,
+            CancellationToken cancellationToken)
+        {
+            pageSize.Should().Be(100);
+            RequestedHistoryPages.Add(page);
+            Operations.Add($"history:{page}:{pageSize}");
+            return Task.FromResult(_historyPages[page]);
+        }
+
+        public Task<IReadOnlyList<ScrobNextUpShow>> GetNextUpAsync(
+            CancellationToken cancellationToken)
+        {
+            Operations.Add("next-up");
+            return Task.FromResult(nextUp);
+        }
+    }
+}

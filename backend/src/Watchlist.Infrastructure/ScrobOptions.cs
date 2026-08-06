@@ -1,0 +1,30 @@
+namespace Watchlist.Infrastructure;
+
+public sealed class ScrobOptions
+{
+    public const string SectionName = "Scrob";
+
+    public string BaseUrl { get; init; } = "https://localhost:7330";
+
+    public bool AllowPrivateLanHttp { get; init; }
+
+    public int ListId { get; init; }
+
+    public string ApiKey { get; init; } = string.Empty;
+
+    public TimeSpan SourcePollInterval { get; init; } = TimeSpan.FromMinutes(5);
+
+    public TimeSpan FullSyncInterval { get; init; } = TimeSpan.FromHours(6);
+
+    public TimeSpan HttpTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    public int HistoryPageSize { get; init; } = 100;
+
+    public int MaximumHistoryPages { get; init; } = 1_000;
+
+    public int MaximumHistoryItems { get; init; } = 100_000;
+
+    public int MaximumNextUpItems { get; init; } = 10_000;
+
+    public int MaximumResponseBytes { get; init; } = 16 * 1024 * 1024;
+}

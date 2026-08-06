@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -60,6 +62,45 @@ public static class DependencyInjection
                 options => options.MetadataRefreshInterval > TimeSpan.Zero,
                 "Trakt:MetadataRefreshInterval must be positive.")
             .ValidateOnStart();
+        services.AddOptions<ScrobOptions>()
+            .Bind(configuration.GetSection(ScrobOptions.SectionName))
+            .Validate(
+                IsValidScrobBaseUrl,
+                "Scrob:BaseUrl must use HTTPS or explicitly allowed private-LAN HTTP.")
+            .Validate(
+                options => options.ListId > 0,
+                "Scrob:ListId must be positive.")
+            .Validate(
+                options => !string.IsNullOrWhiteSpace(options.ApiKey),
+                "Scrob:ApiKey must not be empty.")
+            .Validate(
+                options => options.SourcePollInterval == TimeSpan.FromMinutes(5),
+                "Scrob:SourcePollInterval must be five minutes.")
+            .Validate(
+                options => options.FullSyncInterval == TimeSpan.FromHours(6),
+                "Scrob:FullSyncInterval must be six hours.")
+            .Validate(
+                options => options.HttpTimeout > TimeSpan.Zero
+                    && options.HttpTimeout <= TimeSpan.FromMinutes(5)
+                    && options.HttpTimeout != Timeout.InfiniteTimeSpan,
+                "Scrob:HttpTimeout must be finite and no greater than five minutes.")
+            .Validate(
+                options => options.HistoryPageSize == 100,
+                "Scrob:HistoryPageSize must be 100.")
+            .Validate(
+                options => options.MaximumHistoryPages is >= 1 and <= 10_000,
+                "Scrob:MaximumHistoryPages must be between 1 and 10000.")
+            .Validate(
+                options => options.MaximumHistoryItems >= options.HistoryPageSize
+                    && options.MaximumHistoryItems
+                        <= (long)options.MaximumHistoryPages * options.HistoryPageSize,
+                "Scrob:MaximumHistoryItems must fit within the configured page bound.")
+            .Validate(
+                options => options.MaximumNextUpItems is >= 1 and <= 100_000,
+                "Scrob:MaximumNextUpItems must be between 1 and 100000.")
+            .Validate(
+                options => options.MaximumResponseBytes is >= 1_024 and <= 64 * 1024 * 1024,
+                "Scrob:MaximumResponseBytes must be between 1 KiB and 64 MiB.");
         services.AddOptions<TvGenerationRetentionOptions>()
             .Bind(configuration.GetSection(TvGenerationRetentionOptions.SectionName))
             .Validate(
@@ -128,6 +169,15 @@ public static class DependencyInjection
             httpClient.BaseAddress = new Uri(options.BaseUrl);
         });
         services.AddSingleton<ITraktTvClient, TraktTvClient>();
+        services.AddHttpClient(ScrobTvClient.HttpClientName, (serviceProvider, httpClient) =>
+        {
+            ScrobOptions options = serviceProvider.GetRequiredService<IOptions<ScrobOptions>>().Value;
+            httpClient.BaseAddress = new Uri(options.BaseUrl);
+            httpClient.Timeout = options.HttpTimeout;
+            httpClient.MaxResponseContentBufferSize = options.MaximumResponseBytes;
+        });
+        services.AddSingleton<IScrobTvClient, ScrobTvClient>();
+        services.AddSingleton<ScrobTvSourceCollector>();
         services.AddSingleton<TraktConnectionService>(serviceProvider =>
         {
             TraktOptions traktOptions = serviceProvider
@@ -231,5 +281,65 @@ public static class DependencyInjection
         }
 
         return uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps;
+    }
+
+    private static bool IsValidScrobBaseUrl(ScrobOptions options)
+    {
+        if (!Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out Uri? uri)
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || !string.IsNullOrEmpty(uri.Query)
+            || !string.IsNullOrEmpty(uri.Fragment))
+        {
+            return false;
+        }
+
+        if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return options.AllowPrivateLanHttp
+            && string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            && IsPrivateLanHost(uri.Host);
+    }
+
+    private static bool IsPrivateLanHost(string host)
+    {
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!IPAddress.TryParse(host, out IPAddress? address))
+        {
+            return false;
+        }
+
+        if (IPAddress.IsLoopback(address))
+        {
+            return true;
+        }
+
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+
+        byte[] bytes = address.GetAddressBytes();
+        if (address.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return bytes[0] == 10
+                || bytes[0] == 172 && bytes[1] is >= 16 and <= 31
+                || bytes[0] == 192 && bytes[1] == 168
+                || bytes[0] == 169 && bytes[1] == 254;
+        }
+
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            return (bytes[0] & 0xFE) == 0xFC
+                || bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80;
+        }
+
+        return false;
     }
 }
