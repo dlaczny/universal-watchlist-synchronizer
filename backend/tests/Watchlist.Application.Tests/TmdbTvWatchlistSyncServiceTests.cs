@@ -19,7 +19,7 @@ public sealed class TmdbTvWatchlistSyncServiceTests
             {
                 [1399] = new TmdbTvMetadataDto(1399, "Game of Thrones", "Game of Thrones",
                     "Nine noble families fight for control.", "2011-04-17", "Ended", null, null, null, null,
-                    ["Drama"], "en", 8.5, 25000, new TmdbTvExternalIdsDto("tt0944947", 121361))
+                    ["Drama"], "en", 8.5, 25000, new TmdbTvExternalIdsDto("tt0944947", 121361), [])
             }
         };
         FakeTvWriteRepository repository = new();
@@ -61,7 +61,7 @@ public sealed class TmdbTvWatchlistSyncServiceTests
             {
                 [1399] = new TmdbTvMetadataDto(1399, "Future Show", "Future Show",
                     null, "2099-12-01", "Returning Series", null, null, null, null,
-                    [], null, null, null, new TmdbTvExternalIdsDto(null, null))
+                    [], null, null, null, new TmdbTvExternalIdsDto(null, null), [])
             }
         };
         FakeTvWriteRepository repository = new();
@@ -87,7 +87,7 @@ public sealed class TmdbTvWatchlistSyncServiceTests
             {
                 [1399] = new TmdbTvMetadataDto(1399, "Unknown Show", "Unknown Show",
                     null, null, null, null, null, null, null,
-                    [], null, null, null, new TmdbTvExternalIdsDto(null, null))
+                    [], null, null, null, new TmdbTvExternalIdsDto(null, null), [])
             }
         };
         FakeTvWriteRepository repository = new();
@@ -113,7 +113,7 @@ public sealed class TmdbTvWatchlistSyncServiceTests
             {
                 [1399] = new TmdbTvMetadataDto(1399, "Found Show", "Found Show",
                     null, null, null, null, null, null, null,
-                    [], null, null, null, new TmdbTvExternalIdsDto(null, null))
+                    [], null, null, null, new TmdbTvExternalIdsDto(null, null), [])
             }
         };
         metadataClient.ExceptionsById[2999] = new TmdbTvNotFoundException("not found");
@@ -143,7 +143,7 @@ public sealed class TmdbTvWatchlistSyncServiceTests
             {
                 [1399] = new TmdbTvMetadataDto(1399, "Good Show", "Good Show",
                     null, null, null, null, null, null, null,
-                    [], null, null, null, new TmdbTvExternalIdsDto(null, null))
+                    [], null, null, null, new TmdbTvExternalIdsDto(null, null), [])
             }
         };
         metadataClient.ExceptionsById[2999] = new TmdbUnavailableException("TMDB error");

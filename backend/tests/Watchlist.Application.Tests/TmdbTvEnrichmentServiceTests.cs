@@ -89,6 +89,70 @@ public sealed class TmdbTvEnrichmentServiceTests
             new TvProviderOffer(119, "Completely renamed", TvProviderCategory.Rent, "/119-rent.jpg"));
     }
 
+    [Theory]
+    [InlineData("rent", false)]
+    [InlineData("buy", false)]
+    [InlineData("rent", true)]
+    public async Task EnrichAsync_WhenShowHasOnlyOwnedTransactionalOffers_ReturnsConfirmedUnavailable(
+        string ownedCategory,
+        bool includeUnownedStreaming)
+    {
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(121361);
+        List<TmdbTvProviderOfferDto> offers =
+        [
+            new TmdbTvProviderOfferDto(119, "Owned transactional", ownedCategory, "/owned.jpg")
+        ];
+        if (includeUnownedStreaming)
+        {
+            offers.Add(new TmdbTvProviderOfferDto(
+                8,
+                "Unowned streaming",
+                "flatrate",
+                "/unowned.jpg"));
+        }
+
+        client.ShowProviders = ProviderData(offers);
+        TmdbTvEnrichmentService service = CreateService(client);
+
+        TmdbTvEnrichmentResult result = await service.EnrichAsync(
+            SourceShow(121361),
+            [],
+            null,
+            Now,
+            CancellationToken.None);
+
+        result.Availability.State.Should().Be(TvProviderState.ConfirmedUnavailable);
+        result.Availability.Offers.Should().Equal(new TvProviderOffer(
+            119,
+            "Owned transactional",
+            ownedCategory == "rent" ? TvProviderCategory.Rent : TvProviderCategory.Buy,
+            "/owned.jpg"));
+    }
+
+    [Fact]
+    public async Task EnrichAsync_WhenShowHasOwnedStreamingAndRent_ReturnsAvailableWithAllOwnedMetadata()
+    {
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(121361);
+        client.ShowProviders = ProviderData(
+            [
+                new TmdbTvProviderOfferDto(119, "Owned streaming", "free", "/free.jpg"),
+                new TmdbTvProviderOfferDto(119, "Owned rent", "rent", "/rent.jpg")
+            ]);
+        TmdbTvEnrichmentService service = CreateService(client);
+
+        TmdbTvEnrichmentResult result = await service.EnrichAsync(
+            SourceShow(121361),
+            [],
+            null,
+            Now,
+            CancellationToken.None);
+
+        result.Availability.State.Should().Be(TvProviderState.Available);
+        result.Availability.Offers.Should().Equal(
+            new TvProviderOffer(119, "Owned streaming", TvProviderCategory.Free, "/free.jpg"),
+            new TvProviderOffer(119, "Owned rent", TvProviderCategory.Rent, "/rent.jpg"));
+    }
+
     [Fact]
     public async Task EnrichAsync_WhenPlPresentWithoutConfiguredIds_ReturnsConfirmedUnavailable()
     {
@@ -227,7 +291,9 @@ public sealed class TmdbTvEnrichmentServiceTests
     [Fact]
     public async Task EnrichAsync_MapsShowAndEachNumberedSeasonIndependently()
     {
-        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(121361);
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1, 2]);
         client.SeasonProviders[1] = ProviderData(
             [new TmdbTvProviderOfferDto(119, "Max", "flatrate", null)]);
         client.SeasonProviders[2] = ProviderData(
@@ -256,7 +322,9 @@ public sealed class TmdbTvEnrichmentServiceTests
     [Fact]
     public async Task EnrichAsync_WhenOneSeasonProviderFails_IsolatesFailureFromOtherSeason()
     {
-        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(121361);
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1, 2]);
         client.SeasonProviderExceptions[1] = new TmdbUnavailableException("season-one-body");
         client.SeasonProviders[2] = ProviderData(
             [new TmdbTvProviderOfferDto(119, "Max", "flatrate", null)]);
@@ -278,9 +346,130 @@ public sealed class TmdbTvEnrichmentServiceTests
     }
 
     [Fact]
+    public async Task EnrichAsync_WhenFreshMetadataSeasonNumbersDifferFromCaller_RejectsBeforeProviders()
+    {
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1, 2]);
+        TmdbTvEnrichmentService service = CreateService(client);
+
+        Func<Task> action = () => service.EnrichAsync(
+            SourceShow(121361),
+            [1],
+            null,
+            Now,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<TmdbParseException>();
+        client.MetadataRequests.Should().Equal(1399);
+        client.ScheduleRequests.Should().BeEmpty();
+        client.ShowProviderRequests.Should().BeEmpty();
+        client.SeasonRequests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EnrichAsync_WhenFreshSeasonSummaryIdentityDiffersFromSchedule_MarksScheduleIncomplete()
+    {
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1]);
+        client.SeasonHandler = (tmdbId, seasonNumber, cancellationToken) =>
+        {
+            TmdbTvSeasonDto season = Season(seasonNumber);
+            return Task.FromResult(season with { TmdbId = 9999 });
+        };
+        TmdbTvEnrichmentService service = CreateService(client);
+
+        TmdbTvEnrichmentResult result = await service.EnrichAsync(
+            SourceShow(121361),
+            [1],
+            null,
+            Now,
+            CancellationToken.None);
+
+        result.ScheduleComplete.Should().BeFalse();
+        result.Seasons.Should().BeEmpty();
+        result.Errors.Should().ContainSingle().Which.Should().Be(
+            "trakt_id=12345;tmdb_id=1399;stage=season_1_schedule;code=tmdb_parse_error");
+    }
+
+    [Theory]
+    [InlineData("rent", false)]
+    [InlineData("buy", false)]
+    [InlineData("rent", true)]
+    public async Task EnrichAsync_WhenSeasonHasOnlyOwnedTransactionalOffers_DoesNotMakeAggregateAvailable(
+        string ownedCategory,
+        bool includeUnownedStreaming)
+    {
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1]);
+        List<TmdbTvProviderOfferDto> offers =
+        [
+            new TmdbTvProviderOfferDto(119, "Owned transactional", ownedCategory, "/owned.jpg")
+        ];
+        if (includeUnownedStreaming)
+        {
+            offers.Add(new TmdbTvProviderOfferDto(
+                8,
+                "Unowned streaming",
+                "ads",
+                "/unowned.jpg"));
+        }
+
+        client.SeasonProviders[1] = ProviderData(offers);
+        TmdbTvEnrichmentService service = CreateService(client);
+
+        TmdbTvEnrichmentResult result = await service.EnrichAsync(
+            SourceShow(121361),
+            [1],
+            null,
+            Now,
+            CancellationToken.None);
+
+        result.SeasonAvailability[1].State.Should().Be(
+            TvProviderState.ConfirmedUnavailable);
+        result.SeasonAvailability[1].Offers.Should().ContainSingle()
+            .Which.Category.Should().Be(
+                ownedCategory == "rent" ? TvProviderCategory.Rent : TvProviderCategory.Buy);
+        result.AnyRegularSeasonAvailability.Should().Be(
+            TvAnyRegularSeasonAvailabilityState.ConfirmedUnavailable);
+    }
+
+    [Fact]
+    public async Task EnrichAsync_WhenSeasonHasOwnedStreamingAndRent_MakesAggregateAvailableWithAllMetadata()
+    {
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1]);
+        client.SeasonProviders[1] = ProviderData(
+            [
+                new TmdbTvProviderOfferDto(119, "Owned streaming", "ads", "/ads.jpg"),
+                new TmdbTvProviderOfferDto(119, "Owned rent", "rent", "/rent.jpg")
+            ]);
+        TmdbTvEnrichmentService service = CreateService(client);
+
+        TmdbTvEnrichmentResult result = await service.EnrichAsync(
+            SourceShow(121361),
+            [1],
+            null,
+            Now,
+            CancellationToken.None);
+
+        result.SeasonAvailability[1].State.Should().Be(TvProviderState.Available);
+        result.SeasonAvailability[1].Offers.Should().Equal(
+            new TvProviderOffer(119, "Owned streaming", TvProviderCategory.Ads, "/ads.jpg"),
+            new TvProviderOffer(119, "Owned rent", TvProviderCategory.Rent, "/rent.jpg"));
+        result.AnyRegularSeasonAvailability.Should().Be(
+            TvAnyRegularSeasonAvailabilityState.Available);
+    }
+
+    [Fact]
     public async Task EnrichAsync_FetchesSchedulesWithAtMostFourConcurrentReadsAndOrdersOutput()
     {
-        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(121361);
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1, 2, 3, 4, 5, 6]);
         object concurrencyLock = new();
         int activeReads = 0;
         int maximumReads = 0;
@@ -315,7 +504,9 @@ public sealed class TmdbTvEnrichmentServiceTests
     public async Task EnrichAsync_WhenRequiredScheduleFails_DoesNotInventRowsAndReturnsUncertain()
     {
         string secret = "tmdb-season-body-secret";
-        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(121361);
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1]);
         client.SeasonExceptions[1] = new TmdbParseException(secret);
         client.SeasonProviders[1] = ProviderData([]);
         TmdbTvEnrichmentService service = CreateService(client);
@@ -339,7 +530,9 @@ public sealed class TmdbTvEnrichmentServiceTests
     [Fact]
     public async Task EnrichAsync_WhenAnotherSeasonIsAvailable_AvailablePrecedesMissingSchedule()
     {
-        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(121361);
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1, 2]);
         client.SeasonExceptions[1] = new TmdbTvNotFoundException("raw-season-error");
         client.SeasonProviders[1] = ProviderData([]);
         client.SeasonProviders[2] = ProviderData(
@@ -364,7 +557,9 @@ public sealed class TmdbTvEnrichmentServiceTests
     [Fact]
     public async Task EnrichAsync_WhenEveryUsableSeasonIsConfirmedUnavailable_ReturnsConfirmedUnavailable()
     {
-        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(121361);
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1, 2]);
         client.SeasonProviders[1] = ProviderData([]);
         client.SeasonProviders[2] = ProviderData(
             [new TmdbTvProviderOfferDto(8, "Unowned", "flatrate", null)]);
@@ -388,7 +583,9 @@ public sealed class TmdbTvEnrichmentServiceTests
     public async Task EnrichAsync_WhenNoSeasonAvailableAndEvidenceIsUncertain_ReturnsUncertain(
         TvProviderState uncertainState)
     {
-        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(121361);
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1, 2]);
         TvProviderAvailability prior = Availability(
             TvProviderState.Available,
             Now.AddHours(-25),
@@ -415,7 +612,9 @@ public sealed class TmdbTvEnrichmentServiceTests
     [Fact]
     public async Task EnrichAsync_WhenNoRegularSeasonExists_ReturnsUncertain()
     {
-        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(121361);
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: []);
         TmdbTvEnrichmentService service = CreateService(client);
 
         TmdbTvEnrichmentResult result = await service.EnrichAsync(
@@ -437,7 +636,9 @@ public sealed class TmdbTvEnrichmentServiceTests
         using CancellationTokenSource source = new();
         source.Cancel();
         OperationCanceledException cancellation = new(source.Token);
-        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(121361);
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1]);
         client.SeasonExceptions[1] = cancellation;
         TmdbTvEnrichmentService service = CreateService(client);
 
@@ -656,7 +857,10 @@ public sealed class TmdbTvEnrichmentServiceTests
     [Fact]
     public async Task EnrichAsync_WhenTmdbIdentityChanges_DoesNotReuseOldShowOrSeasonAvailability()
     {
-        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(121361, 1400);
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            1400,
+            [1]);
         client.ShowProviders = ProviderData(
             [new TmdbTvProviderOfferDto(8, "Unowned", "flatrate", null)]);
         client.SeasonProviders[1] = ProviderData(
@@ -987,7 +1191,8 @@ public sealed class TmdbTvEnrichmentServiceTests
 
     private static FakeTmdbTvMetadataClient CreateSuccessfulClient(
         int? externalTvdbId,
-        int tmdbId = 1399)
+        int tmdbId = 1399,
+        IReadOnlyList<int>? regularSeasonNumbers = null)
     {
         return new FakeTmdbTvMetadataClient
         {
@@ -1006,7 +1211,12 @@ public sealed class TmdbTvEnrichmentServiceTests
                 "en",
                 8.5,
                 25000,
-                new TmdbTvExternalIdsDto("tt0944947", externalTvdbId)),
+                new TmdbTvExternalIdsDto("tt0944947", externalTvdbId),
+                (regularSeasonNumbers ?? [])
+                    .Select(seasonNumber => new TmdbTvSeasonSummaryDto(
+                        3000 + seasonNumber,
+                        seasonNumber))
+                    .ToArray()),
             ShowProviders = ProviderData([])
         };
     }

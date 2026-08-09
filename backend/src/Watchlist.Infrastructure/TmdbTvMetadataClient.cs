@@ -61,10 +61,8 @@ public sealed class TmdbTvMetadataClient(
             details.VoteCount,
             new TmdbTvExternalIdsDto(
                 NormalizeOptionalString(externalIds.ImdbId),
-                externalIds.TvdbId is > 0 ? externalIds.TvdbId : null))
-        {
-            RegularSeasonNumbers = GetRegularSeasonNumbers(details.Seasons)
-        };
+                externalIds.TvdbId is > 0 ? externalIds.TvdbId : null),
+            GetRegularSeasons(details.Seasons));
     }
 
     public async Task<TmdbTvProviderDataDto> GetTvProvidersAsync(
@@ -248,7 +246,7 @@ public sealed class TmdbTvMetadataClient(
                     "TMDB TV details response returned an invalid item.");
             }
 
-            _ = GetRegularSeasonNumbers(details.Seasons);
+            _ = GetRegularSeasons(details.Seasons);
             return details;
         }
         catch (Exception exception) when (IsSourceShapeException(exception))
@@ -282,7 +280,7 @@ public sealed class TmdbTvMetadataClient(
         return ids;
     }
 
-    private static IReadOnlyList<int> GetRegularSeasonNumbers(
+    private static IReadOnlyList<TmdbTvSeasonSummaryDto> GetRegularSeasons(
         IReadOnlyList<TmdbTvSeasonSummaryResponse?>? seasons)
     {
         if (seasons is null)
@@ -305,11 +303,14 @@ public sealed class TmdbTvMetadataClient(
             }
         }
 
-        int[] regularSeasonNumbers = seasonNumbers
-            .Where(seasonNumber => seasonNumber > 0)
-            .Order()
+        TmdbTvSeasonSummaryDto[] regularSeasons = seasons
+            .Where(season => season!.SeasonNumber > 0)
+            .Select(season => new TmdbTvSeasonSummaryDto(
+                season!.Id,
+                season.SeasonNumber))
+            .OrderBy(season => season.SeasonNumber)
             .ToArray();
-        return Array.AsReadOnly(regularSeasonNumbers);
+        return Array.AsReadOnly(regularSeasons);
     }
 
     private static TmdbTvSeasonDto MapSeason(

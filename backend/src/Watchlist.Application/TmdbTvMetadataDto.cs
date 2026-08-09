@@ -15,34 +15,59 @@ public sealed record TmdbTvMetadataDto(
     string? OriginalLanguage,
     double? TmdbVoteAverage,
     int? TmdbVoteCount,
-    TmdbTvExternalIdsDto ExternalIds)
+    TmdbTvExternalIdsDto ExternalIds,
+    IReadOnlyList<TmdbTvSeasonSummaryDto> RegularSeasons)
 {
-    private IReadOnlyList<int> _regularSeasonNumbers = Array.AsReadOnly(Array.Empty<int>());
+    private IReadOnlyList<TmdbTvSeasonSummaryDto> _regularSeasons =
+        SnapshotRegularSeasons(RegularSeasons);
 
     /// <summary>
-    /// Gets the unique positive regular-season numbers advertised by TMDB show details.
+    /// Gets the complete regular-season summaries advertised by TMDB show details.
+    /// </summary>
+    public IReadOnlyList<TmdbTvSeasonSummaryDto> RegularSeasons
+    {
+        get => _regularSeasons;
+        init => _regularSeasons = SnapshotRegularSeasons(value);
+    }
+
+    /// <summary>
+    /// Gets the regular season numbers as a deterministic convenience view.
     /// </summary>
     public IReadOnlyList<int> RegularSeasonNumbers
     {
-        get => _regularSeasonNumbers;
-        init => _regularSeasonNumbers = SnapshotRegularSeasonNumbers(value);
+        get
+        {
+            int[] seasonNumbers = _regularSeasons
+                .Select(season => season.SeasonNumber)
+                .ToArray();
+            return Array.AsReadOnly(seasonNumbers);
+        }
     }
 
-    private static IReadOnlyList<int> SnapshotRegularSeasonNumbers(IReadOnlyList<int> values)
+    private static IReadOnlyList<TmdbTvSeasonSummaryDto> SnapshotRegularSeasons(
+        IReadOnlyList<TmdbTvSeasonSummaryDto> values)
     {
         ArgumentNullException.ThrowIfNull(values);
+        HashSet<int> uniqueTmdbIds = [];
         HashSet<int> uniqueNumbers = [];
-        foreach (int seasonNumber in values)
+        TmdbTvSeasonSummaryDto[] snapshot = values.ToArray();
+        foreach (TmdbTvSeasonSummaryDto? season in snapshot)
         {
-            if (seasonNumber <= 0 || !uniqueNumbers.Add(seasonNumber))
+            if (season is null
+                || season.TmdbId <= 0
+                || season.SeasonNumber <= 0
+                || !uniqueTmdbIds.Add(season.TmdbId)
+                || !uniqueNumbers.Add(season.SeasonNumber))
             {
                 throw new ArgumentException(
-                    "Regular season numbers must be unique and positive.",
-                    nameof(RegularSeasonNumbers));
+                    "Regular season summaries must be non-null, unique, and positive.",
+                    nameof(RegularSeasons));
             }
         }
 
-        int[] snapshot = uniqueNumbers.Order().ToArray();
+        Array.Sort(
+            snapshot,
+            static (left, right) => left.SeasonNumber.CompareTo(right.SeasonNumber));
         return Array.AsReadOnly(snapshot);
     }
 }

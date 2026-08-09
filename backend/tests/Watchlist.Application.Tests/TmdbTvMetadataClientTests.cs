@@ -63,10 +63,14 @@ public sealed class TmdbTvMetadataClientTests
             "en",
             8.5,
             25000,
-            new TmdbTvExternalIdsDto("tt0944947", 121361))
-        {
-            RegularSeasonNumbers = [1, 2]
-        });
+            new TmdbTvExternalIdsDto("tt0944947", 121361),
+            [
+                new TmdbTvSeasonSummaryDto(1001, 1),
+                new TmdbTvSeasonSummaryDto(1002, 2)
+            ]));
+        result.RegularSeasons.Should().Equal(
+            new TmdbTvSeasonSummaryDto(1001, 1),
+            new TmdbTvSeasonSummaryDto(1002, 2));
         result.RegularSeasonNumbers.Should().Equal(1, 2);
     }
 
@@ -93,6 +97,59 @@ public sealed class TmdbTvMetadataClientTests
             .Which;
         exception.Message.Should().Be("TMDB TV details response returned an invalid item.");
         exception.ToString().Should().NotContain(payload);
+    }
+
+    [Fact]
+    public void MetadataDto_RequiresImmutableCompleteRegularSeasonSummaries()
+    {
+        List<TmdbTvSeasonSummaryDto> summaries =
+        [
+            new TmdbTvSeasonSummaryDto(1002, 2),
+            new TmdbTvSeasonSummaryDto(1001, 1)
+        ];
+
+        TmdbTvMetadataDto metadata = Metadata(summaries);
+        summaries.Clear();
+
+        metadata.RegularSeasons.Should().Equal(
+            new TmdbTvSeasonSummaryDto(1001, 1),
+            new TmdbTvSeasonSummaryDto(1002, 2));
+        metadata.RegularSeasonNumbers.Should().Equal(1, 2);
+        Action mutate = () => ((IList<TmdbTvSeasonSummaryDto>)metadata.RegularSeasons)
+            .Add(new TmdbTvSeasonSummaryDto(1003, 3));
+        Action missing = () => Metadata(null!);
+        Action nullRow = () => Metadata([null!]);
+        Action duplicateId = () => Metadata(
+            [
+                new TmdbTvSeasonSummaryDto(1001, 1),
+                new TmdbTvSeasonSummaryDto(1001, 2)
+            ]);
+        Action duplicateNumber = () => Metadata(
+            [
+                new TmdbTvSeasonSummaryDto(1001, 1),
+                new TmdbTvSeasonSummaryDto(1002, 1)
+            ]);
+
+        mutate.Should().Throw<NotSupportedException>();
+        missing.Should().Throw<ArgumentNullException>();
+        nullRow.Should().Throw<ArgumentException>();
+        duplicateId.Should().Throw<ArgumentException>();
+        duplicateNumber.Should().Throw<ArgumentException>();
+        Metadata([]).RegularSeasons.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1001, 0)]
+    [InlineData(-1, 1)]
+    [InlineData(1001, -1)]
+    public void SeasonSummaryDto_WhenIdentityOrNumberIsNonPositive_Rejects(
+        int tmdbId,
+        int seasonNumber)
+    {
+        Action action = () => _ = new TmdbTvSeasonSummaryDto(tmdbId, seasonNumber);
+
+        action.Should().Throw<ArgumentOutOfRangeException>();
     }
 
     [Fact]
@@ -638,6 +695,28 @@ public sealed class TmdbTvMetadataClientTests
             Options.Create(options),
             new ImmediateHttpRetryDelay(),
             new FixedTimeProvider(FetchedAt));
+    }
+
+    private static TmdbTvMetadataDto Metadata(
+        IReadOnlyList<TmdbTvSeasonSummaryDto> regularSeasons)
+    {
+        return new TmdbTvMetadataDto(
+            1399,
+            "Game of Thrones",
+            "Game of Thrones",
+            null,
+            "2011-04-17",
+            "Ended",
+            null,
+            null,
+            null,
+            null,
+            [],
+            "en",
+            null,
+            null,
+            new TmdbTvExternalIdsDto("tt0944947", 121361),
+            regularSeasons);
     }
 
     private static TmdbTvMetadataClient CreateClient(StaticTmdbHandler handler)
