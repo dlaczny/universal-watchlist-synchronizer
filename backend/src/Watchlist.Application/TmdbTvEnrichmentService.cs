@@ -224,9 +224,10 @@ public sealed class TmdbTvEnrichmentService(
         List<string> errors,
         CancellationToken cancellationToken)
     {
-        if (!NeedsProviderRefresh(previous, now))
+        TvProviderAvailability? normalizedPrevious = NormalizeCachedAvailability(previous);
+        if (!NeedsProviderRefresh(normalizedPrevious, now))
         {
-            return previous!;
+            return normalizedPrevious!;
         }
 
         if (tmdbId is not int exactTmdbId)
@@ -248,7 +249,7 @@ public sealed class TmdbTvEnrichmentService(
         catch (Exception exception) when (TryGetErrorCode(exception, out string? code))
         {
             errors.Add(Error(traktId, exactTmdbId, "show_providers", code!));
-            return ProviderFailureFallback(previous, now);
+            return ProviderFailureFallback(normalizedPrevious, now);
         }
     }
 
@@ -351,10 +352,7 @@ public sealed class TmdbTvEnrichmentService(
                 MapCategory(offer.Category),
                 offer.LogoPath))
             .ToList();
-        TvProviderState state = offers.Any(offer =>
-            offer.Category is TvProviderCategory.Flatrate
-                or TvProviderCategory.Free
-                or TvProviderCategory.Ads)
+        TvProviderState state = offers.Any(IsEligibleOwnedOffer)
             ? TvProviderState.Available
             : TvProviderState.ConfirmedUnavailable;
         return new TvProviderAvailability(
@@ -363,6 +361,31 @@ public sealed class TmdbTvEnrichmentService(
             providers.FetchedAt,
             providers.Link,
             offers);
+    }
+
+    private TvProviderAvailability? NormalizeCachedAvailability(
+        TvProviderAvailability? availability)
+    {
+        if (availability is null
+            || availability.State != TvProviderState.Available
+            || availability.Offers.Any(IsEligibleOwnedOffer))
+        {
+            return availability;
+        }
+
+        TvProviderState normalizedState = availability.FetchedAt is not null
+            && StringComparer.Ordinal.Equals(availability.Region, settings.ProviderRegion)
+            ? TvProviderState.ConfirmedUnavailable
+            : TvProviderState.Unknown;
+        return availability with { State = normalizedState };
+    }
+
+    private bool IsEligibleOwnedOffer(TvProviderOffer offer)
+    {
+        return settings.OwnedProviderIds.Contains(offer.ProviderId)
+            && offer.Category is TvProviderCategory.Flatrate
+                or TvProviderCategory.Free
+                or TvProviderCategory.Ads;
     }
 
     private TvProviderAvailability ProviderFailureFallback(
@@ -394,7 +417,7 @@ public sealed class TmdbTvEnrichmentService(
             || now - fetchedAt > settings.ProviderCacheLifetime;
     }
 
-    private static Dictionary<int, TvProviderAvailability> BuildPreviousSeasonIndex(TvShow? previous)
+    private Dictionary<int, TvProviderAvailability> BuildPreviousSeasonIndex(TvShow? previous)
     {
         Dictionary<int, TvProviderAvailability> result = [];
         if (previous is null)
@@ -407,7 +430,9 @@ public sealed class TmdbTvEnrichmentService(
             if (season is null
                 || season.SeasonNumber <= 0
                 || season.Availability is null
-                || !result.TryAdd(season.SeasonNumber, season.Availability))
+                || !result.TryAdd(
+                    season.SeasonNumber,
+                    NormalizeCachedAvailability(season.Availability)!))
             {
                 throw new ArgumentException("Previous TV season availability is invalid.", nameof(previous));
             }

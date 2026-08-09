@@ -714,6 +714,134 @@ public sealed class TmdbTvEnrichmentServiceTests
     }
 
     [Fact]
+    public async Task EnrichAsync_WhenFreshCachedShowHadOnlyOwnedRentAndBuy_NormalizesToConfirmedUnavailable()
+    {
+        FakeTmdbTvMetadataClient client = new();
+        TvProviderAvailability cached = Availability(
+            TvProviderState.Available,
+            Now.AddHours(-1),
+            [
+                new TvProviderOffer(119, "Owned rent", TvProviderCategory.Rent, "/rent.jpg"),
+                new TvProviderOffer(1899, "Owned buy", TvProviderCategory.Buy, "/buy.jpg"),
+                new TvProviderOffer(8, "Unowned streaming", TvProviderCategory.Flatrate, "/other.jpg")
+            ]);
+        TvShow previous = PreviousShow(cached, Now.AddHours(-1));
+        TmdbTvEnrichmentService service = CreateService(client);
+
+        TmdbTvEnrichmentResult result = await service.EnrichAsync(
+            SourceShow(121361),
+            [],
+            previous,
+            Now,
+            CancellationToken.None);
+
+        client.ShowProviderRequests.Should().BeEmpty();
+        result.Availability.Should().Be(cached with
+        {
+            State = TvProviderState.ConfirmedUnavailable
+        });
+        result.Availability.Offers.Should().Equal(cached.Offers);
+    }
+
+    [Fact]
+    public async Task EnrichAsync_WhenFreshCachedSeasonWasAvailableFromRentAndBuy_NormalizesAggregateToConfirmedUnavailable()
+    {
+        FakeTmdbTvMetadataClient client = new();
+        TvProviderAvailability showAvailability = Availability(
+            TvProviderState.ConfirmedUnavailable,
+            Now.AddHours(-1),
+            []);
+        TvProviderAvailability cachedSeason = Availability(
+            TvProviderState.Available,
+            Now.AddHours(-1),
+            [
+                new TvProviderOffer(119, "Owned rent", TvProviderCategory.Rent, "/rent.jpg"),
+                new TvProviderOffer(1899, "Owned buy", TvProviderCategory.Buy, "/buy.jpg")
+            ]);
+        TvShow previous = PreviousShow(
+            showAvailability,
+            Now.AddHours(-1),
+            cachedSeason);
+        TmdbTvEnrichmentService service = CreateService(client);
+
+        TmdbTvEnrichmentResult result = await service.EnrichAsync(
+            SourceShow(121361),
+            [1],
+            previous,
+            Now,
+            CancellationToken.None);
+
+        client.SeasonRequests.Should().BeEmpty();
+        result.SeasonAvailability[1].Should().Be(cachedSeason with
+        {
+            State = TvProviderState.ConfirmedUnavailable
+        });
+        result.SeasonAvailability[1].Offers.Should().Equal(cachedSeason.Offers);
+        result.AnyRegularSeasonAvailability.Should().Be(
+            TvAnyRegularSeasonAvailabilityState.ConfirmedUnavailable);
+    }
+
+    [Fact]
+    public async Task EnrichAsync_WhenFreshCachedAvailabilityHasStreamingAndRent_RetainsAvailableStateAndOffers()
+    {
+        FakeTmdbTvMetadataClient client = new();
+        TvProviderAvailability cached = Availability(
+            TvProviderState.Available,
+            Now.AddHours(-1),
+            [
+                new TvProviderOffer(119, "Owned streaming", TvProviderCategory.Flatrate, "/stream.jpg"),
+                new TvProviderOffer(1899, "Owned rent", TvProviderCategory.Rent, "/rent.jpg")
+            ]);
+        TvShow previous = PreviousShow(cached, Now.AddHours(-1));
+        TmdbTvEnrichmentService service = CreateService(client);
+
+        TmdbTvEnrichmentResult result = await service.EnrichAsync(
+            SourceShow(121361),
+            [1],
+            previous,
+            Now,
+            CancellationToken.None);
+
+        result.Availability.Should().Be(cached);
+        result.SeasonAvailability[1].Should().Be(cached);
+        result.Availability.Offers.Should().Equal(cached.Offers);
+        result.SeasonAvailability[1].Offers.Should().Equal(cached.Offers);
+        result.AnyRegularSeasonAvailability.Should().Be(
+            TvAnyRegularSeasonAvailabilityState.Available);
+    }
+
+    [Theory]
+    [InlineData(TvProviderState.Unknown)]
+    [InlineData(TvProviderState.Stale)]
+    public async Task EnrichAsync_WhenFreshCachedAvailabilityIsUncertain_DoesNotUpgradeFromOffers(
+        TvProviderState state)
+    {
+        FakeTmdbTvMetadataClient client = new();
+        TvProviderAvailability cached = Availability(
+            state,
+            Now.AddHours(-1),
+            [new TvProviderOffer(
+                119,
+                "Owned streaming",
+                TvProviderCategory.Flatrate,
+                "/stream.jpg")]);
+        TvShow previous = PreviousShow(cached, Now.AddHours(-1));
+        TmdbTvEnrichmentService service = CreateService(client);
+
+        TmdbTvEnrichmentResult result = await service.EnrichAsync(
+            SourceShow(121361),
+            [1],
+            previous,
+            Now,
+            CancellationToken.None);
+
+        result.Availability.State.Should().Be(state);
+        result.SeasonAvailability[1].State.Should().Be(state);
+        result.AnyRegularSeasonAvailability.Should().Be(
+            TvAnyRegularSeasonAvailabilityState.Uncertain);
+    }
+
+    [Fact]
     public async Task EnrichAsync_WhenFreshPriorTvdbDiffersFromCurrentTraktTvdb_RefreshesIdentity()
     {
         FakeTmdbTvMetadataClient client = CreateSuccessfulClient(121361);
@@ -1273,7 +1401,8 @@ public sealed class TmdbTvEnrichmentServiceTests
 
     private static TvShow PreviousShow(
         TvProviderAvailability availability,
-        DateTimeOffset metadataFetchedAt)
+        DateTimeOffset metadataFetchedAt,
+        TvProviderAvailability? seasonAvailability = null)
     {
         return new TvShow(
             "tv-trakt-12345",
@@ -1299,7 +1428,7 @@ public sealed class TmdbTvEnrichmentServiceTests
                     1,
                     0,
                     false,
-                    availability,
+                    seasonAvailability ?? availability,
                     [])
             ],
             [],
