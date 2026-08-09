@@ -143,14 +143,14 @@ public sealed class TmdbTvEnrichmentService(
         List<string> errors,
         CancellationToken cancellationToken)
     {
-        if (seasonNumbers.Count == 0)
-        {
-            return new ScheduleState([], true);
-        }
-
-        if (tmdbId is not int exactTmdbId)
+        if (tmdbId is not int exactTmdbId || exactTmdbId <= 0)
         {
             return new ScheduleState([], false);
+        }
+
+        if (seasonNumbers.Count == 0)
+        {
+            return new ScheduleState([], regularSeasons is { Count: 0 });
         }
 
         List<TmdbTvSeasonDto> seasons = [];

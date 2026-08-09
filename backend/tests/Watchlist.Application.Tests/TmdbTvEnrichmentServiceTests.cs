@@ -375,8 +375,11 @@ public sealed class TmdbTvEnrichmentServiceTests
             regularSeasonNumbers: [1]);
         client.SeasonHandler = (tmdbId, seasonNumber, cancellationToken) =>
         {
-            TmdbTvSeasonDto season = Season(seasonNumber);
-            return Task.FromResult(season with { TmdbId = 9999 });
+            TmdbTvSeasonDto season = new(
+                9999,
+                seasonNumber,
+                Season(seasonNumber).Episodes);
+            return Task.FromResult(season);
         };
         TmdbTvEnrichmentService service = CreateService(client);
 
@@ -501,6 +504,131 @@ public sealed class TmdbTvEnrichmentServiceTests
     }
 
     [Fact]
+    public async Task EnrichAsync_WhenConcurrentScheduleReadsFailOutOfOrder_SortsErrorsAndDrainsAllReads()
+    {
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1, 2, 3]);
+        int activeReads = 0;
+        client.SeasonHandler = async (tmdbId, seasonNumber, cancellationToken) =>
+        {
+            Interlocked.Increment(ref activeReads);
+            try
+            {
+                await Task.Delay(
+                    TimeSpan.FromMilliseconds((4 - seasonNumber) * 20),
+                    cancellationToken);
+                throw seasonNumber switch
+                {
+                    1 => new TmdbUnavailableException("season-one-secret"),
+                    2 => new TmdbParseException("season-two-secret"),
+                    _ => new TmdbTvNotFoundException("season-three-secret")
+                };
+            }
+            finally
+            {
+                Interlocked.Decrement(ref activeReads);
+            }
+        };
+        TmdbTvEnrichmentService service = CreateService(client);
+
+        TmdbTvEnrichmentResult result = await service.EnrichAsync(
+            SourceShow(121361),
+            [3, 1, 2],
+            null,
+            Now,
+            CancellationToken.None);
+
+        activeReads.Should().Be(0);
+        result.ScheduleComplete.Should().BeFalse();
+        result.Seasons.Should().BeEmpty();
+        result.Errors.Should().Equal(
+            "trakt_id=12345;tmdb_id=1399;stage=season_1_schedule;code=tmdb_unavailable",
+            "trakt_id=12345;tmdb_id=1399;stage=season_2_schedule;code=tmdb_parse_error",
+            "trakt_id=12345;tmdb_id=1399;stage=season_3_schedule;code=tmdb_not_found");
+    }
+
+    [Fact]
+    public async Task EnrichAsync_WhenUnexpectedScheduleFailureOccursMidBatch_DrainsAllReadsBeforeThrowing()
+    {
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1, 2, 3, 4]);
+        int activeReads = 0;
+        client.SeasonHandler = async (tmdbId, seasonNumber, cancellationToken) =>
+        {
+            Interlocked.Increment(ref activeReads);
+            try
+            {
+                await Task.Delay(
+                    TimeSpan.FromMilliseconds(seasonNumber == 1 ? 10 : 40),
+                    cancellationToken);
+                if (seasonNumber == 1)
+                {
+                    throw new InvalidOperationException("unexpected schedule failure");
+                }
+
+                return Season(seasonNumber);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref activeReads);
+            }
+        };
+        TmdbTvEnrichmentService service = CreateService(client);
+
+        Func<Task> action = () => service.EnrichAsync(
+            SourceShow(121361),
+            [1, 2, 3, 4],
+            null,
+            Now,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<InvalidOperationException>();
+        activeReads.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task EnrichAsync_WhenScheduleBatchIsCancelled_DrainsAllReadsBeforeReturningCancellation()
+    {
+        using CancellationTokenSource source = new();
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: [1, 2, 3, 4]);
+        int activeReads = 0;
+        client.SeasonHandler = async (tmdbId, seasonNumber, cancellationToken) =>
+        {
+            Interlocked.Increment(ref activeReads);
+            try
+            {
+                if (seasonNumber == 1)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(10), CancellationToken.None);
+                    await source.CancelAsync();
+                }
+
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return Season(seasonNumber);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref activeReads);
+            }
+        };
+        TmdbTvEnrichmentService service = CreateService(client);
+
+        Func<Task> action = () => service.EnrichAsync(
+            SourceShow(121361),
+            [1, 2, 3, 4],
+            null,
+            Now,
+            source.Token);
+
+        await action.Should().ThrowAsync<OperationCanceledException>();
+        activeReads.Should().Be(0);
+    }
+
+    [Fact]
     public async Task EnrichAsync_WhenRequiredScheduleFails_DoesNotInventRowsAndReturnsUncertain()
     {
         string secret = "tmdb-season-body-secret";
@@ -610,7 +738,7 @@ public sealed class TmdbTvEnrichmentServiceTests
     }
 
     [Fact]
-    public async Task EnrichAsync_WhenNoRegularSeasonExists_ReturnsUncertain()
+    public async Task EnrichAsync_WhenFreshMetadataAuthoritativelyHasNoRegularSeason_ReturnsCompleteEmptySchedule()
     {
         FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
             121361,
@@ -628,6 +756,113 @@ public sealed class TmdbTvEnrichmentServiceTests
         result.Seasons.Should().BeEmpty();
         result.AnyRegularSeasonAvailability.Should().Be(
             TvAnyRegularSeasonAvailabilityState.Uncertain);
+    }
+
+    [Fact]
+    public async Task EnrichAsync_WhenTmdbIdentityMissingAndCallerHasNoSeasons_ReturnsIncompleteSchedule()
+    {
+        FakeTmdbTvMetadataClient client = new();
+        TmdbTvEnrichmentService service = CreateService(client);
+        TraktShowMetadata source = new(
+            new TraktShowIds(12345, 121361, null, "tt0944947"),
+            "Source title",
+            2011,
+            "Source overview",
+            "ended");
+
+        TmdbTvEnrichmentResult result = await service.EnrichAsync(
+            source,
+            [],
+            null,
+            Now,
+            CancellationToken.None);
+
+        result.ScheduleComplete.Should().BeFalse();
+        result.Seasons.Should().BeEmpty();
+        result.AnyRegularSeasonAvailability.Should().Be(
+            TvAnyRegularSeasonAvailabilityState.Uncertain);
+    }
+
+    [Fact]
+    public async Task EnrichAsync_WhenCachedMetadataHasNoAuthoritativeSummariesAndCallerHasNoSeasons_ReturnsIncompleteSchedule()
+    {
+        FakeTmdbTvMetadataClient client = new();
+        TvProviderAvailability availability = Availability(
+            TvProviderState.ConfirmedUnavailable,
+            Now.AddHours(-1),
+            []);
+        TvShow previous = PreviousShow(availability, Now.AddHours(-1));
+        TmdbTvEnrichmentService service = CreateService(client);
+
+        TmdbTvEnrichmentResult result = await service.EnrichAsync(
+            SourceShow(121361),
+            [],
+            previous,
+            Now,
+            CancellationToken.None);
+
+        client.MetadataRequests.Should().BeEmpty();
+        result.ScheduleComplete.Should().BeFalse();
+        result.Seasons.Should().BeEmpty();
+        result.AnyRegularSeasonAvailability.Should().Be(
+            TvAnyRegularSeasonAvailabilityState.Uncertain);
+    }
+
+    [Fact]
+    public async Task EnrichmentResult_WhenSchedulesRepeatTmdbSeasonIdentity_RejectsSnapshot()
+    {
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: []);
+        TmdbTvEnrichmentService service = CreateService(client);
+        TmdbTvEnrichmentResult valid = await service.EnrichAsync(
+            SourceShow(121361),
+            [],
+            null,
+            Now,
+            CancellationToken.None);
+        TmdbTvSeasonDto seasonOne = Season(1);
+        TmdbTvSeasonDto seasonTwo = new(
+            seasonOne.TmdbId,
+            2,
+            [new TmdbTvEpisodeDto(7002, 2, 1, null, null)]);
+
+        Action action = () => _ = valid with
+        {
+            Seasons = [seasonOne, seasonTwo]
+        };
+
+        action.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task EnrichmentResult_WhenEpisodesRepeatTmdbIdentityAcrossSeasons_RejectsSnapshot()
+    {
+        FakeTmdbTvMetadataClient client = CreateSuccessfulClient(
+            121361,
+            regularSeasonNumbers: []);
+        TmdbTvEnrichmentService service = CreateService(client);
+        TmdbTvEnrichmentResult valid = await service.EnrichAsync(
+            SourceShow(121361),
+            [],
+            null,
+            Now,
+            CancellationToken.None);
+        TmdbTvSeasonDto seasonOne = new(
+            3001,
+            1,
+            [new TmdbTvEpisodeDto(7001, 1, 1, null, null)]);
+        TmdbTvSeasonDto seasonTwo = new(
+            3002,
+            2,
+            [new TmdbTvEpisodeDto(7001, 2, 1, null, null)]);
+
+        Action action = () => _ = valid with
+        {
+            Seasons = [seasonOne, seasonTwo]
+        };
+
+        action.Should().Throw<ArgumentException>();
     }
 
     [Fact]

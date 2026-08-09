@@ -10,15 +10,15 @@ public sealed record TmdbTvEpisodeDto(
     string? Title,
     DateOnly? AirDate)
 {
-    public int TmdbId { get; init; } = TmdbId > 0
+    public int TmdbId { get; } = TmdbId > 0
         ? TmdbId
         : throw new ArgumentOutOfRangeException(nameof(TmdbId));
 
-    public int SeasonNumber { get; init; } = SeasonNumber > 0
+    public int SeasonNumber { get; } = SeasonNumber > 0
         ? SeasonNumber
         : throw new ArgumentOutOfRangeException(nameof(SeasonNumber));
 
-    public int EpisodeNumber { get; init; } = EpisodeNumber > 0
+    public int EpisodeNumber { get; } = EpisodeNumber > 0
         ? EpisodeNumber
         : throw new ArgumentOutOfRangeException(nameof(EpisodeNumber));
 

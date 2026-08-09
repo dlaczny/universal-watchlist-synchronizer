@@ -8,15 +8,15 @@ public sealed record TmdbTvSeasonDto(
     int SeasonNumber,
     IReadOnlyList<TmdbTvEpisodeDto> Episodes)
 {
-    private IReadOnlyList<TmdbTvEpisodeDto> _episodes = SnapshotEpisodes(Episodes, SeasonNumber);
-
-    public int TmdbId { get; init; } = TmdbId > 0
+    public int TmdbId { get; } = TmdbId > 0
         ? TmdbId
         : throw new ArgumentOutOfRangeException(nameof(TmdbId));
 
-    public int SeasonNumber { get; init; } = SeasonNumber > 0
+    public int SeasonNumber { get; } = SeasonNumber > 0
         ? SeasonNumber
         : throw new ArgumentOutOfRangeException(nameof(SeasonNumber));
+
+    private IReadOnlyList<TmdbTvEpisodeDto> _episodes = SnapshotEpisodes(Episodes, SeasonNumber);
 
     public IReadOnlyList<TmdbTvEpisodeDto> Episodes
     {
@@ -31,9 +31,7 @@ public sealed record TmdbTvSeasonDto(
         ArgumentNullException.ThrowIfNull(values);
         HashSet<int> tmdbIds = [];
         HashSet<int> episodeNumbers = [];
-        TmdbTvEpisodeDto[] snapshot = values
-            .OrderBy(episode => episode?.EpisodeNumber)
-            .ToArray();
+        TmdbTvEpisodeDto[] snapshot = values.ToArray();
         foreach (TmdbTvEpisodeDto? episode in snapshot)
         {
             if (episode is null
@@ -47,6 +45,9 @@ public sealed record TmdbTvSeasonDto(
             }
         }
 
+        Array.Sort(
+            snapshot,
+            static (left, right) => left.EpisodeNumber.CompareTo(right.EpisodeNumber));
         return Array.AsReadOnly(snapshot);
     }
 }

@@ -152,6 +152,46 @@ public sealed class TmdbTvMetadataClientTests
         action.Should().Throw<ArgumentOutOfRangeException>();
     }
 
+    [Theory]
+    [InlineData(typeof(TmdbTvEpisodeDto), nameof(TmdbTvEpisodeDto.TmdbId))]
+    [InlineData(typeof(TmdbTvEpisodeDto), nameof(TmdbTvEpisodeDto.SeasonNumber))]
+    [InlineData(typeof(TmdbTvEpisodeDto), nameof(TmdbTvEpisodeDto.EpisodeNumber))]
+    [InlineData(typeof(TmdbTvSeasonDto), nameof(TmdbTvSeasonDto.TmdbId))]
+    [InlineData(typeof(TmdbTvSeasonDto), nameof(TmdbTvSeasonDto.SeasonNumber))]
+    [InlineData(typeof(TmdbTvSeasonSummaryDto), nameof(TmdbTvSeasonSummaryDto.TmdbId))]
+    [InlineData(typeof(TmdbTvSeasonSummaryDto), nameof(TmdbTvSeasonSummaryDto.SeasonNumber))]
+    public void ScheduleDto_WhenIdentityPropertyInspected_IsGetOnly(
+        Type dtoType,
+        string propertyName)
+    {
+        System.Reflection.PropertyInfo? property = dtoType.GetProperty(propertyName);
+
+        property.Should().NotBeNull();
+        property!.CanWrite.Should().BeFalse();
+    }
+
+    [Fact]
+    public void SeasonDto_WhenEpisodesReplaced_RequiresImmutableSeasonIdentityMatch()
+    {
+        TmdbTvSeasonDto season = new(
+            3624,
+            1,
+            [new TmdbTvEpisodeDto(63055, 1, 1, "Pilot", null)]);
+
+        TmdbTvSeasonDto valid = season with
+        {
+            Episodes = [new TmdbTvEpisodeDto(63056, 1, 2, "Second", null)]
+        };
+        Action invalid = () => _ = season with
+        {
+            Episodes = [new TmdbTvEpisodeDto(63057, 2, 1, "Wrong season", null)]
+        };
+
+        valid.SeasonNumber.Should().Be(1);
+        valid.Episodes.Should().ContainSingle().Which.SeasonNumber.Should().Be(1);
+        invalid.Should().Throw<ArgumentException>();
+    }
+
     [Fact]
     public async Task GetSeasonAsync_MapsCompleteOrderedDateOnlyScheduleAndExactPath()
     {

@@ -76,21 +76,48 @@ public sealed record TmdbTvEnrichmentResult(
         IReadOnlyList<TmdbTvSeasonDto> values)
     {
         ArgumentNullException.ThrowIfNull(values);
+        HashSet<int> tmdbIds = [];
+        HashSet<int> episodeTmdbIds = [];
         HashSet<int> seasonNumbers = [];
-        TmdbTvSeasonDto[] snapshot = values
-            .OrderBy(season => season?.SeasonNumber)
-            .ToArray();
+        TmdbTvSeasonDto[] snapshot = values.ToArray();
         foreach (TmdbTvSeasonDto? season in snapshot)
         {
-            if (season is null || !seasonNumbers.Add(season.SeasonNumber))
+            if (season is null
+                || season.TmdbId <= 0
+                || season.SeasonNumber <= 0
+                || !tmdbIds.Add(season.TmdbId)
+                || !seasonNumbers.Add(season.SeasonNumber)
+                || !HasConsistentEpisodes(season, episodeTmdbIds))
             {
                 throw new ArgumentException(
-                    "Schedules must be non-null and unique by positive season number.",
+                    "Schedules must have unique positive identities and consistent episodes.",
                     nameof(Seasons));
             }
         }
 
+        Array.Sort(
+            snapshot,
+            static (left, right) => left.SeasonNumber.CompareTo(right.SeasonNumber));
         return Array.AsReadOnly(snapshot);
+    }
+
+    private static bool HasConsistentEpisodes(
+        TmdbTvSeasonDto season,
+        HashSet<int> episodeTmdbIds)
+    {
+        if (season.Episodes is null)
+        {
+            return false;
+        }
+
+        HashSet<int> episodeNumbers = [];
+        return season.Episodes.All(episode =>
+            episode is not null
+            && episode.TmdbId > 0
+            && episode.SeasonNumber == season.SeasonNumber
+            && episode.EpisodeNumber > 0
+            && episodeTmdbIds.Add(episode.TmdbId)
+            && episodeNumbers.Add(episode.EpisodeNumber));
     }
 
     private static IReadOnlyList<string> SnapshotErrors(IReadOnlyList<string> values)
