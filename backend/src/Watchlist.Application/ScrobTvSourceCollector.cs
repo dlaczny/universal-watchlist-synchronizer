@@ -4,6 +4,7 @@ namespace Watchlist.Application;
 /// Collects one complete Scrob TV snapshot between matching source fingerprints.
 /// </summary>
 public sealed class ScrobTvSourceCollector(IScrobTvClient scrobTvClient)
+    : IScrobTvSourceCollector
 {
     private const int HistoryPageSize = 100;
 

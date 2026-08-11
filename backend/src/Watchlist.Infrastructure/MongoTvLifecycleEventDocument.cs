@@ -12,8 +12,17 @@ public sealed record MongoTvLifecycleEventDocument
     [BsonElement("eventId")]
     public string EventId { get; init; } = string.Empty;
 
+    [BsonElement("schemaVersion")]
+    [BsonIgnoreIfNull]
+    public string? SchemaVersion { get; init; }
+
     [BsonElement("traktId")]
-    public long TraktId { get; init; }
+    [BsonIgnoreIfNull]
+    public long? TraktId { get; init; }
+
+    [BsonElement("tmdbId")]
+    [BsonIgnoreIfNull]
+    public int? TmdbId { get; init; }
 
     [BsonElement("lifecycleVersion")]
     public long LifecycleVersion { get; init; }
@@ -36,11 +45,19 @@ public sealed record MongoTvLifecycleEventDocument
     public static MongoTvLifecycleEventDocument FromDomain(TvLifecycleEvent lifecycleEvent)
     {
         ArgumentNullException.ThrowIfNull(lifecycleEvent);
+        bool isV3 = string.Equals(lifecycleEvent.SchemaVersion, "3", StringComparison.Ordinal);
+        if (isV3 && (lifecycleEvent.TmdbId is not > 0 || lifecycleEvent.TraktId is not null))
+        {
+            throw new ArgumentException("Schema-v3 lifecycle event is invalid.", nameof(lifecycleEvent));
+        }
+
         return new MongoTvLifecycleEventDocument
         {
             Id = CreatePhysicalId(lifecycleEvent.GenerationId, lifecycleEvent.Id),
             EventId = lifecycleEvent.Id,
-            TraktId = lifecycleEvent.TraktId,
+            SchemaVersion = isV3 ? "3" : null,
+            TraktId = isV3 ? null : lifecycleEvent.TraktId,
+            TmdbId = isV3 ? lifecycleEvent.TmdbId : null,
             LifecycleVersion = lifecycleEvent.Version,
             GenerationId = lifecycleEvent.GenerationId,
             EventType = lifecycleEvent.EventType,
@@ -60,9 +77,32 @@ public sealed record MongoTvLifecycleEventDocument
             throw new InvalidOperationException("tv_lifecycle_event_identity_invalid");
         }
 
+        if (string.Equals(SchemaVersion, "3", StringComparison.Ordinal))
+        {
+            if (TmdbId is not > 0 || TraktId is not null)
+            {
+                throw new InvalidOperationException("tv_lifecycle_event_identity_invalid");
+            }
+
+            return TvLifecycleEvent.CreateV3(
+                EventId,
+                TmdbId.Value,
+                LifecycleVersion,
+                GenerationId,
+                EventType,
+                OccurredAt,
+                PredicateHash,
+                Reason);
+        }
+
+        if (TraktId is not > 0 || TmdbId is not null)
+        {
+            throw new InvalidOperationException("tv_lifecycle_event_identity_invalid");
+        }
+
         return new TvLifecycleEvent(
             EventId,
-            TraktId,
+            TraktId.Value,
             LifecycleVersion,
             GenerationId,
             EventType,

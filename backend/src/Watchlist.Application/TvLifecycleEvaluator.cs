@@ -10,6 +10,157 @@ namespace Watchlist.Application;
 /// </summary>
 public sealed class TvLifecycleEvaluator
 {
+    public TvLifecycleDecision EvaluateV3(
+        TvShow? previous,
+        int tmdbId,
+        bool presentInCurrentCatalog,
+        TvSourceMembership sourceMembership,
+        int airedEpisodes,
+        int completedEpisodes,
+        TvGenerationKind generationKind,
+        string generationId,
+        DateTimeOffset occurredAt)
+    {
+        ArgumentNullException.ThrowIfNull(sourceMembership);
+        if (tmdbId <= 0
+            || !Enum.IsDefined(generationKind)
+            || !IsCanonicalRequired(generationId)
+            || !IsUtc(occurredAt)
+            || sourceMembership.IsPresent && !presentInCurrentCatalog)
+        {
+            throw Rejected("tv_lifecycle_source_facts_invalid");
+        }
+
+        ValidateCounts(airedEpisodes, completedEpisodes, "tv_lifecycle_counts_invalid");
+        if (previous is null)
+        {
+            if (!presentInCurrentCatalog)
+            {
+                throw Rejected("tv_lifecycle_new_row_absent");
+            }
+
+            TvLifecycleState initial = DeterminePresentState(
+                sourceMembership.IsPresent,
+                airedEpisodes,
+                completedEpisodes);
+            return EmitV3(
+                tmdbId,
+                previousState: null,
+                initial,
+                previousVersion: 0,
+                missingScheduledConfirmations: 0,
+                presentInCurrentCatalog,
+                sourceMembership,
+                airedEpisodes,
+                completedEpisodes,
+                generationId,
+                occurredAt,
+                "added",
+                "tracked_source_added");
+        }
+
+        ValidateV3Previous(previous, tmdbId);
+        bool sameGeneration = string.Equals(
+            previous.GenerationId,
+            generationId,
+            StringComparison.Ordinal);
+        if (!presentInCurrentCatalog)
+        {
+            if (sameGeneration
+                || generationKind == TvGenerationKind.ActivityFull
+                || previous.LifecycleState == TvLifecycleState.SourceRemoved)
+            {
+                return Retain(previous);
+            }
+
+            int confirmations = checked(previous.MissingScheduledConfirmations + 1);
+            return confirmations < 2
+                ? new TvLifecycleDecision(
+                    previous.LifecycleState,
+                    previous.LifecycleVersion,
+                    confirmations,
+                    null)
+                : EmitV3(
+                    tmdbId,
+                    previous.LifecycleState,
+                    TvLifecycleState.SourceRemoved,
+                    previous.LifecycleVersion,
+                    2,
+                    presentInCurrentCatalog: false,
+                    new TvSourceMembership(false, false),
+                    previous.AiredEpisodes,
+                    previous.CompletedEpisodes,
+                    generationId,
+                    occurredAt,
+                    "source_removed",
+                    "source_absent_two_scheduled_generations");
+        }
+
+        TvLifecycleState current = DeterminePresentState(
+            sourceMembership.IsPresent,
+            airedEpisodes,
+            completedEpisodes);
+        if (sameGeneration)
+        {
+            bool factsMatch = previous.SourceMembership == sourceMembership
+                && previous.AiredEpisodes == airedEpisodes
+                && previous.CompletedEpisodes == completedEpisodes
+                && previous.LifecycleState == current;
+            if (!factsMatch)
+            {
+                throw Rejected("tv_lifecycle_generation_reused");
+            }
+
+            return Retain(previous);
+        }
+
+        if (previous.LifecycleState == TvLifecycleState.SourceRemoved
+            || previous.LifecycleState == TvLifecycleState.CaughtUp
+                && current == TvLifecycleState.Active)
+        {
+            return EmitV3(
+                tmdbId,
+                previous.LifecycleState,
+                current,
+                previous.LifecycleVersion,
+                0,
+                presentInCurrentCatalog,
+                sourceMembership,
+                airedEpisodes,
+                completedEpisodes,
+                generationId,
+                occurredAt,
+                "reactivated",
+                "tracked_source_reactivated");
+        }
+
+        if (previous.LifecycleState == TvLifecycleState.Active
+            && current == TvLifecycleState.CaughtUp)
+        {
+            return EmitV3(
+                tmdbId,
+                previous.LifecycleState,
+                current,
+                previous.LifecycleVersion,
+                0,
+                presentInCurrentCatalog,
+                sourceMembership,
+                airedEpisodes,
+                completedEpisodes,
+                generationId,
+                occurredAt,
+                "caught_up",
+                "all_aired_episodes_watched");
+        }
+
+        if (previous.LifecycleState != current)
+        {
+            throw Rejected("tv_lifecycle_transition_unsupported");
+        }
+
+        return new TvLifecycleDecision(current, previous.LifecycleVersion, 0, null);
+    }
+
     public TvLifecycleDecision Evaluate(
         TvShow? previous,
         long traktId,
@@ -202,6 +353,108 @@ public sealed class TvLifecycleEvaluator
         return Convert.ToHexString(SHA256.HashData(buffer.WrittenSpan)).ToLowerInvariant();
     }
 
+    internal static string ComputeV3PredicateHash(
+        int tmdbId,
+        string eventType,
+        TvLifecycleState? previousState,
+        TvLifecycleState state,
+        bool presentInCurrentCatalog,
+        TvSourceMembership sourceMembership,
+        int airedEpisodes,
+        int completedEpisodes,
+        int missingScheduledConfirmations)
+    {
+        ArrayBufferWriter<byte> buffer = new();
+        using (Utf8JsonWriter writer = new(buffer))
+        {
+            writer.WriteStartArray();
+            writer.WriteStringValue("tv_lifecycle_event_v3");
+            writer.WriteNumberValue(tmdbId);
+            writer.WriteStringValue(eventType);
+            if (previousState is TvLifecycleState previousValue)
+            {
+                writer.WriteNumberValue((int)previousValue);
+            }
+            else
+            {
+                writer.WriteNullValue();
+            }
+
+            writer.WriteNumberValue((int)state);
+            writer.WriteBooleanValue(presentInCurrentCatalog);
+            writer.WriteBooleanValue(sourceMembership.ScrobWatchlist);
+            writer.WriteBooleanValue(sourceMembership.ScrobNextUp);
+            writer.WriteNumberValue(airedEpisodes);
+            writer.WriteNumberValue(completedEpisodes);
+            writer.WriteNumberValue(missingScheduledConfirmations);
+            writer.WriteEndArray();
+            writer.Flush();
+        }
+
+        return Convert.ToHexString(SHA256.HashData(buffer.WrittenSpan)).ToLowerInvariant();
+    }
+
+    private static TvLifecycleDecision EmitV3(
+        int tmdbId,
+        TvLifecycleState? previousState,
+        TvLifecycleState state,
+        long previousVersion,
+        int missingScheduledConfirmations,
+        bool presentInCurrentCatalog,
+        TvSourceMembership sourceMembership,
+        int airedEpisodes,
+        int completedEpisodes,
+        string generationId,
+        DateTimeOffset occurredAt,
+        string eventType,
+        string reason)
+    {
+        long nextVersion = checked(previousVersion + 1);
+        string eventId = $"tv:tmdb:{tmdbId}:{nextVersion}:{eventType}";
+        TvLifecycleEvent lifecycleEvent = TvLifecycleEvent.CreateV3(
+            eventId,
+            tmdbId,
+            nextVersion,
+            generationId,
+            eventType,
+            occurredAt,
+            ComputeV3PredicateHash(
+                tmdbId,
+                eventType,
+                previousState,
+                state,
+                presentInCurrentCatalog,
+                sourceMembership,
+                airedEpisodes,
+                completedEpisodes,
+                missingScheduledConfirmations),
+            reason);
+        return new TvLifecycleDecision(
+            state,
+            nextVersion,
+            missingScheduledConfirmations,
+            lifecycleEvent);
+    }
+
+    private static void ValidateV3Previous(TvShow previous, int tmdbId)
+    {
+        if (!string.Equals(previous.SchemaVersion, "3", StringComparison.Ordinal)
+            || previous.TmdbId != tmdbId
+            || previous.TraktId is not null
+            || previous.SourceMembership is null
+            || previous.LifecycleVersion <= 0
+            || !IsCanonicalRequired(previous.GenerationId)
+            || !IsPhaseOneState(previous.LifecycleState))
+        {
+            throw Rejected("tv_lifecycle_previous_invalid");
+        }
+
+        ValidateCounts(
+            previous.AiredEpisodes,
+            previous.CompletedEpisodes,
+            "tv_lifecycle_previous_invalid");
+    }
+
     private static TvLifecycleDecision EvaluateAbsence(
         TvShow previous,
         TvGenerationKind generationKind,
@@ -234,7 +487,7 @@ public sealed class TvLifecycleEvaluator
         }
 
         return Emit(
-            previous.TraktId,
+            previous.TraktId.GetValueOrDefault(),
             previous.LifecycleState,
             TvLifecycleState.SourceRemoved,
             previous.LifecycleVersion,
@@ -398,7 +651,7 @@ public sealed class TvLifecycleEvaluator
             || !confirmationCountValid
             || !IsStableEventId(
                 previous.LastLifecycleEvent,
-                previous.TraktId,
+                previous.TraktId.GetValueOrDefault(),
                 previous.LifecycleVersion,
                 previous.LifecycleState))
         {

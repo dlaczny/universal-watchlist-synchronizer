@@ -47,6 +47,16 @@ public sealed record TvGenerationManifest(
     private IReadOnlyList<string> _healthReasons = Snapshot(HealthReasons);
     private IReadOnlyList<string> _enrichmentErrors = Snapshot(EnrichmentErrors);
 
+    public string SchemaVersion { get; init; } = "2";
+
+    public ScrobTvSourceFingerprint? SourceFingerprintBefore { get; init; }
+
+    public ScrobTvSourceFingerprint? SourceFingerprintAfter { get; init; }
+
+    public int CompletedHistoryItemCount { get; init; }
+
+    public int NextUpItemCount { get; init; }
+
     /// <summary>
     /// Gets the durable publication time of the most recent scheduled full generation.
     /// Null is reserved for manifests written before this provenance field existed.
@@ -129,6 +139,57 @@ public sealed record TvGenerationManifest(
             RequiredHealthReasons,
             draft.EnrichmentErrors)
         {
+            LastScheduledFullAt = draft.Kind == TvGenerationKind.ScheduledFull
+                ? publishedAt
+                : previousLastScheduledFullAt
+        };
+        validator.Validate(manifest);
+        return manifest;
+    }
+
+    public static TvGenerationManifest CreateV3(
+        TvGenerationDraft draft,
+        string? previousGenerationId,
+        DateTimeOffset publishedAt,
+        DateTimeOffset? providerEnrichmentCompletedAt,
+        DateTimeOffset? previousLastScheduledFullAt = null)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        TvSnapshotValidator validator = new();
+        validator.Validate(draft);
+        TvGenerationManifest manifest = new(
+            draft.GenerationId,
+            previousGenerationId,
+            draft.Kind,
+            draft.StartedAt,
+            draft.CompletedAt,
+            publishedAt,
+            draft.ActivityAfter,
+            1,
+            draft.WatchlistItemCount,
+            1,
+            draft.CompletedHistoryItemCount,
+            TvSnapshotValidator.ScrobRequestContractVersion,
+            new ReadOnlyDictionary<string, string>(
+                new Dictionary<string, string>(StringComparer.Ordinal)),
+            draft.MembershipHash,
+            draft.ProgressHash,
+            null,
+            null,
+            providerEnrichmentCompletedAt,
+            "valid",
+            [],
+            draft.LifecycleEvents.Select(item => item.Id).ToArray(),
+            [],
+            false,
+            RequiredHealthReasons,
+            draft.EnrichmentErrors)
+        {
+            SchemaVersion = "3",
+            SourceFingerprintBefore = draft.SourceFingerprintBefore,
+            SourceFingerprintAfter = draft.SourceFingerprintAfter,
+            CompletedHistoryItemCount = draft.CompletedHistoryItemCount,
+            NextUpItemCount = draft.NextUpItemCount,
             LastScheduledFullAt = draft.Kind == TvGenerationKind.ScheduledFull
                 ? publishedAt
                 : previousLastScheduledFullAt

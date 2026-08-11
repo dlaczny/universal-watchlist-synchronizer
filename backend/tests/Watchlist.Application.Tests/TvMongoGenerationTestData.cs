@@ -156,11 +156,95 @@ internal static class TvMongoGenerationTestData
         };
     }
 
+    internal static TvGenerationDraft CreateV3Draft(
+        string generationId,
+        int tmdbId,
+        string title,
+        DateTimeOffset? completedAt = null)
+    {
+        DateTimeOffset completed = completedAt ?? BaseTime;
+        DateTimeOffset started = completed.AddMinutes(-5);
+        TvLifecycleDecision decision = new TvLifecycleEvaluator().EvaluateV3(
+            previous: null,
+            tmdbId,
+            presentInCurrentCatalog: true,
+            sourceMembership: new TvSourceMembership(true, false),
+            airedEpisodes: 0,
+            completedEpisodes: 0,
+            TvGenerationKind.ScheduledFull,
+            generationId,
+            completed);
+        TvShow show = TvShow.CreateV3(
+            tmdbId,
+            checked(tmdbId + 100_000),
+            $"tt{tmdbId:0000000}",
+            TvIdentityStatus.Verified,
+            title,
+            2024,
+            $"Overview for {title}",
+            $"https://image.tmdb.org/t/p/w500/{tmdbId}-poster.jpg",
+            $"https://image.tmdb.org/t/p/w1280/{tmdbId}-backdrop.jpg",
+            "returning_series",
+            new TvSourceMembership(true, false),
+            0,
+            0,
+            null,
+            null,
+            [],
+            TvProviderAvailability.Unknown("PL"),
+            decision.State,
+            decision.Event!.Id,
+            decision.LifecycleVersion,
+            decision.MissingScheduledConfirmations,
+            completed.AddMonths(-2),
+            completed.AddMinutes(-1),
+            completed.AddHours(-3),
+            generationId);
+        ScrobTvSourceFingerprint fingerprint = new(
+            42,
+            completed.AddMinutes(-4),
+            1,
+            ScrobTvSourceFingerprintBuilder.Build(
+                new ScrobWatchlistRead(
+                    42,
+                    completed.AddMinutes(-4),
+                    1,
+                    [new ScrobWatchlistShow(tmdbId)]),
+                historyTotalCount: 0,
+                newestCompletedEvent: null,
+                nextUp: []).ListMembershipHash,
+            0,
+            null,
+            new string('b', 64));
+        return TvGenerationDraft.CreateV3(
+            generationId,
+            TvGenerationKind.ScheduledFull,
+            started,
+            completed,
+            fingerprint,
+            fingerprint,
+            watchlistItemCount: 1,
+            completedHistoryItemCount: 0,
+            nextUpItemCount: 0,
+            [show],
+            [decision.Event],
+            []);
+    }
+
     internal static TvGenerationManifest CreateManifest(
         TvGenerationDraft draft,
         string? previousGenerationId = null,
         DateTimeOffset? publishedAt = null)
     {
+        if (string.Equals(draft.SchemaVersion, "3", StringComparison.Ordinal))
+        {
+            return TvGenerationManifest.CreateV3(
+                draft,
+                previousGenerationId,
+                publishedAt ?? draft.CompletedAt.AddMinutes(1),
+                draft.CompletedAt);
+        }
+
         return TvGenerationManifest.CreatePhaseOne(
             draft,
             previousGenerationId,

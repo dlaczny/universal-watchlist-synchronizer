@@ -13,6 +13,7 @@ namespace Watchlist.Application;
 public sealed class TvSnapshotValidator
 {
     public const string RequestContractVersion = "trakt-tv-v1";
+    public const string ScrobRequestContractVersion = "scrob-tv-v1";
 
     private const int MaximumPageSize = 100;
     private const string ValidationStatus = "valid";
@@ -52,6 +53,11 @@ public sealed class TvSnapshotValidator
     public string ComputeMembershipHash(IReadOnlyList<TvShow> shows)
     {
         ArgumentNullException.ThrowIfNull(shows);
+        if (shows.Any(show => string.Equals(show?.SchemaVersion, "3", StringComparison.Ordinal)))
+        {
+            return ComputeV3MembershipHash(shows);
+        }
+
         ArrayBufferWriter<byte> buffer = new();
         using (Utf8JsonWriter writer = new(buffer))
         {
@@ -65,7 +71,7 @@ public sealed class TvSnapshotValidator
                 }
 
                 writer.WriteStartArray();
-                writer.WriteNumberValue(show.TraktId);
+                writer.WriteNumberValue(show.TraktId.GetValueOrDefault());
                 writer.WriteBooleanValue(show.InWatchlist);
                 writer.WriteStartArray();
                 foreach (TvSpecialEpisodeIdentity? special in show.SpecialEpisodeIdentities
@@ -111,6 +117,11 @@ public sealed class TvSnapshotValidator
     public string ComputeProgressHash(IReadOnlyList<TvShow> shows)
     {
         ArgumentNullException.ThrowIfNull(shows);
+        if (shows.Any(show => string.Equals(show?.SchemaVersion, "3", StringComparison.Ordinal)))
+        {
+            return ComputeV3ProgressHash(shows);
+        }
+
         ArrayBufferWriter<byte> buffer = new();
         using (Utf8JsonWriter writer = new(buffer))
         {
@@ -124,7 +135,7 @@ public sealed class TvSnapshotValidator
                 }
 
                 writer.WriteStartArray();
-                writer.WriteNumberValue(show.TraktId);
+                writer.WriteNumberValue(show.TraktId.GetValueOrDefault());
                 writer.WriteNumberValue(show.AiredEpisodes);
                 writer.WriteNumberValue(show.CompletedEpisodes);
                 writer.WriteStartArray();
@@ -138,7 +149,7 @@ public sealed class TvSnapshotValidator
                 foreach (TvEpisodeProgress episode in watchedEpisodes)
                 {
                     writer.WriteStartArray();
-                    writer.WriteNumberValue(episode.TraktEpisodeId);
+                    writer.WriteNumberValue(episode.TraktEpisodeId.GetValueOrDefault());
                     writer.WriteNumberValue(episode.SeasonNumber);
                     writer.WriteNumberValue(episode.EpisodeNumber);
                     writer.WriteEndArray();
@@ -161,6 +172,12 @@ public sealed class TvSnapshotValidator
     public void Validate(TvGenerationDraft draft)
     {
         ArgumentNullException.ThrowIfNull(draft);
+        if (string.Equals(draft.SchemaVersion, "3", StringComparison.Ordinal))
+        {
+            ValidateV3Draft(draft);
+            return;
+        }
+
         ValidateGenerationEnvelope(
             draft.GenerationId,
             draft.Kind,
@@ -204,6 +221,12 @@ public sealed class TvSnapshotValidator
     public void Validate(TvGenerationManifest manifest)
     {
         ArgumentNullException.ThrowIfNull(manifest);
+        if (string.Equals(manifest.SchemaVersion, "3", StringComparison.Ordinal))
+        {
+            ValidateV3Manifest(manifest);
+            return;
+        }
+
         ValidateGenerationEnvelope(
             manifest.GenerationId,
             manifest.Kind,
@@ -266,6 +289,477 @@ public sealed class TvSnapshotValidator
         ValidateStrings(manifest.EnrichmentErrors, "tv_manifest_enrichment_errors_invalid");
     }
 
+    private static string ComputeV3MembershipHash(IReadOnlyList<TvShow> shows)
+    {
+        ArrayBufferWriter<byte> buffer = new();
+        using (Utf8JsonWriter writer = new(buffer))
+        {
+            writer.WriteStartArray();
+            foreach (TvShow? show in shows.OrderBy(item => item?.TmdbId ?? int.MinValue))
+            {
+                if (show is null || show.SourceMembership is null)
+                {
+                    writer.WriteNullValue();
+                    continue;
+                }
+
+                writer.WriteStartArray();
+                writer.WriteNumberValue(show.TmdbId.GetValueOrDefault());
+                writer.WriteBooleanValue(show.SourceMembership.ScrobWatchlist);
+                writer.WriteBooleanValue(show.SourceMembership.ScrobNextUp);
+                writer.WriteEndArray();
+            }
+
+            writer.WriteEndArray();
+            writer.Flush();
+        }
+
+        return Hash(buffer.WrittenSpan);
+    }
+
+    private static string ComputeV3ProgressHash(IReadOnlyList<TvShow> shows)
+    {
+        ArrayBufferWriter<byte> buffer = new();
+        using (Utf8JsonWriter writer = new(buffer))
+        {
+            writer.WriteStartArray();
+            foreach (TvShow? show in shows.OrderBy(item => item?.TmdbId ?? int.MinValue))
+            {
+                if (show is null)
+                {
+                    writer.WriteNullValue();
+                    continue;
+                }
+
+                writer.WriteStartArray();
+                writer.WriteNumberValue(show.TmdbId.GetValueOrDefault());
+                writer.WriteNumberValue(show.AiredEpisodes);
+                writer.WriteNumberValue(show.CompletedEpisodes);
+                writer.WriteStartArray();
+                IEnumerable<TvEpisodeProgress> watchedEpisodes = show.Seasons
+                    .Where(season => season is not null)
+                    .SelectMany(season => season.Episodes.Where(episode => episode is not null))
+                    .Where(episode => episode.Watched)
+                    .OrderBy(episode => episode.SeasonNumber)
+                    .ThenBy(episode => episode.EpisodeNumber);
+                foreach (TvEpisodeProgress episode in watchedEpisodes)
+                {
+                    writer.WriteStartArray();
+                    writer.WriteNumberValue(episode.SeasonNumber);
+                    writer.WriteNumberValue(episode.EpisodeNumber);
+                    if (episode.WatchedAt is DateTimeOffset watchedAt)
+                    {
+                        writer.WriteStringValue(watchedAt);
+                    }
+                    else
+                    {
+                        writer.WriteNullValue();
+                    }
+
+                    writer.WriteEndArray();
+                }
+
+                writer.WriteEndArray();
+                writer.WriteEndArray();
+            }
+
+            writer.WriteEndArray();
+            writer.Flush();
+        }
+
+        return Hash(buffer.WrittenSpan);
+    }
+
+    private void ValidateV3Draft(TvGenerationDraft draft)
+    {
+        ValidateV3Envelope(
+            draft.GenerationId,
+            draft.Kind,
+            draft.StartedAt,
+            draft.CompletedAt,
+            draft.SourceFingerprintBefore,
+            draft.SourceFingerprintAfter,
+            draft.WatchlistItemCount,
+            draft.CompletedHistoryItemCount,
+            draft.NextUpItemCount,
+            draft.MembershipHash,
+            draft.ProgressHash);
+        IReadOnlyDictionary<int, TvShow> showsByTmdbId = ValidateV3Shows(draft);
+        if (showsByTmdbId.Values.Count(show => show.SourceMembership!.ScrobWatchlist)
+                != draft.WatchlistItemCount
+            || showsByTmdbId.Values.Count(show => show.SourceMembership!.ScrobNextUp)
+                != draft.NextUpItemCount
+            || !string.Equals(
+                draft.SourceFingerprintAfter!.ListMembershipHash,
+                ScrobTvSourceFingerprintBuilder.ComputeWatchlistMembershipHash(
+                    showsByTmdbId.Values
+                        .Where(show => show.SourceMembership!.ScrobWatchlist)
+                        .Select(show => new ScrobWatchlistShow(show.TmdbId!.Value))
+                        .ToArray()),
+                StringComparison.Ordinal))
+        {
+            throw Rejected("tv_generation_scrob_evidence_invalid");
+        }
+
+        ValidateV3LifecycleEvents(draft, showsByTmdbId);
+
+        ValidateStrings(draft.EnrichmentErrors, "tv_snapshot_enrichment_errors_invalid");
+        if (!string.Equals(
+                draft.MembershipHash,
+                ComputeMembershipHash(draft.Shows),
+                StringComparison.Ordinal))
+        {
+            throw Rejected("tv_snapshot_membership_hash_invalid");
+        }
+
+        if (!string.Equals(
+                draft.ProgressHash,
+                ComputeProgressHash(draft.Shows),
+                StringComparison.Ordinal))
+        {
+            throw Rejected("tv_snapshot_progress_hash_invalid");
+        }
+    }
+
+    private static void ValidateV3Manifest(TvGenerationManifest manifest)
+    {
+        ValidateV3Envelope(
+            manifest.GenerationId,
+            manifest.Kind,
+            manifest.StartedAt,
+            manifest.CompletedAt,
+            manifest.SourceFingerprintBefore,
+            manifest.SourceFingerprintAfter,
+            manifest.WatchlistItemCount,
+            manifest.CompletedHistoryItemCount,
+            manifest.NextUpItemCount,
+            manifest.MembershipHash,
+            manifest.ProgressHash);
+        if (!IsUtc(manifest.PublishedAt)
+            || manifest.PublishedAt < manifest.CompletedAt
+            || manifest.PreviousGenerationId is not null
+                && (!IsCanonicalRequired(manifest.PreviousGenerationId)
+                    || string.Equals(
+                        manifest.PreviousGenerationId,
+                        manifest.GenerationId,
+                        StringComparison.Ordinal))
+            || manifest.ProviderEnrichmentCompletedAt is DateTimeOffset providerCompletedAt
+                && (!IsUtc(providerCompletedAt)
+                    || providerCompletedAt < manifest.StartedAt
+                    || providerCompletedAt > manifest.CompletedAt)
+            || manifest.PlexHistoryCollectedAt is not null
+            || manifest.PlexHistoryWatermark is not null
+            || manifest.MutationCapable
+            || manifest.CleanupEventIds.Count != 0
+            || !string.Equals(manifest.ValidationStatus, ValidationStatus, StringComparison.Ordinal)
+            || manifest.ValidationFailureReasons.Count != 0
+            || !TvGenerationManifest.HasRequiredPhaseOneHealthReasons(manifest.HealthReasons))
+        {
+            throw Rejected("tv_manifest_phase_one_safety_invalid");
+        }
+
+        if (manifest.LastScheduledFullAt is DateTimeOffset lastScheduledFullAt
+            && (!IsUtc(lastScheduledFullAt)
+                || lastScheduledFullAt > manifest.PublishedAt
+                || manifest.Kind == TvGenerationKind.ScheduledFull
+                    && lastScheduledFullAt != manifest.PublishedAt))
+        {
+            throw Rejected("tv_manifest_last_scheduled_full_invalid");
+        }
+
+        ValidateV3LifecycleEventIds(manifest.LifecycleEventIds);
+
+        ValidateStrings(manifest.EnrichmentErrors, "tv_manifest_enrichment_errors_invalid");
+    }
+
+    private static void ValidateV3Envelope(
+        string generationId,
+        TvGenerationKind kind,
+        DateTimeOffset startedAt,
+        DateTimeOffset completedAt,
+        ScrobTvSourceFingerprint? sourceFingerprintBefore,
+        ScrobTvSourceFingerprint? sourceFingerprintAfter,
+        int watchlistItemCount,
+        int completedHistoryItemCount,
+        int nextUpItemCount,
+        string membershipHash,
+        string progressHash)
+    {
+        if (!IsCanonicalRequired(generationId)
+            || !Enum.IsDefined(kind)
+            || !IsUtc(startedAt)
+            || !IsUtc(completedAt)
+            || completedAt < startedAt
+            || sourceFingerprintBefore is null
+            || sourceFingerprintAfter is null
+            || sourceFingerprintBefore != sourceFingerprintAfter
+            || watchlistItemCount > sourceFingerprintAfter.ListItemCount
+            || completedHistoryItemCount != sourceFingerprintAfter.HistoryTotalCount
+            || nextUpItemCount < 0
+            || !IsLowerHexHash(membershipHash)
+            || !IsLowerHexHash(progressHash))
+        {
+            throw Rejected("tv_generation_scrob_evidence_invalid");
+        }
+    }
+
+    private static IReadOnlyDictionary<int, TvShow> ValidateV3Shows(TvGenerationDraft draft)
+    {
+        Dictionary<int, TvShow> showsByTmdbId = [];
+        HashSet<int> showTmdbIds = [];
+        HashSet<int> showTvdbIds = [];
+        HashSet<string> showImdbIds = new(StringComparer.Ordinal);
+        HashSet<int> episodeTmdbIds = [];
+        int? previousTmdbId = null;
+        foreach (TvShow? show in draft.Shows)
+        {
+            if (show is null
+                || !string.Equals(show.SchemaVersion, "3", StringComparison.Ordinal)
+                || show.TraktId is not null
+                || show.TmdbId is not int tmdbId
+                || tmdbId <= 0
+                || !string.Equals(show.Id, $"tv-tmdb-{tmdbId}", StringComparison.Ordinal)
+                || previousTmdbId is int priorTmdbId && tmdbId <= priorTmdbId
+                || !showTmdbIds.Add(tmdbId)
+                || !showsByTmdbId.TryAdd(tmdbId, show)
+                || show.SourceMembership is null
+                || string.IsNullOrWhiteSpace(show.SourceStatus)
+                || show.InWatchlist != show.SourceMembership.ScrobWatchlist
+                || show.SpecialEpisodeIdentities.Count != 0
+                || !string.Equals(show.GenerationId, draft.GenerationId, StringComparison.Ordinal)
+                || !Enum.IsDefined(show.IdentityStatus)
+                || !IsCanonicalRequired(show.Title)
+                || show.Year is <= 0)
+            {
+                throw Rejected("tv_snapshot_show_identity_invalid");
+            }
+
+            previousTmdbId = tmdbId;
+            ValidateNullableIdentity(show.TvdbId, showTvdbIds, "tv_snapshot_tvdb_identity_invalid");
+            if (show.ImdbId is not null
+                && (!IsNormalizedImdbId(show.ImdbId) || !showImdbIds.Add(show.ImdbId)))
+            {
+                throw Rejected("tv_snapshot_imdb_identity_invalid");
+            }
+
+            ValidateCounts(show.AiredEpisodes, show.CompletedEpisodes, "tv_snapshot_show_progress_invalid");
+            ValidateShowTimes(show, draft.CompletedAt);
+            ValidateProviderAvailability(show.Availability, draft.CompletedAt);
+            ValidateV3LifecycleState(show, tmdbId);
+            ValidateV3Episodes(show, draft.CompletedAt, episodeTmdbIds);
+        }
+
+        return showsByTmdbId;
+    }
+
+    private static void ValidateV3LifecycleEvents(
+        TvGenerationDraft draft,
+        IReadOnlyDictionary<int, TvShow> showsByTmdbId)
+    {
+        HashSet<string> eventIds = new(StringComparer.Ordinal);
+        HashSet<int> eventShows = [];
+        int? previousTmdbId = null;
+        foreach (TvLifecycleEvent? lifecycleEvent in draft.LifecycleEvents)
+        {
+            if (lifecycleEvent is null
+                || !string.Equals(lifecycleEvent.SchemaVersion, "3", StringComparison.Ordinal)
+                || lifecycleEvent.TraktId is not null
+                || lifecycleEvent.TmdbId is not int tmdbId
+                || !showsByTmdbId.TryGetValue(tmdbId, out TvShow? show)
+                || previousTmdbId is int priorTmdbId && tmdbId <= priorTmdbId
+                || !eventShows.Add(tmdbId)
+                || !eventIds.Add(lifecycleEvent.Id)
+                || lifecycleEvent.Version != show.LifecycleVersion
+                || !string.Equals(lifecycleEvent.Id, show.LastLifecycleEvent, StringComparison.Ordinal)
+                || !string.Equals(
+                    lifecycleEvent.Id,
+                    $"tv:tmdb:{tmdbId}:{lifecycleEvent.Version}:{lifecycleEvent.EventType}",
+                    StringComparison.Ordinal)
+                || !string.Equals(lifecycleEvent.GenerationId, draft.GenerationId, StringComparison.Ordinal)
+                || !IsUtc(lifecycleEvent.OccurredAt)
+                || lifecycleEvent.OccurredAt < draft.StartedAt
+                || lifecycleEvent.OccurredAt > draft.CompletedAt
+                || !HasValidEventVersion(lifecycleEvent)
+                || !IsLowerHexHash(lifecycleEvent.PredicateHash)
+                || !HasExpectedEventReason(lifecycleEvent)
+                || !HasExpectedV3PredicateHash(lifecycleEvent, show))
+            {
+                throw Rejected("tv_snapshot_lifecycle_event_invalid");
+            }
+
+            previousTmdbId = tmdbId;
+        }
+    }
+
+    private static bool HasExpectedV3PredicateHash(
+        TvLifecycleEvent lifecycleEvent,
+        TvShow show)
+    {
+        bool presentInCurrentCatalog = lifecycleEvent.EventType != "source_removed";
+        TvSourceMembership membership = presentInCurrentCatalog
+            ? show.SourceMembership!
+            : new TvSourceMembership(false, false);
+        IReadOnlyList<TvLifecycleState?> previousStates = lifecycleEvent.EventType switch
+        {
+            "added" => [null],
+            "caught_up" => [TvLifecycleState.Active],
+            "reactivated" when show.LifecycleState == TvLifecycleState.CaughtUp =>
+                [TvLifecycleState.SourceRemoved],
+            "reactivated" => [TvLifecycleState.CaughtUp, TvLifecycleState.SourceRemoved],
+            "source_removed" => [TvLifecycleState.Active, TvLifecycleState.CaughtUp],
+            _ => []
+        };
+        return previousStates.Any(previousState => string.Equals(
+            lifecycleEvent.PredicateHash,
+            TvLifecycleEvaluator.ComputeV3PredicateHash(
+                show.TmdbId!.Value,
+                lifecycleEvent.EventType,
+                previousState,
+                show.LifecycleState,
+                presentInCurrentCatalog,
+                membership,
+                show.AiredEpisodes,
+                show.CompletedEpisodes,
+                lifecycleEvent.EventType == "source_removed" ? 2 : 0),
+            StringComparison.Ordinal));
+    }
+
+    private static void ValidateV3LifecycleEventIds(IReadOnlyList<string> eventIds)
+    {
+        HashSet<string> uniqueIds = new(StringComparer.Ordinal);
+        int? previousTmdbId = null;
+        foreach (string? eventId in eventIds)
+        {
+            string[] canonicalParts = eventId?.Split(':') ?? [];
+            if (!IsCanonicalRequired(eventId)
+                || !uniqueIds.Add(eventId!)
+                || canonicalParts.Length != 5
+                || !string.Equals(canonicalParts[0], "tv", StringComparison.Ordinal)
+                || !string.Equals(canonicalParts[1], "tmdb", StringComparison.Ordinal)
+                || !int.TryParse(
+                    canonicalParts[2],
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out int canonicalTmdbId)
+                || canonicalTmdbId <= 0
+                || !long.TryParse(
+                    canonicalParts[3],
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out long canonicalVersion)
+                || canonicalVersion <= 0
+                || !IsEventType(canonicalParts[4])
+                || canonicalParts[4] == "added" && canonicalVersion != 1
+                || canonicalParts[4] != "added" && canonicalVersion <= 1
+                || previousTmdbId is int priorTmdbId && canonicalTmdbId <= priorTmdbId)
+            {
+                throw Rejected("tv_manifest_lifecycle_event_ids_invalid");
+            }
+
+            previousTmdbId = canonicalTmdbId;
+        }
+    }
+
+    private static void ValidateV3Episodes(
+        TvShow show,
+        DateTimeOffset completedAt,
+        HashSet<int> episodeTmdbIds)
+    {
+        List<TvEpisodeProgress> regularEpisodes = [];
+        int? previousSeasonNumber = null;
+        long totalAired = 0;
+        long totalCompleted = 0;
+        foreach (TvSeasonProgress? season in show.Seasons)
+        {
+            if (season is null
+                || season.SeasonNumber <= 0
+                || previousSeasonNumber is int priorSeason && season.SeasonNumber <= priorSeason)
+            {
+                throw Rejected("tv_snapshot_season_identity_invalid");
+            }
+
+            previousSeasonNumber = season.SeasonNumber;
+            ValidateCounts(season.AiredEpisodes, season.CompletedEpisodes, "tv_snapshot_season_progress_invalid");
+            if (season.AiredEpisodes > season.Episodes.Count)
+            {
+                throw Rejected("tv_snapshot_season_progress_invalid");
+            }
+
+            ValidateProviderAvailability(season.Availability, completedAt);
+            int watchedCount = 0;
+            int? previousEpisodeNumber = null;
+            foreach (TvEpisodeProgress? episode in season.Episodes)
+            {
+                if (episode is null
+                    || episode.TraktEpisodeId is not null
+                    || episode.TmdbEpisodeId is not int tmdbEpisodeId
+                    || tmdbEpisodeId <= 0
+                    || !episodeTmdbIds.Add(tmdbEpisodeId)
+                    || episode.SeasonNumber != season.SeasonNumber
+                    || episode.EpisodeNumber <= 0
+                    || previousEpisodeNumber is int priorEpisode
+                        && episode.EpisodeNumber <= priorEpisode)
+                {
+                    throw Rejected("tv_snapshot_episode_identity_invalid");
+                }
+
+                previousEpisodeNumber = episode.EpisodeNumber;
+                ValidateEpisodeTimes(episode, completedAt);
+                if (episode.Title is not null && !IsCanonicalRequired(episode.Title))
+                {
+                    throw Rejected("tv_snapshot_episode_shape_invalid");
+                }
+
+                if (episode.Watched)
+                {
+                    watchedCount++;
+                }
+
+                regularEpisodes.Add(episode);
+            }
+
+            if (watchedCount != season.CompletedEpisodes)
+            {
+                throw Rejected("tv_snapshot_season_completed_invalid");
+            }
+
+            totalAired += season.AiredEpisodes;
+            totalCompleted += season.CompletedEpisodes;
+        }
+
+        if (totalAired != show.AiredEpisodes || totalCompleted != show.CompletedEpisodes)
+        {
+            throw Rejected("tv_snapshot_show_totals_invalid");
+        }
+
+        ValidateEpisodeJoins(show, regularEpisodes);
+    }
+
+    private static void ValidateV3LifecycleState(TvShow show, int tmdbId)
+    {
+        bool isSupportedState = show.LifecycleState is TvLifecycleState.Active
+            or TvLifecycleState.CaughtUp
+            or TvLifecycleState.SourceRemoved;
+        bool confirmationsValid = show.LifecycleState == TvLifecycleState.SourceRemoved
+            ? show.MissingScheduledConfirmations == 2
+            : show.MissingScheduledConfirmations is 0 or 1;
+        string prefix = $"tv:tmdb:{tmdbId}:{show.LifecycleVersion}:";
+        if (!isSupportedState
+            || !confirmationsValid
+            || show.LifecycleVersion <= 0
+            || show.LastLifecycleEvent is null
+            || !show.LastLifecycleEvent.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            throw Rejected("tv_snapshot_lifecycle_invalid");
+        }
+
+        if (show.SourceMembership!.ScrobWatchlist
+            && show.LifecycleState != TvLifecycleState.Active)
+        {
+            throw Rejected("tv_snapshot_lifecycle_invalid");
+        }
+    }
+
     private static Dictionary<long, TvShow> ValidateShows(TvGenerationDraft draft)
     {
         Dictionary<long, TvShow> showsByTraktId = [];
@@ -284,10 +778,10 @@ public sealed class TvSnapshotValidator
             }
 
             TvShow show = candidate;
-            if (show.TraktId <= 0
+            if (show.TraktId is not > 0
                 || !string.Equals(show.Id, $"tv-trakt-{show.TraktId}", StringComparison.Ordinal)
                 || previousTraktId is long priorTraktId && show.TraktId <= priorTraktId
-                || !showsByTraktId.TryAdd(show.TraktId, show))
+                || !showsByTraktId.TryAdd(show.TraktId.Value, show))
             {
                 throw Rejected("tv_snapshot_show_identity_invalid");
             }
@@ -369,13 +863,13 @@ public sealed class TvSnapshotValidator
                 }
 
                 TvEpisodeProgress episode = episodeCandidate;
-                if (episode.TraktEpisodeId <= 0
+                if (episode.TraktEpisodeId is not > 0
                     || episode.TvdbId is <= 0
                     || episode.SeasonNumber != season.SeasonNumber
                     || episode.EpisodeNumber <= 0
                     || previousEpisodeNumber is int priorEpisodeNumber
                         && episode.EpisodeNumber <= priorEpisodeNumber
-                    || !traktEpisodeIds.Add(episode.TraktEpisodeId)
+                    || !traktEpisodeIds.Add(episode.TraktEpisodeId.Value)
                     || episode.TvdbId is int tvdbEpisodeId && !tvdbEpisodeIds.Add(tvdbEpisodeId))
                 {
                     throw Rejected("tv_snapshot_episode_identity_invalid");
@@ -473,7 +967,7 @@ public sealed class TvSnapshotValidator
             || !confirmationCountValid
             || !IsStableEventId(
                 show.LastLifecycleEvent,
-                show.TraktId,
+                show.TraktId.GetValueOrDefault(),
                 show.LifecycleVersion,
                 show.LifecycleState))
         {
@@ -514,10 +1008,11 @@ public sealed class TvSnapshotValidator
             }
 
             TvLifecycleEvent lifecycleEvent = candidate;
-            if (!showsByTraktId.TryGetValue(lifecycleEvent.TraktId, out TvShow? show)
+            if (lifecycleEvent.TraktId is not > 0
+                || !showsByTraktId.TryGetValue(lifecycleEvent.TraktId.Value, out TvShow? show)
                 || previousTraktId is long priorTraktId
                     && lifecycleEvent.TraktId <= priorTraktId
-                || !eventShows.Add(lifecycleEvent.TraktId)
+                || !eventShows.Add(lifecycleEvent.TraktId.Value)
                 || !eventIds.Add(lifecycleEvent.Id)
                 || lifecycleEvent.Version != show.LifecycleVersion
                 || !string.Equals(lifecycleEvent.Id, show.LastLifecycleEvent, StringComparison.Ordinal)
@@ -580,7 +1075,7 @@ public sealed class TvSnapshotValidator
         return previousStates.Any(previousState => string.Equals(
             lifecycleEvent.PredicateHash,
             TvLifecycleEvaluator.ComputePredicateHash(
-                show.TraktId,
+                show.TraktId.GetValueOrDefault(),
                 lifecycleEvent.EventType,
                 previousState,
                 show.LifecycleState,

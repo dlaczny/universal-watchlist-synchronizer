@@ -31,6 +31,12 @@ public sealed class TvExportService(ITvGenerationRepository generationRepository
 
     private static WorkerTvShowDto ToShow(TvShow show, DateTimeOffset generatedAt)
     {
+        long traktId = show.TraktId.GetValueOrDefault();
+        if (traktId <= 0)
+        {
+            throw new TvPublishedGenerationInvalidException("tv_export_show_identity_missing");
+        }
+
         List<WorkerTvSeasonDto> seasons = show.Seasons
             .OrderBy(season => season.SeasonNumber)
             .Select(season => ToSeason(season, show.LifecycleState, generatedAt))
@@ -78,7 +84,7 @@ public sealed class TvExportService(ITvGenerationRepository generationRepository
         }
 
         return new WorkerTvShowDto(
-            show.TraktId,
+            traktId,
             show.TvdbId,
             show.TmdbId,
             show.ImdbId,
@@ -163,13 +169,14 @@ public sealed class TvExportService(ITvGenerationRepository generationRepository
 
     private static WorkerTvEpisodeDto ToEpisode(TvEpisodeProgress episode, DateTimeOffset generatedAt)
     {
-        if (episode.TraktEpisodeId <= 0)
+        long traktEpisodeId = episode.TraktEpisodeId.GetValueOrDefault();
+        if (traktEpisodeId <= 0)
         {
             throw new TvPublishedGenerationInvalidException("tv_export_episode_identity_missing");
         }
 
         return new WorkerTvEpisodeDto(
-            episode.TraktEpisodeId,
+            traktEpisodeId,
             episode.SeasonNumber,
             episode.EpisodeNumber,
             episode.TvdbId,

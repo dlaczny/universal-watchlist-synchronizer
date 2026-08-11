@@ -6,7 +6,12 @@ namespace Watchlist.Infrastructure;
 public sealed class MongoTvEpisodeProgressDocument
 {
     [BsonElement("traktEpisodeId")]
-    public long TraktEpisodeId { get; init; }
+    [BsonIgnoreIfNull]
+    public long? TraktEpisodeId { get; init; }
+
+    [BsonElement("tmdbEpisodeId")]
+    [BsonIgnoreIfNull]
+    public int? TmdbEpisodeId { get; init; }
 
     [BsonElement("tvdbId")]
     public int? TvdbId { get; init; }
@@ -35,6 +40,7 @@ public sealed class MongoTvEpisodeProgressDocument
         return new MongoTvEpisodeProgressDocument
         {
             TraktEpisodeId = episode.TraktEpisodeId,
+            TmdbEpisodeId = episode.TmdbEpisodeId,
             TvdbId = episode.TvdbId,
             SeasonNumber = episode.SeasonNumber,
             EpisodeNumber = episode.EpisodeNumber,
@@ -55,6 +61,9 @@ public sealed class MongoTvEpisodeProgressDocument
             Title,
             AiredAt,
             Watched,
-            WatchedAt);
+            WatchedAt)
+        {
+            TmdbEpisodeId = TmdbEpisodeId
+        };
     }
 }

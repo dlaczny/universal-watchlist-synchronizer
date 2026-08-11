@@ -52,7 +52,7 @@ public sealed class TvLifecycleEvaluatorTests
 
         TvLifecycleDecision result = evaluator.Evaluate(
             previous,
-            previous.TraktId,
+            previous.TraktId!.Value,
             presentInCurrentSource: true,
             inWatchlist: false,
             airedEpisodes: 5,
@@ -75,7 +75,7 @@ public sealed class TvLifecycleEvaluatorTests
 
         TvLifecycleDecision result = evaluator.Evaluate(
             previous,
-            previous.TraktId,
+            previous.TraktId!.Value,
             presentInCurrentSource: true,
             inWatchlist: false,
             airedEpisodes: 6,
@@ -101,7 +101,7 @@ public sealed class TvLifecycleEvaluatorTests
 
         TvLifecycleDecision result = evaluator.Evaluate(
             previous,
-            previous.TraktId,
+            previous.TraktId!.Value,
             presentInCurrentSource: true,
             inWatchlist: true,
             airedEpisodes: 5,
@@ -126,7 +126,7 @@ public sealed class TvLifecycleEvaluatorTests
 
         TvLifecycleDecision result = evaluator.Evaluate(
             previous,
-            previous.TraktId,
+            previous.TraktId!.Value,
             presentInCurrentSource: true,
             inWatchlist: false,
             airedEpisodes: 5,
@@ -245,7 +245,7 @@ public sealed class TvLifecycleEvaluatorTests
 
         Action action = () => evaluator.Evaluate(
             previous,
-            previous.TraktId,
+            previous.TraktId!.Value,
             presentInCurrentSource: false,
             inWatchlist: false,
             airedEpisodes: 5,
@@ -270,7 +270,7 @@ public sealed class TvLifecycleEvaluatorTests
 
         TvLifecycleDecision result = evaluator.Evaluate(
             previous,
-            previous.TraktId,
+            previous.TraktId!.Value,
             presentInCurrentSource: true,
             inWatchlist: false,
             airedEpisodes: 5,
@@ -291,7 +291,7 @@ public sealed class TvLifecycleEvaluatorTests
 
         TvLifecycleDecision result = evaluator.Evaluate(
             previous,
-            previous.TraktId,
+            previous.TraktId!.Value,
             presentInCurrentSource: true,
             inWatchlist: true,
             airedEpisodes: 5,
@@ -327,7 +327,7 @@ public sealed class TvLifecycleEvaluatorTests
 
         TvLifecycleDecision result = evaluator.Evaluate(
             previous,
-            previous.TraktId,
+            previous.TraktId!.Value,
             presentInCurrentSource: true,
             inWatchlist: false,
             airedEpisodes: 5,
@@ -424,7 +424,7 @@ public sealed class TvLifecycleEvaluatorTests
 
         Action action = () => evaluator.Evaluate(
             previous,
-            previous.TraktId,
+            previous.TraktId!.Value,
             presentInCurrentSource: true,
             inWatchlist: false,
             airedEpisodes: 5,
@@ -617,7 +617,7 @@ public sealed class TvLifecycleEvaluatorTests
 
         Action action = () => evaluator.Evaluate(
             previous,
-            previous.TraktId,
+            previous.TraktId!.Value,
             presentInCurrentSource: false,
             inWatchlist: true,
             airedEpisodes: 5,
@@ -650,7 +650,7 @@ public sealed class TvLifecycleEvaluatorTests
     {
         return evaluator.Evaluate(
             previous,
-            previous.TraktId,
+            previous.TraktId!.Value,
             presentInCurrentSource: false,
             inWatchlist: false,
             previous.AiredEpisodes,

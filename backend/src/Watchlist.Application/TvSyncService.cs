@@ -15,7 +15,9 @@ public sealed class TvSyncService(
     ITvGenerationRetentionService retentionService,
     ITraktOperationCoordinator operationCoordinator,
     TimeProvider timeProvider,
-    TimeSpan metadataRefreshInterval) : ITvSyncService
+    TimeSpan metadataRefreshInterval,
+    IScrobTvSourceCollector? scrobSourceCollector = null,
+    int scrobListId = 0) : ITvSyncService
 {
     private const string CompletedStatus = "completed";
 
@@ -25,7 +27,216 @@ public sealed class TvSyncService(
     private readonly TvLifecycleEvaluator lifecycleEvaluator = new();
     private readonly TvSnapshotValidator snapshotValidator = new();
 
+    public static TvSyncService CreateScrob(
+        IScrobTvSourceCollector sourceCollector,
+        int listId,
+        ITmdbTvEnrichmentService enrichmentService,
+        ITvGenerationRepository generationRepository,
+        ITvGenerationRetentionService retentionService,
+        ITraktOperationCoordinator operationCoordinator,
+        TimeProvider timeProvider)
+    {
+        ArgumentNullException.ThrowIfNull(sourceCollector);
+        if (listId <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(listId));
+        }
+
+        return new TvSyncService(
+            null!,
+            null!,
+            enrichmentService,
+            generationRepository,
+            retentionService,
+            operationCoordinator,
+            timeProvider,
+            TimeSpan.FromTicks(1),
+            sourceCollector,
+            listId);
+    }
+
     public async Task<TvSyncResultDto> SyncAsync(
+        TvGenerationKind kind,
+        CancellationToken cancellationToken)
+    {
+        return scrobSourceCollector is null
+            ? await SyncLegacyAsync(kind, cancellationToken).ConfigureAwait(false)
+            : await SyncV3Async(kind, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<TvSyncResultDto> SyncV3Async(
+        TvGenerationKind kind,
+        CancellationToken cancellationToken)
+    {
+        if (!Enum.IsDefined(kind))
+        {
+            throw new ArgumentOutOfRangeException(nameof(kind));
+        }
+
+        await using IAsyncDisposable lease = await operationCoordinator
+            .AcquireAsync(cancellationToken)
+            .ConfigureAwait(false);
+        DateTimeOffset startedAt = UtcNow();
+        PublishedTvGeneration? previousGeneration = await generationRepository
+            .GetPublishedAsync(cancellationToken)
+            .ConfigureAwait(false);
+        await retentionService.PruneRequiredAsync(cancellationToken).ConfigureAwait(false);
+        ScrobTvSourceSnapshot source = await scrobSourceCollector!
+            .CollectAsync(scrobListId, cancellationToken)
+            .ConfigureAwait(false);
+        if (previousGeneration is not null
+            && kind == TvGenerationKind.ActivityFull
+            && string.Equals(
+                previousGeneration.Manifest.SchemaVersion,
+                "3",
+                StringComparison.Ordinal)
+            && previousGeneration.Manifest.SourceFingerprintAfter == source.Fingerprint)
+        {
+            return CreateUnchangedResult(previousGeneration, startedAt, source);
+        }
+
+        string generationId = CreateGenerationId(startedAt);
+        Dictionary<int, TvShow> previousByTmdbId = BuildPreviousTmdbIndex(previousGeneration);
+        Dictionary<int, TvSourceMembership> membershipByTmdbId = BuildSourceMembership(source);
+        Dictionary<int, List<ScrobCompletedEpisode>> historyByTmdbId = source.CompletedEpisodes
+            .GroupBy(episode => episode.TmdbId)
+            .ToDictionary(group => group.Key, group => group.ToList());
+        Dictionary<int, ScrobNextUpShow> nextUpByTmdbId = source.NextUp
+            .ToDictionary(show => show.TmdbId);
+        int[] catalogTmdbIds = membershipByTmdbId.Keys
+            .Concat(historyByTmdbId.Keys)
+            .Concat(previousByTmdbId.Keys)
+            .Distinct()
+            .Order()
+            .ToArray();
+        List<TvShow> shows = [];
+        List<TvLifecycleEvent> lifecycleEvents = [];
+        List<string> enrichmentErrors = [];
+        DateTimeOffset assembledAt = UtcNow();
+        foreach (int tmdbId in catalogTmdbIds)
+        {
+            previousByTmdbId.TryGetValue(tmdbId, out TvShow? storedPrevious);
+            TvShow? previous = storedPrevious is null
+                ? null
+                : NormalizePreviousV3(storedPrevious, tmdbId);
+            TmdbTvEnrichmentResult enrichment = await enrichmentService.EnrichV3Async(
+                tmdbId,
+                previous,
+                assembledAt,
+                cancellationToken).ConfigureAwait(false);
+            if (!enrichment.ScheduleComplete)
+            {
+                throw Rejected("tv_schedule_incomplete");
+            }
+
+            historyByTmdbId.TryGetValue(tmdbId, out List<ScrobCompletedEpisode>? history);
+            nextUpByTmdbId.TryGetValue(tmdbId, out ScrobNextUpShow? sourceNextUp);
+            bool presentInCurrentCatalog = membershipByTmdbId.ContainsKey(tmdbId)
+                || historyByTmdbId.ContainsKey(tmdbId);
+            IReadOnlyList<ScrobCompletedEpisode> effectiveHistory = !presentInCurrentCatalog
+                && previous is not null
+                    ? BuildPreservedHistory(previous, tmdbId)
+                    : history ?? [];
+            ShowAssemblyV3 assembly = AssembleV3(
+                tmdbId,
+                enrichment,
+                effectiveHistory,
+                sourceNextUp,
+                assembledAt);
+            TvSourceMembership membership = membershipByTmdbId.TryGetValue(
+                tmdbId,
+                out TvSourceMembership? currentMembership)
+                ? currentMembership
+                : new TvSourceMembership(false, false);
+            TvLifecycleDecision lifecycle = lifecycleEvaluator.EvaluateV3(
+                previous,
+                tmdbId,
+                presentInCurrentCatalog,
+                membership,
+                assembly.AiredEpisodes,
+                assembly.CompletedEpisodes,
+                kind,
+                generationId,
+                assembledAt);
+            TvShow show = TvShow.CreateV3(
+                tmdbId,
+                enrichment.TvdbId,
+                enrichment.ImdbId,
+                enrichment.IdentityStatus,
+                enrichment.Title,
+                enrichment.Year,
+                enrichment.Overview,
+                enrichment.PosterUrl,
+                enrichment.BackdropUrl,
+                enrichment.SourceStatus ?? "unknown",
+                membership,
+                assembly.AiredEpisodes,
+                assembly.CompletedEpisodes,
+                assembly.LastWatchedEpisode,
+                assembly.NextEpisode,
+                assembly.Seasons,
+                enrichment.Availability,
+                lifecycle.State,
+                lifecycle.Event?.Id ?? previous?.LastLifecycleEvent,
+                lifecycle.LifecycleVersion,
+                lifecycle.MissingScheduledConfirmations,
+                previous?.AddedAt ?? assembledAt,
+                assembledAt,
+                enrichment.MetadataFetchedAt,
+                generationId);
+            shows.Add(show);
+            if (lifecycle.Event is not null)
+            {
+                lifecycleEvents.Add(lifecycle.Event);
+            }
+
+            enrichmentErrors.AddRange(enrichment.Errors);
+        }
+
+        DateTimeOffset providerEnrichmentCompletedAt = UtcNow();
+        DateTimeOffset completedAt = UtcNow();
+        TvShow[] orderedShows = shows.OrderBy(show => show.TmdbId).ToArray();
+        TvLifecycleEvent[] orderedEvents = lifecycleEvents
+            .OrderBy(lifecycleEvent => lifecycleEvent.TmdbId)
+            .ToArray();
+        TvGenerationDraft draft = TvGenerationDraft.CreateV3(
+            generationId,
+            kind,
+            startedAt,
+            completedAt,
+            source.Fingerprint,
+            source.Fingerprint,
+            source.Watchlist.Count,
+            source.Fingerprint.HistoryTotalCount,
+            source.NextUp.Count,
+            orderedShows,
+            orderedEvents,
+            enrichmentErrors.Order(StringComparer.Ordinal).ToArray());
+        snapshotValidator.Validate(draft);
+        await generationRepository.StageAsync(draft, cancellationToken).ConfigureAwait(false);
+        TvGenerationManifest manifest = TvGenerationManifest.CreateV3(
+            draft,
+            previousGeneration?.Manifest.GenerationId,
+            UtcNow(),
+            providerEnrichmentCompletedAt,
+            ResolveLastScheduledFullAt(previousGeneration));
+        await generationRepository.PublishAsync(manifest, cancellationToken).ConfigureAwait(false);
+        await retentionService.PruneBestEffortAsync(cancellationToken).ConfigureAwait(false);
+        return new TvSyncResultDto(
+            CompletedStatus,
+            startedAt,
+            UtcNow(),
+            generationId,
+            FormatKind(kind),
+            source.Watchlist.Count,
+            source.Fingerprint.HistoryTotalCount,
+            orderedShows.Length,
+            enrichmentErrors.Count(IsProviderFailure),
+            manifest.MutationCapable,
+            manifest.HealthReasons);
+    }
+
+    private async Task<TvSyncResultDto> SyncLegacyAsync(
         TvGenerationKind kind,
         CancellationToken cancellationToken)
     {
@@ -185,6 +396,205 @@ public sealed class TvSyncService(
             manifest.HealthReasons);
     }
 
+    private TvSyncResultDto CreateUnchangedResult(
+        PublishedTvGeneration previous,
+        DateTimeOffset startedAt,
+        ScrobTvSourceSnapshot source)
+    {
+        return new TvSyncResultDto(
+            CompletedStatus,
+            startedAt,
+            UtcNow(),
+            previous.Manifest.GenerationId,
+            FormatKind(previous.Manifest.Kind),
+            source.Watchlist.Count,
+            source.Fingerprint.HistoryTotalCount,
+            previous.Shows.Count,
+            previous.Manifest.EnrichmentErrors.Count(IsProviderFailure),
+            previous.Manifest.MutationCapable,
+            previous.Manifest.HealthReasons);
+    }
+
+    private static Dictionary<int, TvShow> BuildPreviousTmdbIndex(
+        PublishedTvGeneration? previousGeneration)
+    {
+        Dictionary<int, TvShow> result = [];
+        if (previousGeneration is null)
+        {
+            return result;
+        }
+
+        foreach (TvShow? show in previousGeneration.Shows)
+        {
+            if (show is null)
+            {
+                throw new TvPublishedGenerationInvalidException("tv_published_tmdb_identity_invalid");
+            }
+
+            if (show.TmdbId is not int tmdbId)
+            {
+                if (string.Equals(show.SchemaVersion, "2", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                throw new TvPublishedGenerationInvalidException("tv_published_tmdb_identity_invalid");
+            }
+
+            if (tmdbId <= 0 || !result.TryAdd(tmdbId, show))
+            {
+                throw new TvPublishedGenerationInvalidException("tv_published_tmdb_identity_invalid");
+            }
+        }
+
+        return result;
+    }
+
+    private static IReadOnlyList<ScrobCompletedEpisode> BuildPreservedHistory(
+        TvShow previous,
+        int tmdbId)
+    {
+        return previous.Seasons
+            .Where(season => season.SeasonNumber > 0)
+            .SelectMany(season => season.Episodes)
+            .Where(episode => episode.Watched)
+            .OrderBy(episode => episode.SeasonNumber)
+            .ThenBy(episode => episode.EpisodeNumber)
+            .Select(episode => new ScrobCompletedEpisode(
+                tmdbId,
+                episode.SeasonNumber,
+                episode.EpisodeNumber,
+                episode.WatchedAt))
+            .ToArray();
+    }
+
+    private static Dictionary<int, TvSourceMembership> BuildSourceMembership(
+        ScrobTvSourceSnapshot source)
+    {
+        HashSet<int> watchlist = source.Watchlist.Select(show => show.TmdbId).ToHashSet();
+        HashSet<int> nextUp = source.NextUp.Select(show => show.TmdbId).ToHashSet();
+        return watchlist
+            .Concat(nextUp)
+            .Distinct()
+            .Order()
+            .ToDictionary(
+                tmdbId => tmdbId,
+                tmdbId => new TvSourceMembership(
+                    watchlist.Contains(tmdbId),
+                    nextUp.Contains(tmdbId)));
+    }
+
+    private static TvShow NormalizePreviousV3(TvShow previous, int tmdbId)
+    {
+        if (string.Equals(previous.SchemaVersion, "3", StringComparison.Ordinal))
+        {
+            return previous;
+        }
+
+        string eventType = previous.LastLifecycleEvent?.Split(':').LastOrDefault() ?? "added";
+        string normalizedEventId = $"tv:tmdb:{tmdbId}:{previous.LifecycleVersion}:{eventType}";
+        return previous with
+        {
+            Id = $"tv-tmdb-{tmdbId}",
+            TraktId = null,
+            SchemaVersion = "3",
+            SourceStatus = string.IsNullOrWhiteSpace(previous.TraktStatus)
+                ? "unknown"
+                : previous.TraktStatus,
+            SourceMembership = new TvSourceMembership(previous.InWatchlist, false),
+            LastLifecycleEvent = normalizedEventId
+        };
+    }
+
+    private static ShowAssemblyV3 AssembleV3(
+        int tmdbId,
+        TmdbTvEnrichmentResult enrichment,
+        IReadOnlyList<ScrobCompletedEpisode> completedHistory,
+        ScrobNextUpShow? sourceNextUp,
+        DateTimeOffset now)
+    {
+        Dictionary<(int SeasonNumber, int EpisodeNumber), ScrobCompletedEpisode> history =
+            completedHistory.ToDictionary(
+                episode => (episode.SeasonNumber, episode.EpisodeNumber));
+        List<TvSeasonProgress> seasons = [];
+        List<TvEpisodeProgress> allEpisodes = [];
+        foreach (TmdbTvSeasonDto schedule in enrichment.Seasons.OrderBy(season => season.SeasonNumber))
+        {
+            if (!enrichment.SeasonAvailability.TryGetValue(
+                    schedule.SeasonNumber,
+                    out TvProviderAvailability? availability))
+            {
+                throw Rejected("tv_provider_season_missing");
+            }
+
+            List<TvEpisodeProgress> episodes = [];
+            foreach (TmdbTvEpisodeDto sourceEpisode in schedule.Episodes
+                         .OrderBy(episode => episode.EpisodeNumber))
+            {
+                (int SeasonNumber, int EpisodeNumber) identity = (
+                    sourceEpisode.SeasonNumber,
+                    sourceEpisode.EpisodeNumber);
+                history.Remove(identity, out ScrobCompletedEpisode? watched);
+                DateTimeOffset? airedAt = sourceEpisode.AirDate is DateOnly airDate
+                    ? new DateTimeOffset(
+                        airDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc))
+                    : null;
+                TvEpisodeProgress episode = TvEpisodeProgress.CreateV3(
+                    sourceEpisode.TmdbId,
+                    sourceEpisode.SeasonNumber,
+                    sourceEpisode.EpisodeNumber,
+                    sourceEpisode.Title,
+                    airedAt,
+                    watched is not null,
+                    watched?.WatchedAt);
+                episodes.Add(episode);
+                allEpisodes.Add(episode);
+            }
+
+            int airedEpisodes = episodes.Count(episode => episode.AiredAt <= now);
+            int completedEpisodes = episodes.Count(episode => episode.Watched);
+            seasons.Add(new TvSeasonProgress(
+                schedule.SeasonNumber,
+                airedEpisodes,
+                completedEpisodes,
+                episodes.Any(episode => episode.AiredAt > now),
+                availability,
+                episodes));
+        }
+
+        if (history.Count != 0)
+        {
+            throw Rejected("tv_history_episode_missing_from_schedule");
+        }
+
+        TvEpisodeProgress? nextEpisode = null;
+        if (sourceNextUp is not null)
+        {
+            nextEpisode = allEpisodes.SingleOrDefault(episode =>
+                episode.TmdbEpisodeId == sourceNextUp.TmdbEpisodeId
+                && episode.SeasonNumber == sourceNextUp.SeasonNumber
+                && episode.EpisodeNumber == sourceNextUp.EpisodeNumber);
+            if (nextEpisode is null || nextEpisode.Watched || nextEpisode.AiredAt > now)
+            {
+                throw Rejected("tv_next_up_schedule_mismatch");
+            }
+        }
+
+        TvEpisodeProgress? lastWatched = allEpisodes
+            .Where(episode => episode.Watched)
+            .OrderByDescending(episode => episode.WatchedAt.HasValue)
+            .ThenByDescending(episode => episode.WatchedAt)
+            .ThenByDescending(episode => episode.SeasonNumber)
+            .ThenByDescending(episode => episode.EpisodeNumber)
+            .FirstOrDefault();
+        return new ShowAssemblyV3(
+            seasons.Sum(season => season.AiredEpisodes),
+            seasons.Sum(season => season.CompletedEpisodes),
+            lastWatched,
+            nextEpisode,
+            seasons);
+    }
+
     private async Task<ShowAssembly> AssembleCurrentAsync(
         string accessToken,
         SourceShow source,
@@ -260,7 +670,9 @@ public sealed class TvSyncService(
         CancellationToken cancellationToken)
     {
         TraktShowIds previousIds = new(
-            previous.TraktId,
+            previous.TraktId
+                ?? throw new TvPublishedGenerationInvalidException(
+                    "tv_published_row_invalid"),
             previous.TvdbId,
             previous.TmdbId,
             previous.ImdbId);
@@ -274,7 +686,9 @@ public sealed class TvSyncService(
         IReadOnlyList<TraktSeasonEpisode> specialSchedule = await traktClient
             .GetSeasonAsync(
                 accessToken,
-                previous.TraktId,
+                previous.TraktId
+                    ?? throw new TvPublishedGenerationInvalidException(
+                        "tv_published_row_invalid"),
                 0,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -643,7 +1057,9 @@ public sealed class TvSyncService(
 
         foreach (TvShow? show in previousGeneration.Shows)
         {
-            if (show is null || show.TraktId <= 0 || !result.TryAdd(show.TraktId, show))
+            if (show is null
+                || show.TraktId is not > 0
+                || !result.TryAdd(show.TraktId.Value, show))
             {
                 throw new TvPublishedGenerationInvalidException(
                     "tv_published_show_identity_invalid");
@@ -920,4 +1336,11 @@ public sealed class TvSyncService(
         TvEpisodeProgress? NextEpisode,
         IReadOnlyList<SeasonAssembly> Seasons,
         IReadOnlyList<TvSpecialEpisodeIdentity> SpecialEpisodeIdentities);
+
+    private sealed record ShowAssemblyV3(
+        int AiredEpisodes,
+        int CompletedEpisodes,
+        TvEpisodeProgress? LastWatchedEpisode,
+        TvEpisodeProgress? NextEpisode,
+        IReadOnlyList<TvSeasonProgress> Seasons);
 }

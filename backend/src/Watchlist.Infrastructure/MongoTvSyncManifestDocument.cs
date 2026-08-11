@@ -17,6 +17,10 @@ public sealed class MongoTvSyncManifestDocument
     [BsonElement("generationId")]
     public string GenerationId { get; init; } = string.Empty;
 
+    [BsonElement("schemaVersion")]
+    [BsonIgnoreIfNull]
+    public string? SchemaVersion { get; init; }
+
     [BsonElement("previousGenerationId")]
     public string? PreviousGenerationId { get; init; }
 
@@ -37,29 +41,51 @@ public sealed class MongoTvSyncManifestDocument
     public DateTimeOffset? LastScheduledFullAt { get; init; }
 
     [BsonElement("activityShowWatchlistedAt")]
+    [BsonIgnoreIfDefault]
     public DateTimeOffset ActivityShowWatchlistedAt { get; init; }
 
     [BsonElement("activityEpisodeWatchedAt")]
+    [BsonIgnoreIfDefault]
     public DateTimeOffset ActivityEpisodeWatchedAt { get; init; }
 
     [BsonElement("watchlistPageCount")]
+    [BsonIgnoreIfDefault]
     public int WatchlistPageCount { get; init; }
 
     [BsonElement("watchlistItemCount")]
     public int WatchlistItemCount { get; init; }
 
     [BsonElement("progressPageCount")]
+    [BsonIgnoreIfDefault]
     public int ProgressPageCount { get; init; }
 
     [BsonElement("progressItemCount")]
+    [BsonIgnoreIfDefault]
     public int ProgressItemCount { get; init; }
 
     [BsonElement("requestContractVersion")]
-    public string RequestContractVersion { get; init; } = string.Empty;
+    [BsonIgnoreIfNull]
+    public string? RequestContractVersion { get; init; }
 
     [BsonElement("requestFilters")]
-    public IReadOnlyDictionary<string, string> RequestFilters { get; init; } =
-        new Dictionary<string, string>(StringComparer.Ordinal);
+    [BsonIgnoreIfNull]
+    public IReadOnlyDictionary<string, string>? RequestFilters { get; init; }
+
+    [BsonElement("sourceFingerprintBefore")]
+    [BsonIgnoreIfNull]
+    public MongoScrobTvSourceFingerprintDocument? SourceFingerprintBefore { get; init; }
+
+    [BsonElement("sourceFingerprintAfter")]
+    [BsonIgnoreIfNull]
+    public MongoScrobTvSourceFingerprintDocument? SourceFingerprintAfter { get; init; }
+
+    [BsonElement("completedHistoryItemCount")]
+    [BsonIgnoreIfNull]
+    public int? CompletedHistoryItemCount { get; init; }
+
+    [BsonElement("nextUpItemCount")]
+    [BsonIgnoreIfNull]
+    public int? NextUpItemCount { get; init; }
 
     [BsonElement("membershipHash")]
     public string MembershipHash { get; init; } = string.Empty;
@@ -108,30 +134,50 @@ public sealed class MongoTvSyncManifestDocument
         int showCount)
     {
         ArgumentNullException.ThrowIfNull(manifest);
+        bool isV3 = string.Equals(manifest.SchemaVersion, "3", StringComparison.Ordinal);
         return new MongoTvSyncManifestDocument
         {
             Id = $"generation:{manifest.GenerationId}",
             DocumentKind = ManifestDocumentKind,
             GenerationId = manifest.GenerationId,
+            SchemaVersion = isV3 ? "3" : null,
             PreviousGenerationId = manifest.PreviousGenerationId,
             Kind = manifest.Kind,
             StartedAt = manifest.StartedAt,
             CompletedAt = manifest.CompletedAt,
             PublishedAt = manifest.PublishedAt,
             LastScheduledFullAt = manifest.LastScheduledFullAt,
-            ActivityShowWatchlistedAt = manifest.ActivityCursor.ShowWatchlistedAt,
-            ActivityEpisodeWatchedAt = manifest.ActivityCursor.EpisodeWatchedAt,
-            WatchlistPageCount = manifest.WatchlistPageCount,
+            ActivityShowWatchlistedAt = isV3
+                ? default
+                : manifest.ActivityCursor.ShowWatchlistedAt,
+            ActivityEpisodeWatchedAt = isV3
+                ? default
+                : manifest.ActivityCursor.EpisodeWatchedAt,
+            WatchlistPageCount = isV3 ? 0 : manifest.WatchlistPageCount,
             WatchlistItemCount = manifest.WatchlistItemCount,
-            ProgressPageCount = manifest.ProgressPageCount,
-            ProgressItemCount = manifest.ProgressItemCount,
-            RequestContractVersion = manifest.RequestContractVersion,
-            RequestFilters = new SortedDictionary<string, string>(
-                manifest.RequestFilters.ToDictionary(
-                    item => item.Key,
-                    item => item.Value,
+            ProgressPageCount = isV3 ? 0 : manifest.ProgressPageCount,
+            ProgressItemCount = isV3 ? 0 : manifest.ProgressItemCount,
+            RequestContractVersion = isV3 ? null : manifest.RequestContractVersion,
+            RequestFilters = isV3
+                ? null
+                : new SortedDictionary<string, string>(
+                    manifest.RequestFilters.ToDictionary(
+                        item => item.Key,
+                        item => item.Value,
+                        StringComparer.Ordinal),
                     StringComparer.Ordinal),
-                StringComparer.Ordinal),
+            SourceFingerprintBefore = isV3
+                ? MongoScrobTvSourceFingerprintDocument.FromDomain(
+                    manifest.SourceFingerprintBefore!)
+                : null,
+            SourceFingerprintAfter = isV3
+                ? MongoScrobTvSourceFingerprintDocument.FromDomain(
+                    manifest.SourceFingerprintAfter!)
+                : null,
+            CompletedHistoryItemCount = isV3
+                ? manifest.CompletedHistoryItemCount
+                : null,
+            NextUpItemCount = isV3 ? manifest.NextUpItemCount : null,
             MembershipHash = manifest.MembershipHash,
             ProgressHash = manifest.ProgressHash,
             PlexHistoryCollectedAt = manifest.PlexHistoryCollectedAt,
@@ -151,8 +197,62 @@ public sealed class MongoTvSyncManifestDocument
 
     public TvGenerationManifest ToDomain()
     {
+        if (string.Equals(SchemaVersion, "3", StringComparison.Ordinal))
+        {
+            if (!string.Equals(DocumentKind, ManifestDocumentKind, StringComparison.Ordinal)
+                || SourceFingerprintBefore is null
+                || SourceFingerprintAfter is null
+                || CompletedHistoryItemCount is null
+                || NextUpItemCount is null
+                || ValidationFailureReasons is null
+                || LifecycleEventIds is null
+                || CleanupEventIds is null
+                || HealthReasons is null
+                || EnrichmentErrors is null)
+            {
+                throw new InvalidOperationException("tv_generation_manifest_invalid");
+            }
+
+            TraktActivityCursor unusedLegacyCursor = new(StartedAt, StartedAt);
+            return new TvGenerationManifest(
+                GenerationId,
+                PreviousGenerationId,
+                Kind,
+                StartedAt,
+                CompletedAt,
+                PublishedAt,
+                unusedLegacyCursor,
+                1,
+                WatchlistItemCount,
+                1,
+                CompletedHistoryItemCount.Value,
+                TvSnapshotValidator.ScrobRequestContractVersion,
+                new SortedDictionary<string, string>(StringComparer.Ordinal),
+                MembershipHash,
+                ProgressHash,
+                PlexHistoryCollectedAt,
+                PlexHistoryWatermark,
+                ProviderEnrichmentCompletedAt,
+                ValidationStatus,
+                ValidationFailureReasons.ToArray(),
+                LifecycleEventIds.ToArray(),
+                CleanupEventIds.ToArray(),
+                MutationCapable,
+                HealthReasons.ToArray(),
+                EnrichmentErrors.ToArray())
+            {
+                SchemaVersion = "3",
+                SourceFingerprintBefore = SourceFingerprintBefore.ToDomain(),
+                SourceFingerprintAfter = SourceFingerprintAfter.ToDomain(),
+                CompletedHistoryItemCount = CompletedHistoryItemCount.Value,
+                NextUpItemCount = NextUpItemCount.Value,
+                LastScheduledFullAt = LastScheduledFullAt
+            };
+        }
+
         if (!string.Equals(DocumentKind, ManifestDocumentKind, StringComparison.Ordinal)
             || RequestFilters is null
+            || RequestContractVersion is null
             || ValidationFailureReasons is null
             || LifecycleEventIds is null
             || CleanupEventIds is null

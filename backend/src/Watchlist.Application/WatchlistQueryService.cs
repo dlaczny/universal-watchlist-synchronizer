@@ -159,7 +159,8 @@ public sealed class WatchlistQueryService(
             show.Id,
             "tv",
             "trakt",
-            show.TraktId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            GetRequiredTraktId(show)
+                .ToString(System.Globalization.CultureInfo.InvariantCulture),
             show.Title,
             show.Year,
             show.Overview,
@@ -190,7 +191,8 @@ public sealed class WatchlistQueryService(
             show.Id,
             "tv",
             "trakt",
-            show.TraktId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            GetRequiredTraktId(show)
+                .ToString(System.Globalization.CultureInfo.InvariantCulture),
             show.Title,
             show.Year,
             show.Overview,
@@ -221,6 +223,16 @@ public sealed class WatchlistQueryService(
         {
             Tv = ToTvDetailsDtoValue(show)
         };
+    }
+
+    private static long GetRequiredTraktId(TvShow show)
+    {
+        if (show.TraktId is not > 0)
+        {
+            throw new TvPublishedGenerationInvalidException("tv_query_show_identity_missing");
+        }
+
+        return show.TraktId.Value;
     }
 
     private static TvBrowseDto ToTvBrowseDto(TvShow show)

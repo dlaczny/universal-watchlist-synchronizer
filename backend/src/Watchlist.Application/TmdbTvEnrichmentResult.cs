@@ -24,6 +24,8 @@ public sealed record TmdbTvEnrichmentResult(
         SnapshotSeasons(Array.Empty<TmdbTvSeasonDto>());
     private IReadOnlyList<string> _errors = SnapshotErrors(Errors);
 
+    public string? SourceStatus { get; init; }
+
     /// <summary>
     /// Gets the successfully acquired regular-season schedules in ascending season order.
     /// </summary>

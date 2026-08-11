@@ -18,6 +18,10 @@ public sealed class MongoTvShowDocument
     [BsonIgnoreIfNull]
     public string? GenerationId { get; init; }
 
+    [BsonElement("schemaVersion")]
+    [BsonIgnoreIfNull]
+    public string? SchemaVersion { get; init; }
+
     [BsonElement("traktId")]
     [BsonIgnoreIfNull]
     public long? TraktId { get; init; }
@@ -56,6 +60,14 @@ public sealed class MongoTvShowDocument
     [BsonElement("traktStatus")]
     [BsonIgnoreIfNull]
     public string? TraktStatus { get; init; }
+
+    [BsonElement("sourceStatus")]
+    [BsonIgnoreIfNull]
+    public string? SourceStatus { get; init; }
+
+    [BsonElement("sourceMembership")]
+    [BsonIgnoreIfNull]
+    public MongoTvSourceMembershipDocument? SourceMembership { get; init; }
 
     [BsonElement("inWatchlist")]
     [BsonIgnoreIfNull]
@@ -147,13 +159,32 @@ public sealed class MongoTvShowDocument
     public static MongoTvShowDocument FromDomain(TvShow show)
     {
         ArgumentNullException.ThrowIfNull(show);
+        bool isV3 = string.Equals(show.SchemaVersion, "3", StringComparison.Ordinal);
+        if (isV3
+            && (show.TmdbId is not > 0
+                || show.SourceMembership is null
+                || string.IsNullOrWhiteSpace(show.SourceStatus)
+                || show.TraktId is not null))
+        {
+            throw new ArgumentException("Schema-v3 TV show is invalid.", nameof(show));
+        }
+
+        if (!isV3 && show.TraktId is not > 0)
+        {
+            throw new ArgumentException("Schema-v2 TV show is invalid.", nameof(show));
+        }
+
         return new MongoTvShowDocument
         {
-            Id = FormattableString.Invariant(
-                $"generation:{show.GenerationId}:{show.TraktId}"),
+            Id = isV3
+                ? FormattableString.Invariant(
+                    $"generation:{show.GenerationId}:tmdb:{show.TmdbId}")
+                : FormattableString.Invariant(
+                    $"generation:{show.GenerationId}:{show.TraktId}"),
             DocumentKind = GenerationDocumentKind,
             GenerationId = show.GenerationId,
-            TraktId = show.TraktId,
+            SchemaVersion = isV3 ? "3" : null,
+            TraktId = isV3 ? null : show.TraktId,
             PublicId = show.Id,
             TvdbId = show.TvdbId,
             TmdbId = show.TmdbId,
@@ -164,8 +195,12 @@ public sealed class MongoTvShowDocument
             Overview = show.Overview,
             PosterUrl = show.PosterUrl,
             BackdropUrl = show.BackdropUrl,
-            TraktStatus = show.TraktStatus,
-            InWatchlist = show.InWatchlist,
+            TraktStatus = isV3 ? null : show.TraktStatus,
+            SourceStatus = isV3 ? show.SourceStatus : null,
+            SourceMembership = isV3
+                ? MongoTvSourceMembershipDocument.FromDomain(show.SourceMembership!)
+                : null,
+            InWatchlist = isV3 ? null : show.InWatchlist,
             AiredEpisodes = show.AiredEpisodes,
             CompletedEpisodes = show.CompletedEpisodes,
             LastWatchedEpisode = show.LastWatchedEpisode is null
@@ -200,6 +235,74 @@ public sealed class MongoTvShowDocument
 
     public TvShow ToDomain()
     {
+        if (string.Equals(SchemaVersion, "3", StringComparison.Ordinal))
+        {
+            if (!string.Equals(DocumentKind, GenerationDocumentKind, StringComparison.Ordinal)
+                || string.IsNullOrWhiteSpace(GenerationId)
+                || TraktId is not null
+                || TmdbId is not > 0
+                || !string.Equals(PublicId, $"tv-tmdb-{TmdbId}", StringComparison.Ordinal)
+                || IdentityStatus is null
+                || string.IsNullOrWhiteSpace(Title)
+                || string.IsNullOrWhiteSpace(SourceStatus)
+                || SourceMembership is null
+                || TraktStatus is not null
+                || InWatchlist is not null
+                || AiredEpisodes is null
+                || CompletedEpisodes is null
+                || Availability is null
+                || LifecycleState is null
+                || LifecycleVersion is null
+                || MissingScheduledConfirmations is null
+                || AddedAt is null
+                || UpdatedAt is null
+                || MetadataFetchedAt is null
+                || Seasons is null
+                || SpecialEpisodeIdentities is null
+                || Seasons.Any(season => season is null)
+                || SpecialEpisodeIdentities.Count != 0
+                || LegacySourceId is not null
+                || LegacyWatchlistItemId is not null
+                || LegacyMigratedAt is not null
+                || LegacyMigrationStatus is not null
+                || LegacyMigrationReason is not null
+                || Genres is null
+                || Genres.Count != 0
+                || OriginalLanguage is not null
+                || TmdbVoteAverage is not null
+                || TmdbVoteCount is not null)
+            {
+                throw new InvalidOperationException("tv_generation_row_invalid");
+            }
+
+            return TvShow.CreateV3(
+                TmdbId.Value,
+                TvdbId,
+                ImdbId,
+                IdentityStatus.Value,
+                Title,
+                Year,
+                Overview,
+                PosterUrl,
+                BackdropUrl,
+                SourceStatus,
+                SourceMembership.ToDomain(),
+                AiredEpisodes.Value,
+                CompletedEpisodes.Value,
+                LastWatchedEpisode?.ToDomain(),
+                NextEpisode?.ToDomain(),
+                Seasons.Select(season => season.ToDomain()).ToArray(),
+                Availability.ToDomain(),
+                LifecycleState.Value,
+                LastLifecycleEvent,
+                LifecycleVersion.Value,
+                MissingScheduledConfirmations.Value,
+                AddedAt.Value,
+                UpdatedAt.Value,
+                MetadataFetchedAt.Value,
+                GenerationId);
+        }
+
         if (!string.Equals(DocumentKind, GenerationDocumentKind, StringComparison.Ordinal)
             || string.IsNullOrWhiteSpace(GenerationId)
             || TraktId is not > 0

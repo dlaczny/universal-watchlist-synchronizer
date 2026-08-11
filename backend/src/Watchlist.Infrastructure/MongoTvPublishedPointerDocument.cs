@@ -16,6 +16,10 @@ public sealed class MongoTvPublishedPointerDocument
     [BsonElement("generationId")]
     public string GenerationId { get; init; } = string.Empty;
 
+    [BsonElement("schemaVersion")]
+    [BsonIgnoreIfNull]
+    public string? SchemaVersion { get; init; }
+
     [BsonElement("manifestId")]
     public string ManifestId { get; init; } = string.Empty;
 
@@ -41,6 +45,7 @@ public sealed class MongoTvPublishedPointerDocument
         return new MongoTvPublishedPointerDocument
         {
             GenerationId = manifest.GenerationId,
+            SchemaVersion = manifest.SchemaVersion,
             ManifestId = manifest.Id,
             ShowCount = manifest.ShowCount,
             LifecycleEventCount = manifest.LifecycleEventCount,
@@ -55,6 +60,7 @@ public sealed class MongoTvPublishedPointerDocument
         return string.Equals(Id, PublishedPointerId, StringComparison.Ordinal)
             && string.Equals(DocumentKind, PointerDocumentKind, StringComparison.Ordinal)
             && !string.IsNullOrWhiteSpace(GenerationId)
+            && (SchemaVersion is null or "3")
             && string.Equals(
                 ManifestId,
                 $"generation:{GenerationId}",

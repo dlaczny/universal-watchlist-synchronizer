@@ -157,12 +157,15 @@ public sealed class MongoTvGenerationRepository(
         List<MongoTvShowDocument> rowDocuments;
         try
         {
-            rowDocuments = await shows
+            IFindFluent<MongoTvShowDocument, MongoTvShowDocument> query = shows
                 .Find(document =>
                     document.DocumentKind == MongoTvShowDocument.GenerationDocumentKind
-                    && document.GenerationId == manifest.GenerationId)
-                .SortBy(document => document.TraktId)
-                .ToListAsync(cancellationToken);
+                    && document.GenerationId == manifest.GenerationId);
+            rowDocuments = string.Equals(manifest.SchemaVersion, "3", StringComparison.Ordinal)
+                ? await query.SortBy(document => document.TmdbId)
+                    .ToListAsync(cancellationToken)
+                : await query.SortBy(document => document.TraktId)
+                    .ToListAsync(cancellationToken);
         }
         catch (Exception exception) when (exception is BsonSerializationException
             or FormatException)
@@ -175,11 +178,15 @@ public sealed class MongoTvGenerationRepository(
             foreach (MongoTvShowDocument row in rowDocuments)
             {
                 TvShow show = row.ToDomain();
-                if (!string.Equals(
-                        row.Id,
-                        FormattableString.Invariant(
-                            $"generation:{manifest.GenerationId}:{show.TraktId}"),
-                        StringComparison.Ordinal)
+                string expectedId = string.Equals(
+                    manifest.SchemaVersion,
+                    "3",
+                    StringComparison.Ordinal)
+                    ? FormattableString.Invariant(
+                        $"generation:{manifest.GenerationId}:tmdb:{show.TmdbId}")
+                    : FormattableString.Invariant(
+                        $"generation:{manifest.GenerationId}:{show.TraktId}");
+                if (!string.Equals(row.Id, expectedId, StringComparison.Ordinal)
                     || !string.Equals(show.GenerationId, manifest.GenerationId, StringComparison.Ordinal))
                 {
                     throw new InvalidOperationException("tv_generation_row_invalid");
@@ -206,12 +213,17 @@ public sealed class MongoTvGenerationRepository(
         List<MongoTvLifecycleEventDocument> eventDocuments;
         try
         {
-            eventDocuments = await lifecycleEvents
-                .Find(document => document.GenerationId == manifest.GenerationId)
-                .SortBy(document => document.TraktId)
-                .ThenBy(document => document.LifecycleVersion)
-                .ThenBy(document => document.EventId)
-                .ToListAsync(cancellationToken);
+            IFindFluent<MongoTvLifecycleEventDocument, MongoTvLifecycleEventDocument> query =
+                lifecycleEvents.Find(document => document.GenerationId == manifest.GenerationId);
+            eventDocuments = string.Equals(manifest.SchemaVersion, "3", StringComparison.Ordinal)
+                ? await query.SortBy(document => document.TmdbId)
+                    .ThenBy(document => document.LifecycleVersion)
+                    .ThenBy(document => document.EventId)
+                    .ToListAsync(cancellationToken)
+                : await query.SortBy(document => document.TraktId)
+                    .ThenBy(document => document.LifecycleVersion)
+                    .ThenBy(document => document.EventId)
+                    .ToListAsync(cancellationToken);
         }
         catch (Exception exception) when (exception is BsonSerializationException
             or FormatException)
@@ -238,24 +250,41 @@ public sealed class MongoTvGenerationRepository(
             throw Conflict("tv_generation_staged_events_invalid");
         }
 
-        TvGenerationDraft reconstructed = new(
-            manifest.GenerationId,
-            manifest.Kind,
-            manifest.StartedAt,
-            manifest.CompletedAt,
-            manifest.ActivityCursor,
-            manifest.ActivityCursor,
-            manifest.WatchlistPageCount,
-            manifest.WatchlistItemCount,
-            manifest.ProgressPageCount,
-            manifest.ProgressItemCount,
-            manifest.RequestContractVersion,
-            manifest.RequestFilters,
-            manifest.MembershipHash,
-            manifest.ProgressHash,
-            generationShows,
-            events,
-            manifest.EnrichmentErrors);
+        TvGenerationDraft reconstructed = string.Equals(
+            manifest.SchemaVersion,
+            "3",
+            StringComparison.Ordinal)
+            ? TvGenerationDraft.CreateV3(
+                manifest.GenerationId,
+                manifest.Kind,
+                manifest.StartedAt,
+                manifest.CompletedAt,
+                manifest.SourceFingerprintBefore!,
+                manifest.SourceFingerprintAfter!,
+                manifest.WatchlistItemCount,
+                manifest.CompletedHistoryItemCount,
+                manifest.NextUpItemCount,
+                generationShows,
+                events,
+                manifest.EnrichmentErrors)
+            : new TvGenerationDraft(
+                manifest.GenerationId,
+                manifest.Kind,
+                manifest.StartedAt,
+                manifest.CompletedAt,
+                manifest.ActivityCursor,
+                manifest.ActivityCursor,
+                manifest.WatchlistPageCount,
+                manifest.WatchlistItemCount,
+                manifest.ProgressPageCount,
+                manifest.ProgressItemCount,
+                manifest.RequestContractVersion,
+                manifest.RequestFilters,
+                manifest.MembershipHash,
+                manifest.ProgressHash,
+                generationShows,
+                events,
+                manifest.EnrichmentErrors);
         try
         {
             validator.Validate(reconstructed);
@@ -343,6 +372,7 @@ public sealed class MongoTvGenerationRepository(
             filter.Eq(document => document.Id, currentPointer.Id)
             & filter.Eq(document => document.DocumentKind, currentPointer.DocumentKind)
             & filter.Eq(document => document.GenerationId, currentPointer.GenerationId)
+            & filter.Eq(document => document.SchemaVersion, currentPointer.SchemaVersion)
             & filter.Eq(document => document.ManifestId, currentPointer.ManifestId)
             & filter.Eq(document => document.ShowCount, currentPointer.ShowCount)
             & filter.Eq(
@@ -446,11 +476,16 @@ public sealed class MongoTvGenerationRepository(
             && left.CompletedAt == right.CompletedAt
             && left.PublishedAt == right.PublishedAt
             && left.LastScheduledFullAt == right.LastScheduledFullAt
+            && string.Equals(left.SchemaVersion, right.SchemaVersion, StringComparison.Ordinal)
             && left.ActivityCursor == right.ActivityCursor
             && left.WatchlistPageCount == right.WatchlistPageCount
             && left.WatchlistItemCount == right.WatchlistItemCount
             && left.ProgressPageCount == right.ProgressPageCount
             && left.ProgressItemCount == right.ProgressItemCount
+            && left.SourceFingerprintBefore == right.SourceFingerprintBefore
+            && left.SourceFingerprintAfter == right.SourceFingerprintAfter
+            && left.CompletedHistoryItemCount == right.CompletedHistoryItemCount
+            && left.NextUpItemCount == right.NextUpItemCount
             && string.Equals(
                 left.RequestContractVersion,
                 right.RequestContractVersion,

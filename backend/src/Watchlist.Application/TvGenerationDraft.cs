@@ -30,6 +30,16 @@ public sealed record TvGenerationDraft(
     private IReadOnlyList<TvLifecycleEvent> _lifecycleEvents = Snapshot(LifecycleEvents);
     private IReadOnlyList<string> _enrichmentErrors = Snapshot(EnrichmentErrors);
 
+    public string SchemaVersion { get; init; } = "2";
+
+    public ScrobTvSourceFingerprint? SourceFingerprintBefore { get; init; }
+
+    public ScrobTvSourceFingerprint? SourceFingerprintAfter { get; init; }
+
+    public int CompletedHistoryItemCount { get; init; }
+
+    public int NextUpItemCount { get; init; }
+
     public IReadOnlyDictionary<string, string> RequestFilters
     {
         get => _requestFilters;
@@ -52,6 +62,53 @@ public sealed record TvGenerationDraft(
     {
         get => _enrichmentErrors;
         init => _enrichmentErrors = Snapshot(value);
+    }
+
+    public static TvGenerationDraft CreateV3(
+        string generationId,
+        TvGenerationKind kind,
+        DateTimeOffset startedAt,
+        DateTimeOffset completedAt,
+        ScrobTvSourceFingerprint sourceFingerprintBefore,
+        ScrobTvSourceFingerprint sourceFingerprintAfter,
+        int watchlistItemCount,
+        int completedHistoryItemCount,
+        int nextUpItemCount,
+        IReadOnlyList<TvShow> shows,
+        IReadOnlyList<TvLifecycleEvent> lifecycleEvents,
+        IReadOnlyList<string> enrichmentErrors)
+    {
+        ArgumentNullException.ThrowIfNull(sourceFingerprintBefore);
+        ArgumentNullException.ThrowIfNull(sourceFingerprintAfter);
+        ArgumentNullException.ThrowIfNull(shows);
+        TvSnapshotValidator validator = new();
+        TraktActivityCursor unusedLegacyCursor = new(startedAt, startedAt);
+        return new TvGenerationDraft(
+            generationId,
+            kind,
+            startedAt,
+            completedAt,
+            unusedLegacyCursor,
+            unusedLegacyCursor,
+            1,
+            watchlistItemCount,
+            1,
+            completedHistoryItemCount,
+            TvSnapshotValidator.ScrobRequestContractVersion,
+            new ReadOnlyDictionary<string, string>(
+                new Dictionary<string, string>(StringComparer.Ordinal)),
+            validator.ComputeMembershipHash(shows),
+            validator.ComputeProgressHash(shows),
+            shows,
+            lifecycleEvents,
+            enrichmentErrors)
+        {
+            SchemaVersion = "3",
+            SourceFingerprintBefore = sourceFingerprintBefore,
+            SourceFingerprintAfter = sourceFingerprintAfter,
+            CompletedHistoryItemCount = completedHistoryItemCount,
+            NextUpItemCount = nextUpItemCount
+        };
     }
 
     private static IReadOnlyDictionary<string, string> Snapshot(

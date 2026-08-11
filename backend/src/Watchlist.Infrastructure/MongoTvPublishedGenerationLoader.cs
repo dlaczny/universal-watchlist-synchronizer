@@ -106,11 +106,17 @@ internal sealed class MongoTvPublishedGenerationLoader(
         }
 
         ValidatePointerManifest(pointer, manifestDocument, manifest);
-        List<MongoTvShowDocument> rowDocuments = await shows
+        IFindFluent<MongoTvShowDocument, MongoTvShowDocument> rowQuery = shows
             .Find(document => document.DocumentKind == MongoTvShowDocument.GenerationDocumentKind
-                && document.GenerationId == pointer.GenerationId)
-            .SortBy(document => document.TraktId)
-            .ToListAsync(cancellationToken);
+                && document.GenerationId == pointer.GenerationId);
+        List<MongoTvShowDocument> rowDocuments = string.Equals(
+            manifest.SchemaVersion,
+            "3",
+            StringComparison.Ordinal)
+            ? await rowQuery.SortBy(document => document.TmdbId)
+                .ToListAsync(cancellationToken)
+            : await rowQuery.SortBy(document => document.TraktId)
+                .ToListAsync(cancellationToken);
         if (rowDocuments.Count != manifestDocument.ShowCount)
         {
             throw Invalid("tv_published_row_count_invalid");
@@ -122,11 +128,15 @@ internal sealed class MongoTvPublishedGenerationLoader(
             foreach (MongoTvShowDocument row in rowDocuments)
             {
                 TvShow show = row.ToDomain();
-                if (!string.Equals(
-                        row.Id,
-                        FormattableString.Invariant(
-                            $"generation:{pointer.GenerationId}:{show.TraktId}"),
-                        StringComparison.Ordinal)
+                string expectedId = string.Equals(
+                    manifest.SchemaVersion,
+                    "3",
+                    StringComparison.Ordinal)
+                    ? FormattableString.Invariant(
+                        $"generation:{pointer.GenerationId}:tmdb:{show.TmdbId}")
+                    : FormattableString.Invariant(
+                        $"generation:{pointer.GenerationId}:{show.TraktId}");
+                if (!string.Equals(row.Id, expectedId, StringComparison.Ordinal)
                     || !string.Equals(show.GenerationId, pointer.GenerationId, StringComparison.Ordinal))
                 {
                     throw new InvalidOperationException("tv_generation_row_invalid");
@@ -142,12 +152,20 @@ internal sealed class MongoTvPublishedGenerationLoader(
             throw Invalid("tv_published_row_invalid");
         }
 
-        List<MongoTvLifecycleEventDocument> eventDocuments = await lifecycleEvents
-            .Find(document => document.GenerationId == pointer.GenerationId)
-            .SortBy(document => document.TraktId)
-            .ThenBy(document => document.LifecycleVersion)
-            .ThenBy(document => document.EventId)
-            .ToListAsync(cancellationToken);
+        IFindFluent<MongoTvLifecycleEventDocument, MongoTvLifecycleEventDocument> eventQuery =
+            lifecycleEvents.Find(document => document.GenerationId == pointer.GenerationId);
+        List<MongoTvLifecycleEventDocument> eventDocuments = string.Equals(
+            manifest.SchemaVersion,
+            "3",
+            StringComparison.Ordinal)
+            ? await eventQuery.SortBy(document => document.TmdbId)
+                .ThenBy(document => document.LifecycleVersion)
+                .ThenBy(document => document.EventId)
+                .ToListAsync(cancellationToken)
+            : await eventQuery.SortBy(document => document.TraktId)
+                .ThenBy(document => document.LifecycleVersion)
+                .ThenBy(document => document.EventId)
+                .ToListAsync(cancellationToken);
         if (eventDocuments.Count != manifestDocument.LifecycleEventCount
             || !eventDocuments.Select(document => document.EventId)
                 .SequenceEqual(manifest.LifecycleEventIds, StringComparer.Ordinal))
@@ -178,24 +196,41 @@ internal sealed class MongoTvPublishedGenerationLoader(
             throw Invalid("tv_published_hash_invalid");
         }
 
-        TvGenerationDraft reconstructed = new(
-            manifest.GenerationId,
-            manifest.Kind,
-            manifest.StartedAt,
-            manifest.CompletedAt,
-            manifest.ActivityCursor,
-            manifest.ActivityCursor,
-            manifest.WatchlistPageCount,
-            manifest.WatchlistItemCount,
-            manifest.ProgressPageCount,
-            manifest.ProgressItemCount,
-            manifest.RequestContractVersion,
-            manifest.RequestFilters,
-            manifest.MembershipHash,
-            manifest.ProgressHash,
-            generationShows,
-            events,
-            manifest.EnrichmentErrors);
+        TvGenerationDraft reconstructed = string.Equals(
+            manifest.SchemaVersion,
+            "3",
+            StringComparison.Ordinal)
+            ? TvGenerationDraft.CreateV3(
+                manifest.GenerationId,
+                manifest.Kind,
+                manifest.StartedAt,
+                manifest.CompletedAt,
+                manifest.SourceFingerprintBefore!,
+                manifest.SourceFingerprintAfter!,
+                manifest.WatchlistItemCount,
+                manifest.CompletedHistoryItemCount,
+                manifest.NextUpItemCount,
+                generationShows,
+                events,
+                manifest.EnrichmentErrors)
+            : new TvGenerationDraft(
+                manifest.GenerationId,
+                manifest.Kind,
+                manifest.StartedAt,
+                manifest.CompletedAt,
+                manifest.ActivityCursor,
+                manifest.ActivityCursor,
+                manifest.WatchlistPageCount,
+                manifest.WatchlistItemCount,
+                manifest.ProgressPageCount,
+                manifest.ProgressItemCount,
+                manifest.RequestContractVersion,
+                manifest.RequestFilters,
+                manifest.MembershipHash,
+                manifest.ProgressHash,
+                generationShows,
+                events,
+                manifest.EnrichmentErrors);
         try
         {
             validator.Validate(reconstructed);
@@ -230,6 +265,7 @@ internal sealed class MongoTvPublishedGenerationLoader(
                 MongoTvSyncManifestDocument.ManifestDocumentKind,
                 StringComparison.Ordinal)
             || !string.Equals(manifest.GenerationId, pointer.GenerationId, StringComparison.Ordinal)
+            || !string.Equals(manifestDocument.SchemaVersion, pointer.SchemaVersion, StringComparison.Ordinal)
             || manifestDocument.ShowCount != pointer.ShowCount
             || manifestDocument.LifecycleEventCount != pointer.LifecycleEventCount
             || manifestDocument.LifecycleEventCount != manifest.LifecycleEventIds.Count

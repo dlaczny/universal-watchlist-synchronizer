@@ -104,6 +104,61 @@ public sealed class MongoTvGenerationRepositoryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StageAndPublishAsync_V2ThenV3_PreservesLegacyRowsAndPublishesTmdbRows()
+    {
+        MongoTvGenerationRepository repository = CreateRepository();
+        TvGenerationDraft legacy = TvMongoGenerationTestData.CreateDraft(
+            "generation-v2-retained",
+            101,
+            "Legacy Show");
+        TvGenerationDraft sourceNeutral = TvMongoGenerationTestData.CreateV3Draft(
+            "generation-v3-current",
+            202,
+            "Source Neutral Show",
+            TvMongoGenerationTestData.BaseTime.AddHours(1));
+
+        await repository.StageAsync(legacy, CancellationToken.None);
+        await repository.PublishAsync(
+            TvMongoGenerationTestData.CreateManifest(legacy),
+            CancellationToken.None);
+        await repository.StageAsync(sourceNeutral, CancellationToken.None);
+        await repository.PublishAsync(
+            TvMongoGenerationTestData.CreateManifest(
+                sourceNeutral,
+                previousGenerationId: legacy.GenerationId),
+            CancellationToken.None);
+
+        PublishedTvGeneration published = (await repository.GetPublishedAsync(
+            CancellationToken.None))!;
+        published.Manifest.SchemaVersion.Should().Be("3");
+        published.Shows.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            sourceNeutral.Shows[0]);
+        BsonDocument pointer = await ReadPointerAsync();
+        pointer["schemaVersion"].AsString.Should().Be("3");
+        pointer["generationId"].AsString.Should().Be(sourceNeutral.GenerationId);
+
+        BsonDocument v3 = await database.GetCollection<BsonDocument>(ShowsCollection)
+            .Find(new BsonDocument(
+                "_id",
+                "generation:generation-v3-current:tmdb:202"))
+            .SingleAsync();
+        v3["schemaVersion"].AsString.Should().Be("3");
+        v3["tmdbId"].AsInt32.Should().Be(202);
+        v3.Contains("traktId").Should().BeFalse();
+        v3.Contains("traktStatus").Should().BeFalse();
+        v3["sourceMembership"]["scrobWatchlist"].AsBoolean.Should().BeTrue();
+
+        BsonDocument retainedV2 = await database.GetCollection<BsonDocument>(ShowsCollection)
+            .Find(new BsonDocument("_id", "generation:generation-v2-retained:101"))
+            .SingleAsync();
+        retainedV2.Contains("schemaVersion").Should().BeFalse();
+        retainedV2["traktId"].AsInt64.Should().Be(101);
+        BsonSerializer.Deserialize<MongoTvShowDocument>(retainedV2)
+            .ToDomain()
+            .Should().BeEquivalentTo(legacy.Shows[0]);
+    }
+
+    [Fact]
     public async Task PublishAsync_WithoutStagedRows_PersistsNeitherManifestNorPointer()
     {
         MongoTvGenerationRepository repository = CreateRepository();

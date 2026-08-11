@@ -72,6 +72,26 @@ public sealed class TvGenerationRetentionPlannerTests
     }
 
     [Fact]
+    public void Create_MixedV2AndV3Summaries_AppliesTheSameInclusiveAgeBoundary()
+    {
+        TvStoredGenerationSummary currentV3 = CreateManifest(Now, 1);
+        TvStoredGenerationSummary retainedV2 = CreateManifest(Now.AddDays(-7), 2);
+        TvStoredGenerationSummary expiredV3 = CreateManifest(
+            Now.AddDays(-7).AddTicks(-1),
+            3);
+        TvGenerationRetentionSnapshot snapshot = new(
+            currentV3.GenerationId,
+            [expiredV3, retainedV2, currentV3],
+            []);
+
+        TvGenerationRetentionPlan result = planner.Create(snapshot, DefaultPolicy, Now);
+
+        result.RetainedGenerationIds.Should().BeEquivalentTo(
+            [currentV3.GenerationId, retainedV2.GenerationId]);
+        result.ExpiredManifestGenerationIds.Should().Equal(expiredV3.GenerationId);
+    }
+
+    [Fact]
     public void Create_EqualPublishedTimes_RetainsOrdinallyHigherGenerationBeforeLower()
     {
         string timestamp = Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);

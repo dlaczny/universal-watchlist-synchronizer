@@ -258,7 +258,10 @@ public sealed class TvSnapshotValidatorTests
             "duplicate_number" => [first, second with { EpisodeNumber = 1 }],
             "duplicate_trakt" => [first, second with { TraktEpisodeId = first.TraktEpisodeId }],
             "duplicate_tvdb" => [first, second with { TvdbId = first.TvdbId }],
-            "regular_overlap" => [first with { TraktEpisodeId = show.Seasons[0].Episodes[0].TraktEpisodeId }],
+            "regular_overlap" => [first with
+            {
+                TraktEpisodeId = show.Seasons[0].Episodes[0].TraktEpisodeId!.Value
+            }],
             "unordered" => [second, first],
             _ => throw new InvalidOperationException()
         };
@@ -1166,7 +1169,7 @@ public sealed class TvSnapshotValidatorTests
     {
         TvLifecycleDecision decision = new TvLifecycleEvaluator().Evaluate(
             previous: null,
-            show.TraktId,
+            show.TraktId!.Value,
             presentInCurrentSource: true,
             show.InWatchlist,
             show.AiredEpisodes,
