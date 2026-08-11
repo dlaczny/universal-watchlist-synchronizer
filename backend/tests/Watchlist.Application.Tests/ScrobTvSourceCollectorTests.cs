@@ -133,6 +133,20 @@ public sealed class ScrobTvSourceCollectorTests
             CancellationToken.None);
 
         snapshot.NextUp.Should().Equal(new ScrobNextUpShow(700, 9001, 1, 2));
+        snapshot.Fingerprint.NextUpIdentityHash.Should()
+            .Be(client.MiddleFingerprint.NextUpIdentityHash);
+        snapshot.FilteredNextUpIdentityHash.Should().Be(
+            ScrobTvSourceFingerprintBuilder.Build(
+                new ScrobWatchlistRead(
+                    ListId,
+                    snapshot.Fingerprint.ListUpdatedAt,
+                    0,
+                    []),
+                historyTotalCount: 0,
+                newestCompletedEvent: null,
+                snapshot.NextUp).NextUpIdentityHash);
+        snapshot.FilteredNextUpIdentityHash.Should().NotBe(
+            snapshot.Fingerprint.NextUpIdentityHash);
     }
 
     [Fact]

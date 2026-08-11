@@ -182,7 +182,8 @@ public sealed class TvSnapshotValidator
             || draft.ActivityBefore is null
             || draft.ActivityAfter is null
             || draft.WatchlistPageCount is null
-            || draft.ProgressPageCount is null)
+            || draft.ProgressPageCount is null
+            || draft.FilteredNextUpIdentityHash is not null)
         {
             throw Rejected("tv_generation_legacy_evidence_invalid");
         }
@@ -239,7 +240,8 @@ public sealed class TvSnapshotValidator
         if (!string.Equals(manifest.SchemaVersion, "2", StringComparison.Ordinal)
             || manifest.ActivityCursor is null
             || manifest.WatchlistPageCount is null
-            || manifest.ProgressPageCount is null)
+            || manifest.ProgressPageCount is null
+            || manifest.FilteredNextUpIdentityHash is not null)
         {
             throw Rejected("tv_generation_legacy_evidence_invalid");
         }
@@ -407,6 +409,7 @@ public sealed class TvSnapshotValidator
             draft.WatchlistItemCount,
             draft.CompletedHistoryItemCount,
             draft.NextUpItemCount,
+            draft.FilteredNextUpIdentityHash,
             draft.MembershipHash,
             draft.ProgressHash);
         IReadOnlyDictionary<int, TvShow> showsByTmdbId = ValidateV3Shows(draft);
@@ -423,7 +426,7 @@ public sealed class TvSnapshotValidator
                         .ToArray()),
                 StringComparison.Ordinal)
             || !string.Equals(
-                draft.SourceFingerprintAfter.NextUpIdentityHash,
+                draft.FilteredNextUpIdentityHash,
                 ScrobTvSourceFingerprintBuilder.ComputeNextUpIdentityHash(
                     showsByTmdbId.Values
                         .Where(show => show.SourceMembership!.ScrobNextUp)
@@ -477,6 +480,7 @@ public sealed class TvSnapshotValidator
             manifest.WatchlistItemCount,
             manifest.CompletedHistoryItemCount,
             manifest.NextUpItemCount,
+            manifest.FilteredNextUpIdentityHash,
             manifest.MembershipHash,
             manifest.ProgressHash);
         if (!IsUtc(manifest.PublishedAt)
@@ -526,6 +530,7 @@ public sealed class TvSnapshotValidator
         int watchlistItemCount,
         int completedHistoryItemCount,
         int nextUpItemCount,
+        string? filteredNextUpIdentityHash,
         string membershipHash,
         string progressHash)
     {
@@ -540,6 +545,7 @@ public sealed class TvSnapshotValidator
             || watchlistItemCount > sourceFingerprintAfter.ListItemCount
             || completedHistoryItemCount != sourceFingerprintAfter.HistoryTotalCount
             || nextUpItemCount < 0
+            || !IsLowerHexHash(filteredNextUpIdentityHash)
             || !IsLowerHexHash(membershipHash)
             || !IsLowerHexHash(progressHash))
         {

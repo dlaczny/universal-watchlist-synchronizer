@@ -208,6 +208,7 @@ public sealed class TvSyncService(
             source.Watchlist.Count,
             source.Fingerprint.HistoryTotalCount,
             source.NextUp.Count,
+            source.FilteredNextUpIdentityHash,
             orderedShows,
             orderedEvents,
             enrichmentErrors.Order(StringComparer.Ordinal).ToArray());

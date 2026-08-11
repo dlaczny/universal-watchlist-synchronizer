@@ -264,6 +264,7 @@ public sealed class MongoTvGenerationRepository(
                 manifest.WatchlistItemCount,
                 manifest.CompletedHistoryItemCount,
                 manifest.NextUpItemCount,
+                manifest.FilteredNextUpIdentityHash!,
                 generationShows,
                 events,
                 manifest.EnrichmentErrors)
@@ -486,6 +487,10 @@ public sealed class MongoTvGenerationRepository(
             && left.SourceFingerprintAfter == right.SourceFingerprintAfter
             && left.CompletedHistoryItemCount == right.CompletedHistoryItemCount
             && left.NextUpItemCount == right.NextUpItemCount
+            && string.Equals(
+                left.FilteredNextUpIdentityHash,
+                right.FilteredNextUpIdentityHash,
+                StringComparison.Ordinal)
             && string.Equals(
                 left.RequestContractVersion,
                 right.RequestContractVersion,

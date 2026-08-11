@@ -40,6 +40,11 @@ public sealed record TvGenerationDraft(
 
     public int NextUpItemCount { get; init; }
 
+    /// <summary>
+    /// Gets the canonical identity hash of filtered Scrob Continue Watching rows.
+    /// </summary>
+    public string? FilteredNextUpIdentityHash { get; init; }
+
     public IReadOnlyDictionary<string, string> RequestFilters
     {
         get => _requestFilters;
@@ -74,12 +79,14 @@ public sealed record TvGenerationDraft(
         int watchlistItemCount,
         int completedHistoryItemCount,
         int nextUpItemCount,
+        string filteredNextUpIdentityHash,
         IReadOnlyList<TvShow> shows,
         IReadOnlyList<TvLifecycleEvent> lifecycleEvents,
         IReadOnlyList<string> enrichmentErrors)
     {
         ArgumentNullException.ThrowIfNull(sourceFingerprintBefore);
         ArgumentNullException.ThrowIfNull(sourceFingerprintAfter);
+        ArgumentException.ThrowIfNullOrWhiteSpace(filteredNextUpIdentityHash);
         ArgumentNullException.ThrowIfNull(shows);
         TvSnapshotValidator validator = new();
         return new TvGenerationDraft(
@@ -106,7 +113,8 @@ public sealed record TvGenerationDraft(
             SourceFingerprintBefore = sourceFingerprintBefore,
             SourceFingerprintAfter = sourceFingerprintAfter,
             CompletedHistoryItemCount = completedHistoryItemCount,
-            NextUpItemCount = nextUpItemCount
+            NextUpItemCount = nextUpItemCount,
+            FilteredNextUpIdentityHash = filteredNextUpIdentityHash
         };
     }
 

@@ -210,6 +210,7 @@ internal sealed class MongoTvPublishedGenerationLoader(
                 manifest.WatchlistItemCount,
                 manifest.CompletedHistoryItemCount,
                 manifest.NextUpItemCount,
+                manifest.FilteredNextUpIdentityHash!,
                 generationShows,
                 events,
                 manifest.EnrichmentErrors)

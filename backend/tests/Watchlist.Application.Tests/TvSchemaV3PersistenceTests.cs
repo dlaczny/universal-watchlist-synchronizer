@@ -13,6 +13,15 @@ public sealed class TvSchemaV3PersistenceTests
         new(2026, 8, 5, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public void V3GenerationContracts_ExposeExplicitFilteredNextUpIdentityHash()
+    {
+        typeof(TvGenerationDraft).GetProperty("FilteredNextUpIdentityHash")
+            .Should().NotBeNull();
+        typeof(TvGenerationManifest).GetProperty("FilteredNextUpIdentityHash")
+            .Should().NotBeNull();
+    }
+
+    [Fact]
     public void FromDomain_V3Show_UsesTmdbIdentityAndOmitsLegacyTraktFields()
     {
         TvEpisodeProgress episode = TvEpisodeProgress.CreateV3(
@@ -94,6 +103,7 @@ public sealed class TvSchemaV3PersistenceTests
             watchlistItemCount: 1,
             completedHistoryItemCount: 3,
             nextUpItemCount: 0,
+            filteredNextUpIdentityHash: ComputeNextUpHash(),
             [show],
             [],
             []);
@@ -110,6 +120,8 @@ public sealed class TvSchemaV3PersistenceTests
         manifest.ActivityCursor.Should().BeNull();
         ((object?)manifest.WatchlistPageCount).Should().BeNull();
         ((object?)manifest.ProgressPageCount).Should().BeNull();
+        draft.FilteredNextUpIdentityHash.Should().Be(ComputeNextUpHash());
+        manifest.FilteredNextUpIdentityHash.Should().Be(draft.FilteredNextUpIdentityHash);
 
         MongoTvSyncManifestDocument document =
             MongoTvSyncManifestDocument.FromDomain(manifest, showCount: 1);
@@ -122,6 +134,7 @@ public sealed class TvSchemaV3PersistenceTests
         document.SourceFingerprintAfter.Should().Be(document.SourceFingerprintBefore);
         document.CompletedHistoryItemCount.Should().Be(3);
         document.NextUpItemCount.Should().Be(0);
+        document.FilteredNextUpIdentityHash.Should().Be(ComputeNextUpHash());
         ((object?)document.ActivityShowWatchlistedAt).Should().BeNull();
         ((object?)document.ActivityEpisodeWatchedAt).Should().BeNull();
         ((object?)document.WatchlistPageCount).Should().BeNull();
@@ -129,6 +142,7 @@ public sealed class TvSchemaV3PersistenceTests
         bson.Contains("activityShowWatchlistedAt").Should().BeFalse();
         bson.Contains("activityEpisodeWatchedAt").Should().BeFalse();
         bson.Contains("progressPageCount").Should().BeFalse();
+        bson["filteredNextUpIdentityHash"].AsString.Should().Be(ComputeNextUpHash());
         document.ToDomain().Should().BeEquivalentTo(manifest);
         MongoTvPublishedPointerDocument pointer =
             MongoTvPublishedPointerDocument.FromManifest(document);
@@ -156,6 +170,7 @@ public sealed class TvSchemaV3PersistenceTests
             watchlistItemCount: 1,
             completedHistoryItemCount: 0,
             nextUpItemCount: 1,
+            filteredNextUpIdentityHash: ComputeNextUpHash(),
             [CreateShow() with { GenerationId = "generation-v3-count-mismatch" }],
             [],
             []);
@@ -187,6 +202,7 @@ public sealed class TvSchemaV3PersistenceTests
             watchlistItemCount: 1,
             completedHistoryItemCount: 0,
             nextUpItemCount: 0,
+            filteredNextUpIdentityHash: ComputeNextUpHash(),
             [CreateShow() with { GenerationId = "generation-v3-filtered-count" }],
             [],
             []);
@@ -217,6 +233,7 @@ public sealed class TvSchemaV3PersistenceTests
             watchlistItemCount: 1,
             completedHistoryItemCount: 0,
             nextUpItemCount: 0,
+            filteredNextUpIdentityHash: ComputeNextUpHash(),
             [CreateShow() with { GenerationId = "generation-v3-impossible-count" }],
             [],
             []);
@@ -248,6 +265,7 @@ public sealed class TvSchemaV3PersistenceTests
             watchlistItemCount: 1,
             completedHistoryItemCount: 0,
             nextUpItemCount: 0,
+            filteredNextUpIdentityHash: ComputeNextUpHash(),
             [CreateShow() with { GenerationId = "generation-v3-membership-mismatch" }],
             [],
             []);
@@ -259,7 +277,7 @@ public sealed class TvSchemaV3PersistenceTests
     }
 
     [Fact]
-    public void Validate_V3Draft_WhenNextUpIdentityHashDoesNotMatchRows_Rejects()
+    public void Validate_V3Draft_WhenFilteredNextUpIdentityHashDoesNotMatchRows_Rejects()
     {
         ScrobCompletedHistoryEvent newest = new(
             1,
@@ -274,7 +292,7 @@ public sealed class TvSchemaV3PersistenceTests
             ComputeWatchlistHash(),
             1,
             newest,
-            ComputeNextUpHash(new ScrobNextUpShow(123, 999, 1, 2)));
+            ComputeNextUpHash(new ScrobNextUpShow(123, 456, 1, 2)));
         TvGenerationDraft draft = TvGenerationDraft.CreateV3(
             "generation-v3-next-up-mismatch",
             TvGenerationKind.ScheduledFull,
@@ -285,6 +303,8 @@ public sealed class TvSchemaV3PersistenceTests
             watchlistItemCount: 0,
             completedHistoryItemCount: 1,
             nextUpItemCount: 1,
+            filteredNextUpIdentityHash: ComputeNextUpHash(
+                new ScrobNextUpShow(123, 999, 1, 2)),
             [CreateNextUpShow("generation-v3-next-up-mismatch")],
             [],
             []);
@@ -328,6 +348,27 @@ public sealed class TvSchemaV3PersistenceTests
         BsonDocument bson = MongoTvSyncManifestDocument.FromDomain(manifest, showCount: 1)
             .ToBsonDocument();
         bson["watchlistPageCount"] = 1;
+        MongoTvSyncManifestDocument persisted =
+            BsonSerializer.Deserialize<MongoTvSyncManifestDocument>(bson);
+
+        Action action = () => persisted.ToDomain();
+
+        action.Should().Throw<InvalidOperationException>()
+            .WithMessage("tv_generation_manifest_invalid");
+    }
+
+    [Fact]
+    public void ToDomain_V3ManifestWithoutFilteredNextUpEvidence_Rejects()
+    {
+        TvGenerationDraft draft = TvMongoGenerationTestData.CreateV3Draft(
+            "generation-v3-missing-filtered-evidence",
+            123,
+            "Synthetic",
+            Now);
+        TvGenerationManifest manifest = TvMongoGenerationTestData.CreateManifest(draft);
+        BsonDocument bson = MongoTvSyncManifestDocument.FromDomain(manifest, showCount: 1)
+            .ToBsonDocument();
+        bson.Remove("filteredNextUpIdentityHash");
         MongoTvSyncManifestDocument persisted =
             BsonSerializer.Deserialize<MongoTvSyncManifestDocument>(bson);
 
@@ -388,6 +429,8 @@ public sealed class TvSchemaV3PersistenceTests
         bson.Contains("activityEpisodeWatchedAt").Should().BeTrue();
         bson.Contains("watchlistPageCount").Should().BeTrue();
         bson.Contains("progressPageCount").Should().BeTrue();
+        bson.Contains("filteredNextUpIdentityHash").Should().BeFalse();
+        restored.FilteredNextUpIdentityHash.Should().BeNull();
         restored.Should().BeEquivalentTo(manifest);
         new TvSnapshotValidator().Invoking(value => value.Validate(restored))
             .Should().NotThrow();

@@ -219,6 +219,7 @@ internal static class TvMongoGenerationTestData
             watchlistItemCount: 1,
             completedHistoryItemCount: 0,
             nextUpItemCount: 0,
+            filteredNextUpIdentityHash: fingerprint.NextUpIdentityHash,
             [show],
             [decision.Event],
             []);

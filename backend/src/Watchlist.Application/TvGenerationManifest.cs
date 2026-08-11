@@ -58,6 +58,11 @@ public sealed record TvGenerationManifest(
     public int NextUpItemCount { get; init; }
 
     /// <summary>
+    /// Gets the canonical identity hash of filtered Scrob Continue Watching rows.
+    /// </summary>
+    public string? FilteredNextUpIdentityHash { get; init; }
+
+    /// <summary>
     /// Gets the durable publication time of the most recent scheduled full generation.
     /// Null is reserved for manifests written before this provenance field existed.
     /// </summary>
@@ -200,6 +205,7 @@ public sealed record TvGenerationManifest(
             SourceFingerprintAfter = draft.SourceFingerprintAfter,
             CompletedHistoryItemCount = draft.CompletedHistoryItemCount,
             NextUpItemCount = draft.NextUpItemCount,
+            FilteredNextUpIdentityHash = draft.FilteredNextUpIdentityHash,
             LastScheduledFullAt = draft.Kind == TvGenerationKind.ScheduledFull
                 ? publishedAt
                 : previousLastScheduledFullAt

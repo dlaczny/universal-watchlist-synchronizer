@@ -143,51 +143,47 @@ public sealed class TvSchemaV3SyncServiceTests
     }
 
     [Fact]
-    public async Task SyncAsync_NextUpFingerprintMismatch_PreservesPriorPublishedPointer()
+    public async Task SyncAsync_RealCollectorWithRawUnstartedNextUp_PublishesOnlyFilteredMember()
     {
-        FakeCollector collector = new(new ScrobTvSourceSnapshot(
-            new ScrobTvSourceFingerprint(
-                42,
-                Now.AddMinutes(-5),
-                1,
-                ComputeWatchlistHash(123),
-                1,
-                new ScrobCompletedHistoryEvent(1, 123, 1, 1, Now.AddDays(-1)),
-                ComputeNextUpHash()),
-            [new ScrobWatchlistShow(123)],
-            [new ScrobCompletedEpisode(123, 1, 1, Now.AddDays(-1))],
-            []));
+        ScrobWatchlistRead watchlist = new(42, Now.AddMinutes(-5), 0, []);
+        ScrobCompletedHistoryEvent completed = new(
+            1,
+            700,
+            1,
+            1,
+            Now.AddDays(-1));
+        ScrobNextUpShow started = new(700, 70_002, 1, 2);
+        ScrobNextUpShow unstarted = new(701, 70_101, 1, 1);
+        CoherentScrobClient client = new(
+            watchlist,
+            new ScrobHistoryPage(1, 100, 1, 1, [completed]),
+            [started, unstarted]);
         FakeRepository repository = new();
         TvSyncService service = TvSyncService.CreateScrob(
-            collector,
+            new ScrobTvSourceCollector(client),
             listId: 42,
             new PerShowEnrichmentService(tmdbId => CreateEnrichment(tmdbId, 2)),
             repository,
             new FakeRetentionService(),
             new TraktOperationCoordinator(),
             new FixedTimeProvider(Now));
+
         await service.SyncAsync(TvGenerationKind.ScheduledFull, CancellationToken.None);
-        PublishedTvGeneration prior = repository.Published!;
-        collector.Snapshot = new ScrobTvSourceSnapshot(
-            new ScrobTvSourceFingerprint(
-                42,
-                Now.AddMinutes(-4),
-                1,
-                ComputeWatchlistHash(123),
-                1,
-                new ScrobCompletedHistoryEvent(1, 123, 1, 1, Now.AddDays(-1)),
-                ComputeNextUpHash(new ScrobNextUpShow(123, 99_999, 1, 2))),
-            [new ScrobWatchlistShow(123)],
-            [new ScrobCompletedEpisode(123, 1, 1, Now.AddDays(-1))],
-            [new ScrobNextUpShow(123, 12_302, 1, 2)]);
 
-        Func<Task> action = () => service.SyncAsync(
-            TvGenerationKind.ScheduledFull,
-            CancellationToken.None);
-
-        await action.Should().ThrowAsync<TvSourceSnapshotRejectedException>()
-            .WithMessage("tv_generation_scrob_evidence_invalid");
-        repository.Published.Should().BeSameAs(prior);
+        TvGenerationDraft staged = repository.Staged!;
+        staged.SourceFingerprintAfter!.NextUpIdentityHash.Should()
+            .Be(ComputeNextUpHash(started, unstarted));
+        staged.NextUpItemCount.Should().Be(1);
+        staged.FilteredNextUpIdentityHash.Should().Be(ComputeNextUpHash(started));
+        staged.FilteredNextUpIdentityHash.Should().NotBe(
+            staged.SourceFingerprintAfter.NextUpIdentityHash);
+        TvShow show = staged.Shows.Should().ContainSingle().Subject;
+        show.TmdbId.Should().Be(700);
+        show.SourceMembership.Should().Be(new TvSourceMembership(false, true));
+        show.NextEpisode!.TmdbEpisodeId.Should().Be(70_002);
+        repository.Published.Should().NotBeNull();
+        repository.Published!.Manifest.FilteredNextUpIdentityHash.Should()
+            .Be(staged.FilteredNextUpIdentityHash);
     }
 
     [Fact]
@@ -503,6 +499,31 @@ public sealed class TvSchemaV3SyncServiceTests
             CallCount++;
             return Task.FromResult(Snapshot);
         }
+    }
+
+    private sealed class CoherentScrobClient(
+        ScrobWatchlistRead watchlist,
+        ScrobHistoryPage history,
+        IReadOnlyList<ScrobNextUpShow> nextUp) : IScrobTvClient
+    {
+        private readonly ScrobTvSourceFingerprint _fingerprint =
+            ScrobTvSourceFingerprintBuilder.Build(watchlist, history.Items, nextUp);
+
+        public Task<ScrobTvSourceFingerprint> GetFingerprintAsync(
+            int listId,
+            CancellationToken cancellationToken) => Task.FromResult(_fingerprint);
+
+        public Task<ScrobWatchlistRead> GetWatchlistAsync(
+            int listId,
+            CancellationToken cancellationToken) => Task.FromResult(watchlist);
+
+        public Task<ScrobHistoryPage> GetCompletedHistoryPageAsync(
+            int page,
+            int pageSize,
+            CancellationToken cancellationToken) => Task.FromResult(history);
+
+        public Task<IReadOnlyList<ScrobNextUpShow>> GetNextUpAsync(
+            CancellationToken cancellationToken) => Task.FromResult(nextUp);
     }
 
     private sealed class FakeEnrichmentService(TmdbTvEnrichmentResult result)

@@ -34,6 +34,13 @@ public sealed record ScrobTvSourceSnapshot(
         init => _nextUp = Snapshot(value);
     }
 
+    /// <summary>
+    /// Gets the canonical identity hash of the filtered Continue Watching membership.
+    /// The raw Next Up response remains represented by <see cref="Fingerprint"/>.
+    /// </summary>
+    public string FilteredNextUpIdentityHash =>
+        ScrobTvSourceFingerprintBuilder.ComputeNextUpIdentityHash(NextUp);
+
     private static IReadOnlyList<T> Snapshot<T>(IReadOnlyList<T> items)
     {
         ArgumentNullException.ThrowIfNull(items);

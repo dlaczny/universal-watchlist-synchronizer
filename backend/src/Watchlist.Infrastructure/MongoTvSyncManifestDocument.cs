@@ -87,6 +87,10 @@ public sealed class MongoTvSyncManifestDocument
     [BsonIgnoreIfNull]
     public int? NextUpItemCount { get; init; }
 
+    [BsonElement("filteredNextUpIdentityHash")]
+    [BsonIgnoreIfNull]
+    public string? FilteredNextUpIdentityHash { get; init; }
+
     [BsonElement("membershipHash")]
     public string MembershipHash { get; init; } = string.Empty;
 
@@ -178,6 +182,9 @@ public sealed class MongoTvSyncManifestDocument
                 ? manifest.CompletedHistoryItemCount
                 : null,
             NextUpItemCount = isV3 ? manifest.NextUpItemCount : null,
+            FilteredNextUpIdentityHash = isV3
+                ? manifest.FilteredNextUpIdentityHash
+                : null,
             MembershipHash = manifest.MembershipHash,
             ProgressHash = manifest.ProgressHash,
             PlexHistoryCollectedAt = manifest.PlexHistoryCollectedAt,
@@ -204,6 +211,7 @@ public sealed class MongoTvSyncManifestDocument
                 || SourceFingerprintAfter is null
                 || CompletedHistoryItemCount is null
                 || NextUpItemCount is null
+                || FilteredNextUpIdentityHash is null
                 || ActivityShowWatchlistedAt is not null
                 || ActivityEpisodeWatchedAt is not null
                 || WatchlistPageCount is not null
@@ -249,6 +257,7 @@ public sealed class MongoTvSyncManifestDocument
                 SourceFingerprintAfter = SourceFingerprintAfter.ToDomain(),
                 CompletedHistoryItemCount = CompletedHistoryItemCount.Value,
                 NextUpItemCount = NextUpItemCount.Value,
+                FilteredNextUpIdentityHash = FilteredNextUpIdentityHash,
                 LastScheduledFullAt = LastScheduledFullAt
             };
         }
@@ -260,6 +269,7 @@ public sealed class MongoTvSyncManifestDocument
             || ActivityEpisodeWatchedAt is null
             || WatchlistPageCount is null
             || ProgressPageCount is null
+            || FilteredNextUpIdentityHash is not null
             || ValidationFailureReasons is null
             || LifecycleEventIds is null
             || CleanupEventIds is null
