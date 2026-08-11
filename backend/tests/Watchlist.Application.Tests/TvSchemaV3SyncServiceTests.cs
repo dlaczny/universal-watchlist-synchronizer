@@ -143,6 +143,54 @@ public sealed class TvSchemaV3SyncServiceTests
     }
 
     [Fact]
+    public async Task SyncAsync_NextUpFingerprintMismatch_PreservesPriorPublishedPointer()
+    {
+        FakeCollector collector = new(new ScrobTvSourceSnapshot(
+            new ScrobTvSourceFingerprint(
+                42,
+                Now.AddMinutes(-5),
+                1,
+                ComputeWatchlistHash(123),
+                1,
+                new ScrobCompletedHistoryEvent(1, 123, 1, 1, Now.AddDays(-1)),
+                ComputeNextUpHash()),
+            [new ScrobWatchlistShow(123)],
+            [new ScrobCompletedEpisode(123, 1, 1, Now.AddDays(-1))],
+            []));
+        FakeRepository repository = new();
+        TvSyncService service = TvSyncService.CreateScrob(
+            collector,
+            listId: 42,
+            new PerShowEnrichmentService(tmdbId => CreateEnrichment(tmdbId, 2)),
+            repository,
+            new FakeRetentionService(),
+            new TraktOperationCoordinator(),
+            new FixedTimeProvider(Now));
+        await service.SyncAsync(TvGenerationKind.ScheduledFull, CancellationToken.None);
+        PublishedTvGeneration prior = repository.Published!;
+        collector.Snapshot = new ScrobTvSourceSnapshot(
+            new ScrobTvSourceFingerprint(
+                42,
+                Now.AddMinutes(-4),
+                1,
+                ComputeWatchlistHash(123),
+                1,
+                new ScrobCompletedHistoryEvent(1, 123, 1, 1, Now.AddDays(-1)),
+                ComputeNextUpHash(new ScrobNextUpShow(123, 99_999, 1, 2))),
+            [new ScrobWatchlistShow(123)],
+            [new ScrobCompletedEpisode(123, 1, 1, Now.AddDays(-1))],
+            [new ScrobNextUpShow(123, 12_302, 1, 2)]);
+
+        Func<Task> action = () => service.SyncAsync(
+            TvGenerationKind.ScheduledFull,
+            CancellationToken.None);
+
+        await action.Should().ThrowAsync<TvSourceSnapshotRejectedException>()
+            .WithMessage("tv_generation_scrob_evidence_invalid");
+        repository.Published.Should().BeSameAs(prior);
+    }
+
+    [Fact]
     public async Task SyncAsync_BuildsWatchlistNextUpHistoryAndPriorUnionWithExactEpisodeProgress()
     {
         TvGenerationDraft priorDraft = TvMongoGenerationTestData.CreateV3Draft(
@@ -160,7 +208,7 @@ public sealed class TvSchemaV3SyncServiceTests
             ComputeWatchlistHash(101),
             2,
             new ScrobCompletedHistoryEvent(2, 303, 1, 1, Now.AddHours(-1)),
-            new string('d', 64));
+            ComputeNextUpHash(new ScrobNextUpShow(202, 20_202, 1, 2)));
         FakeCollector collector = new(new ScrobTvSourceSnapshot(
             fingerprint,
             [new ScrobWatchlistShow(101)],
@@ -251,7 +299,7 @@ public sealed class TvSchemaV3SyncServiceTests
                 ComputeWatchlistHash(123),
                 1,
                 new ScrobCompletedHistoryEvent(1, 123, 1, 1, Now.AddDays(-1)),
-                new string('b', 64)),
+                ComputeNextUpHash()),
             [new ScrobWatchlistShow(123)],
             [new ScrobCompletedEpisode(123, 1, 1, Now.AddDays(-1))],
             []));
@@ -273,7 +321,7 @@ public sealed class TvSchemaV3SyncServiceTests
                 ComputeWatchlistHash(),
                 0,
                 null,
-                new string('d', 64)),
+                ComputeNextUpHash()),
             [],
             [],
             []);
@@ -288,6 +336,61 @@ public sealed class TvSchemaV3SyncServiceTests
         retained.LastWatchedEpisode.WatchedAt.Should().Be(Now.AddDays(-1));
     }
 
+    [Fact]
+    public async Task SyncAsync_PriorShowStillInWatchlistAndNextUp_MergesOlderProgress()
+    {
+        FakeCollector collector = new(new ScrobTvSourceSnapshot(
+            new ScrobTvSourceFingerprint(
+                42,
+                Now.AddMinutes(-5),
+                1,
+                ComputeWatchlistHash(123),
+                2,
+                new ScrobCompletedHistoryEvent(2, 123, 1, 2, Now.AddDays(-5)),
+                ComputeNextUpHash()),
+            [new ScrobWatchlistShow(123)],
+            [
+                new ScrobCompletedEpisode(123, 1, 1, Now.AddDays(-10)),
+                new ScrobCompletedEpisode(123, 1, 2, Now.AddDays(-5))
+            ],
+            []));
+        FakeRepository repository = new();
+        TvSyncService service = TvSyncService.CreateScrob(
+            collector,
+            listId: 42,
+            new PerShowEnrichmentService(tmdbId => CreateEnrichment(tmdbId, 3)),
+            repository,
+            new FakeRetentionService(),
+            new TraktOperationCoordinator(),
+            new FixedTimeProvider(Now));
+        await service.SyncAsync(TvGenerationKind.ScheduledFull, CancellationToken.None);
+        collector.Snapshot = new ScrobTvSourceSnapshot(
+            new ScrobTvSourceFingerprint(
+                42,
+                Now.AddMinutes(-4),
+                1,
+                ComputeWatchlistHash(123),
+                1,
+                new ScrobCompletedHistoryEvent(3, 123, 1, 2, Now.AddHours(-1)),
+                ComputeNextUpHash(new ScrobNextUpShow(123, 12_303, 1, 3))),
+            [new ScrobWatchlistShow(123)],
+            [new ScrobCompletedEpisode(123, 1, 2, Now.AddHours(-1))],
+            [new ScrobNextUpShow(123, 12_303, 1, 3)]);
+
+        await service.SyncAsync(TvGenerationKind.ScheduledFull, CancellationToken.None);
+
+        TvShow show = repository.Staged!.Shows.Should().ContainSingle().Subject;
+        show.SourceMembership.Should().Be(new TvSourceMembership(true, true));
+        show.CompletedEpisodes.Should().Be(2);
+        TvEpisodeProgress[] watched = show.Seasons.SelectMany(season => season.Episodes)
+            .Where(episode => episode.Watched)
+            .ToArray();
+        watched.Select(episode => episode.EpisodeNumber).Should().Equal(1, 2);
+        watched[0].WatchedAt.Should().Be(Now.AddDays(-10));
+        watched[1].WatchedAt.Should().Be(Now.AddHours(-1));
+        show.NextEpisode!.TmdbEpisodeId.Should().Be(12_303);
+    }
+
     private static ScrobTvSourceFingerprint Fingerprint() => new(
         42,
         Now.AddMinutes(-5),
@@ -295,7 +398,7 @@ public sealed class TvSchemaV3SyncServiceTests
         ComputeWatchlistHash(123),
         0,
         null,
-        new string('b', 64));
+        ComputeNextUpHash());
 
     private static string ComputeWatchlistHash(params int[] tmdbIds)
     {
@@ -308,6 +411,15 @@ public sealed class TvSchemaV3SyncServiceTests
             historyTotalCount: 0,
             newestCompletedEvent: null,
             nextUp: []).ListMembershipHash;
+    }
+
+    private static string ComputeNextUpHash(params ScrobNextUpShow[] nextUp)
+    {
+        return ScrobTvSourceFingerprintBuilder.Build(
+            new ScrobWatchlistRead(42, Now, 0, []),
+            historyTotalCount: 0,
+            newestCompletedEvent: null,
+            nextUp).NextUpIdentityHash;
     }
 
     private static TmdbTvEnrichmentResult CreateEnrichment(bool scheduleComplete)

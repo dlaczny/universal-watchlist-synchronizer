@@ -49,9 +49,10 @@ public sealed class TvSyncScheduleTests
         TvGenerationManifest published = CreateManifest(
             TvGenerationKind.ScheduledFull,
             Now.AddMinutes(-30));
-        TraktActivityCursor changed = published.ActivityCursor with
+        TraktActivityCursor publishedActivity = published.ActivityCursor!;
+        TraktActivityCursor changed = publishedActivity with
         {
-            EpisodeWatchedAt = published.ActivityCursor.EpisodeWatchedAt.AddSeconds(1)
+            EpisodeWatchedAt = publishedActivity.EpisodeWatchedAt.AddSeconds(1)
         };
 
         TvGenerationKind? result = TvSyncSchedule.Decide(
@@ -106,9 +107,10 @@ public sealed class TvSyncScheduleTests
         TvGenerationManifest published = CreateManifest(
             TvGenerationKind.ScheduledFull,
             Now.AddHours(-2));
-        TraktActivityCursor changed = published.ActivityCursor with
+        TraktActivityCursor publishedActivity = published.ActivityCursor!;
+        TraktActivityCursor changed = publishedActivity with
         {
-            ShowWatchlistedAt = published.ActivityCursor.ShowWatchlistedAt.AddSeconds(1)
+            ShowWatchlistedAt = publishedActivity.ShowWatchlistedAt.AddSeconds(1)
         };
 
         TvGenerationKind? result = TvSyncSchedule.Decide(

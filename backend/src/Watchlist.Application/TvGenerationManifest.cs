@@ -13,10 +13,10 @@ public sealed record TvGenerationManifest(
     DateTimeOffset StartedAt,
     DateTimeOffset CompletedAt,
     DateTimeOffset PublishedAt,
-    TraktActivityCursor ActivityCursor,
-    int WatchlistPageCount,
+    TraktActivityCursor? ActivityCursor,
+    int? WatchlistPageCount,
     int WatchlistItemCount,
-    int ProgressPageCount,
+    int? ProgressPageCount,
     int ProgressItemCount,
     string RequestContractVersion,
     IReadOnlyDictionary<string, string> RequestFilters,
@@ -110,6 +110,11 @@ public sealed record TvGenerationManifest(
         DateTimeOffset? previousLastScheduledFullAt = null)
     {
         ArgumentNullException.ThrowIfNull(draft);
+        if (!string.Equals(draft.SchemaVersion, "2", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("tv_generation_schema_version_invalid", nameof(draft));
+        }
+
         TvSnapshotValidator validator = new();
         validator.Validate(draft);
         TvGenerationManifest manifest = new(
@@ -155,6 +160,11 @@ public sealed record TvGenerationManifest(
         DateTimeOffset? previousLastScheduledFullAt = null)
     {
         ArgumentNullException.ThrowIfNull(draft);
+        if (!string.Equals(draft.SchemaVersion, "3", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("tv_generation_schema_version_invalid", nameof(draft));
+        }
+
         TvSnapshotValidator validator = new();
         validator.Validate(draft);
         TvGenerationManifest manifest = new(
@@ -164,10 +174,10 @@ public sealed record TvGenerationManifest(
             draft.StartedAt,
             draft.CompletedAt,
             publishedAt,
-            draft.ActivityAfter,
-            1,
+            null,
+            null,
             draft.WatchlistItemCount,
-            1,
+            null,
             draft.CompletedHistoryItemCount,
             TvSnapshotValidator.ScrobRequestContractVersion,
             new ReadOnlyDictionary<string, string>(

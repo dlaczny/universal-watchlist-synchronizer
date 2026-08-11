@@ -41,23 +41,23 @@ public sealed class MongoTvSyncManifestDocument
     public DateTimeOffset? LastScheduledFullAt { get; init; }
 
     [BsonElement("activityShowWatchlistedAt")]
-    [BsonIgnoreIfDefault]
-    public DateTimeOffset ActivityShowWatchlistedAt { get; init; }
+    [BsonIgnoreIfNull]
+    public DateTimeOffset? ActivityShowWatchlistedAt { get; init; }
 
     [BsonElement("activityEpisodeWatchedAt")]
-    [BsonIgnoreIfDefault]
-    public DateTimeOffset ActivityEpisodeWatchedAt { get; init; }
+    [BsonIgnoreIfNull]
+    public DateTimeOffset? ActivityEpisodeWatchedAt { get; init; }
 
     [BsonElement("watchlistPageCount")]
-    [BsonIgnoreIfDefault]
-    public int WatchlistPageCount { get; init; }
+    [BsonIgnoreIfNull]
+    public int? WatchlistPageCount { get; init; }
 
     [BsonElement("watchlistItemCount")]
     public int WatchlistItemCount { get; init; }
 
     [BsonElement("progressPageCount")]
-    [BsonIgnoreIfDefault]
-    public int ProgressPageCount { get; init; }
+    [BsonIgnoreIfNull]
+    public int? ProgressPageCount { get; init; }
 
     [BsonElement("progressItemCount")]
     [BsonIgnoreIfDefault]
@@ -148,14 +148,14 @@ public sealed class MongoTvSyncManifestDocument
             PublishedAt = manifest.PublishedAt,
             LastScheduledFullAt = manifest.LastScheduledFullAt,
             ActivityShowWatchlistedAt = isV3
-                ? default
-                : manifest.ActivityCursor.ShowWatchlistedAt,
+                ? null
+                : manifest.ActivityCursor?.ShowWatchlistedAt,
             ActivityEpisodeWatchedAt = isV3
-                ? default
-                : manifest.ActivityCursor.EpisodeWatchedAt,
-            WatchlistPageCount = isV3 ? 0 : manifest.WatchlistPageCount,
+                ? null
+                : manifest.ActivityCursor?.EpisodeWatchedAt,
+            WatchlistPageCount = isV3 ? null : manifest.WatchlistPageCount,
             WatchlistItemCount = manifest.WatchlistItemCount,
-            ProgressPageCount = isV3 ? 0 : manifest.ProgressPageCount,
+            ProgressPageCount = isV3 ? null : manifest.ProgressPageCount,
             ProgressItemCount = isV3 ? 0 : manifest.ProgressItemCount,
             RequestContractVersion = isV3 ? null : manifest.RequestContractVersion,
             RequestFilters = isV3
@@ -204,6 +204,10 @@ public sealed class MongoTvSyncManifestDocument
                 || SourceFingerprintAfter is null
                 || CompletedHistoryItemCount is null
                 || NextUpItemCount is null
+                || ActivityShowWatchlistedAt is not null
+                || ActivityEpisodeWatchedAt is not null
+                || WatchlistPageCount is not null
+                || ProgressPageCount is not null
                 || ValidationFailureReasons is null
                 || LifecycleEventIds is null
                 || CleanupEventIds is null
@@ -213,7 +217,6 @@ public sealed class MongoTvSyncManifestDocument
                 throw new InvalidOperationException("tv_generation_manifest_invalid");
             }
 
-            TraktActivityCursor unusedLegacyCursor = new(StartedAt, StartedAt);
             return new TvGenerationManifest(
                 GenerationId,
                 PreviousGenerationId,
@@ -221,10 +224,10 @@ public sealed class MongoTvSyncManifestDocument
                 StartedAt,
                 CompletedAt,
                 PublishedAt,
-                unusedLegacyCursor,
-                1,
+                null,
+                null,
                 WatchlistItemCount,
-                1,
+                null,
                 CompletedHistoryItemCount.Value,
                 TvSnapshotValidator.ScrobRequestContractVersion,
                 new SortedDictionary<string, string>(StringComparer.Ordinal),
@@ -253,6 +256,10 @@ public sealed class MongoTvSyncManifestDocument
         if (!string.Equals(DocumentKind, ManifestDocumentKind, StringComparison.Ordinal)
             || RequestFilters is null
             || RequestContractVersion is null
+            || ActivityShowWatchlistedAt is null
+            || ActivityEpisodeWatchedAt is null
+            || WatchlistPageCount is null
+            || ProgressPageCount is null
             || ValidationFailureReasons is null
             || LifecycleEventIds is null
             || CleanupEventIds is null
@@ -270,11 +277,11 @@ public sealed class MongoTvSyncManifestDocument
             CompletedAt,
             PublishedAt,
             new TraktActivityCursor(
-                ActivityShowWatchlistedAt,
-                ActivityEpisodeWatchedAt),
-            WatchlistPageCount,
+                ActivityShowWatchlistedAt.Value,
+                ActivityEpisodeWatchedAt.Value),
+            WatchlistPageCount.Value,
             WatchlistItemCount,
-            ProgressPageCount,
+            ProgressPageCount.Value,
             ProgressItemCount,
             RequestContractVersion,
             new SortedDictionary<string, string>(

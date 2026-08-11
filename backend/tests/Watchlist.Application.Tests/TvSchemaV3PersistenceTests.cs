@@ -1,5 +1,6 @@
 using FluentAssertions;
 using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
 using Watchlist.Application;
 using Watchlist.Domain;
 using Watchlist.Infrastructure;
@@ -80,7 +81,7 @@ public sealed class TvSchemaV3PersistenceTests
             ComputeWatchlistHash(123),
             3,
             new ScrobCompletedHistoryEvent(9, 123, 1, 1, Now.AddHours(-1)),
-            new string('b', 64));
+            ComputeNextUpHash());
         TvShow show = CreateShow();
         TvSnapshotValidator validator = new();
         TvGenerationDraft draft = TvGenerationDraft.CreateV3(
@@ -102,6 +103,14 @@ public sealed class TvSchemaV3PersistenceTests
             publishedAt: Now.AddMinutes(2),
             providerEnrichmentCompletedAt: Now.AddMinutes(1));
 
+        draft.ActivityBefore.Should().BeNull();
+        draft.ActivityAfter.Should().BeNull();
+        ((object?)draft.WatchlistPageCount).Should().BeNull();
+        ((object?)draft.ProgressPageCount).Should().BeNull();
+        manifest.ActivityCursor.Should().BeNull();
+        ((object?)manifest.WatchlistPageCount).Should().BeNull();
+        ((object?)manifest.ProgressPageCount).Should().BeNull();
+
         MongoTvSyncManifestDocument document =
             MongoTvSyncManifestDocument.FromDomain(manifest, showCount: 1);
         BsonDocument bson = document.ToBsonDocument();
@@ -113,6 +122,10 @@ public sealed class TvSchemaV3PersistenceTests
         document.SourceFingerprintAfter.Should().Be(document.SourceFingerprintBefore);
         document.CompletedHistoryItemCount.Should().Be(3);
         document.NextUpItemCount.Should().Be(0);
+        ((object?)document.ActivityShowWatchlistedAt).Should().BeNull();
+        ((object?)document.ActivityEpisodeWatchedAt).Should().BeNull();
+        ((object?)document.WatchlistPageCount).Should().BeNull();
+        ((object?)document.ProgressPageCount).Should().BeNull();
         bson.Contains("activityShowWatchlistedAt").Should().BeFalse();
         bson.Contains("activityEpisodeWatchedAt").Should().BeFalse();
         bson.Contains("progressPageCount").Should().BeFalse();
@@ -132,7 +145,7 @@ public sealed class TvSchemaV3PersistenceTests
             ComputeWatchlistHash(123),
             0,
             null,
-            new string('b', 64));
+            ComputeNextUpHash());
         TvGenerationDraft draft = TvGenerationDraft.CreateV3(
             "generation-v3-count-mismatch",
             TvGenerationKind.ScheduledFull,
@@ -163,7 +176,7 @@ public sealed class TvSchemaV3PersistenceTests
             ComputeWatchlistHash(123),
             0,
             null,
-            new string('b', 64));
+            ComputeNextUpHash());
         TvGenerationDraft draft = TvGenerationDraft.CreateV3(
             "generation-v3-filtered-count",
             TvGenerationKind.ScheduledFull,
@@ -193,7 +206,7 @@ public sealed class TvSchemaV3PersistenceTests
             ComputeWatchlistHash(123),
             0,
             null,
-            new string('b', 64));
+            ComputeNextUpHash());
         TvGenerationDraft draft = TvGenerationDraft.CreateV3(
             "generation-v3-impossible-count",
             TvGenerationKind.ScheduledFull,
@@ -224,7 +237,7 @@ public sealed class TvSchemaV3PersistenceTests
             ComputeWatchlistHash(999),
             0,
             null,
-            new string('b', 64));
+            ComputeNextUpHash());
         TvGenerationDraft draft = TvGenerationDraft.CreateV3(
             "generation-v3-membership-mismatch",
             TvGenerationKind.ScheduledFull,
@@ -243,6 +256,141 @@ public sealed class TvSchemaV3PersistenceTests
 
         action.Should().Throw<TvSourceSnapshotRejectedException>()
             .WithMessage("tv_generation_scrob_evidence_invalid");
+    }
+
+    [Fact]
+    public void Validate_V3Draft_WhenNextUpIdentityHashDoesNotMatchRows_Rejects()
+    {
+        ScrobCompletedHistoryEvent newest = new(
+            1,
+            123,
+            1,
+            1,
+            Now.AddDays(-1));
+        ScrobTvSourceFingerprint fingerprint = new(
+            42,
+            Now.AddMinutes(-5),
+            0,
+            ComputeWatchlistHash(),
+            1,
+            newest,
+            ComputeNextUpHash(new ScrobNextUpShow(123, 999, 1, 2)));
+        TvGenerationDraft draft = TvGenerationDraft.CreateV3(
+            "generation-v3-next-up-mismatch",
+            TvGenerationKind.ScheduledFull,
+            Now,
+            Now.AddMinutes(1),
+            fingerprint,
+            fingerprint,
+            watchlistItemCount: 0,
+            completedHistoryItemCount: 1,
+            nextUpItemCount: 1,
+            [CreateNextUpShow("generation-v3-next-up-mismatch")],
+            [],
+            []);
+
+        Action action = () => new TvSnapshotValidator().Validate(draft);
+
+        action.Should().Throw<TvSourceSnapshotRejectedException>()
+            .WithMessage("tv_generation_scrob_evidence_invalid");
+    }
+
+    [Fact]
+    public void Validate_V3Draft_WhenLegacyActivityEvidenceIsPresent_Rejects()
+    {
+        TvGenerationDraft draft = TvMongoGenerationTestData.CreateV3Draft(
+            "generation-v3-legacy-evidence",
+            123,
+            "Synthetic",
+            Now) with
+        {
+            ActivityBefore = new TraktActivityCursor(Now.AddMinutes(-2), Now.AddMinutes(-1)),
+            ActivityAfter = new TraktActivityCursor(Now.AddMinutes(-2), Now.AddMinutes(-1)),
+            WatchlistPageCount = 1,
+            ProgressPageCount = 1
+        };
+
+        Action action = () => new TvSnapshotValidator().Validate(draft);
+
+        action.Should().Throw<TvSourceSnapshotRejectedException>()
+            .WithMessage("tv_generation_scrob_evidence_invalid");
+    }
+
+    [Fact]
+    public void ToDomain_V3ManifestWithPersistedLegacyActivityEvidence_Rejects()
+    {
+        TvGenerationDraft draft = TvMongoGenerationTestData.CreateV3Draft(
+            "generation-v3-persisted-legacy-evidence",
+            123,
+            "Synthetic",
+            Now);
+        TvGenerationManifest manifest = TvMongoGenerationTestData.CreateManifest(draft);
+        BsonDocument bson = MongoTvSyncManifestDocument.FromDomain(manifest, showCount: 1)
+            .ToBsonDocument();
+        bson["watchlistPageCount"] = 1;
+        MongoTvSyncManifestDocument persisted =
+            BsonSerializer.Deserialize<MongoTvSyncManifestDocument>(bson);
+
+        Action action = () => persisted.ToDomain();
+
+        action.Should().Throw<InvalidOperationException>()
+            .WithMessage("tv_generation_manifest_invalid");
+    }
+
+    [Fact]
+    public void ManifestFactories_WhenGivenTheOtherSchema_Reject()
+    {
+        TvGenerationDraft v2 = TvMongoGenerationTestData.CreateDraft(
+            "generation-v2-factory",
+            42,
+            "Legacy",
+            Now);
+        TvGenerationDraft v3 = TvMongoGenerationTestData.CreateV3Draft(
+            "generation-v3-factory",
+            123,
+            "Source neutral",
+            Now);
+
+        Action phaseOne = () => TvGenerationManifest.CreatePhaseOne(
+            v3,
+            null,
+            Now.AddMinutes(1),
+            Now);
+        Action sourceNeutral = () => TvGenerationManifest.CreateV3(
+            v2,
+            null,
+            Now.AddMinutes(1),
+            Now);
+
+        phaseOne.Should().Throw<ArgumentException>()
+            .WithMessage("tv_generation_schema_version_invalid*");
+        sourceNeutral.Should().Throw<ArgumentException>()
+            .WithMessage("tv_generation_schema_version_invalid*");
+    }
+
+    [Fact]
+    public void Manifest_V2_RoundTripsRequiredLegacyActivityEvidence()
+    {
+        TvGenerationDraft draft = TvMongoGenerationTestData.CreateDraft(
+            "generation-v2-round-trip",
+            42,
+            "Legacy",
+            Now);
+        TvGenerationManifest manifest = TvMongoGenerationTestData.CreateManifest(draft);
+
+        BsonDocument bson = MongoTvSyncManifestDocument.FromDomain(manifest, showCount: 1)
+            .ToBsonDocument();
+        MongoTvSyncManifestDocument persisted =
+            BsonSerializer.Deserialize<MongoTvSyncManifestDocument>(bson);
+        TvGenerationManifest restored = persisted.ToDomain();
+
+        bson.Contains("activityShowWatchlistedAt").Should().BeTrue();
+        bson.Contains("activityEpisodeWatchedAt").Should().BeTrue();
+        bson.Contains("watchlistPageCount").Should().BeTrue();
+        bson.Contains("progressPageCount").Should().BeTrue();
+        restored.Should().BeEquivalentTo(manifest);
+        new TvSnapshotValidator().Invoking(value => value.Validate(restored))
+            .Should().NotThrow();
     }
 
     private static TvShow CreateShow()
@@ -276,6 +424,56 @@ public sealed class TvSchemaV3PersistenceTests
             generationId: "generation-v3");
     }
 
+    private static TvShow CreateNextUpShow(string generationId)
+    {
+        TvProviderAvailability availability = TvProviderAvailability.Unknown("PL");
+        TvEpisodeProgress watched = TvEpisodeProgress.CreateV3(
+            455,
+            1,
+            1,
+            null,
+            Now.AddDays(-2),
+            watched: true,
+            Now.AddDays(-1));
+        TvEpisodeProgress next = TvEpisodeProgress.CreateV3(
+            456,
+            1,
+            2,
+            null,
+            Now.AddDays(-1),
+            watched: false,
+            watchedAt: null);
+        return TvShow.CreateV3(
+            tmdbId: 123,
+            tvdbId: 789,
+            imdbId: "tt1234567",
+            identityStatus: TvIdentityStatus.Verified,
+            title: "Synthetic",
+            year: 2026,
+            overview: null,
+            posterUrl: null,
+            backdropUrl: null,
+            sourceStatus: "returning_series",
+            sourceMembership: new TvSourceMembership(false, true),
+            airedEpisodes: 2,
+            completedEpisodes: 1,
+            lastWatchedEpisode: watched,
+            nextEpisode: next,
+            seasons:
+            [
+                new TvSeasonProgress(1, 2, 1, false, availability, [watched, next])
+            ],
+            availability,
+            lifecycleState: TvLifecycleState.Active,
+            lastLifecycleEvent: "tv:tmdb:123:1:added",
+            lifecycleVersion: 1,
+            missingScheduledConfirmations: 0,
+            addedAt: Now,
+            updatedAt: Now,
+            metadataFetchedAt: Now,
+            generationId);
+    }
+
     private static string ComputeWatchlistHash(params int[] tmdbIds)
     {
         return ScrobTvSourceFingerprintBuilder.Build(
@@ -287,5 +485,14 @@ public sealed class TvSchemaV3PersistenceTests
             historyTotalCount: 0,
             newestCompletedEvent: null,
             nextUp: []).ListMembershipHash;
+    }
+
+    private static string ComputeNextUpHash(params ScrobNextUpShow[] nextUp)
+    {
+        return ScrobTvSourceFingerprintBuilder.Build(
+            new ScrobWatchlistRead(42, Now, 0, []),
+            historyTotalCount: 0,
+            newestCompletedEvent: null,
+            nextUp).NextUpIdentityHash;
     }
 }

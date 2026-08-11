@@ -38,7 +38,7 @@ public static class ScrobTvSourceFingerprintBuilder
             ComputeWatchlistMembershipHash(watchlist.Shows),
             historyTotalCount,
             newestCompletedEvent,
-            HashNextUp(nextUp));
+            ComputeNextUpIdentityHash(nextUp));
     }
 
     internal static string ComputeWatchlistMembershipHash(
@@ -50,7 +50,7 @@ public static class ScrobTvSourceFingerprintBuilder
         return HashCanonicalRows(canonicalRows);
     }
 
-    private static string HashNextUp(IReadOnlyList<ScrobNextUpShow> shows)
+    internal static string ComputeNextUpIdentityHash(IReadOnlyList<ScrobNextUpShow> shows)
     {
         IEnumerable<string> canonicalRows = shows
             .OrderBy(show => show.TmdbId)

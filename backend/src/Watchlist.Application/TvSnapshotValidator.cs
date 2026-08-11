@@ -178,15 +178,24 @@ public sealed class TvSnapshotValidator
             return;
         }
 
+        if (!string.Equals(draft.SchemaVersion, "2", StringComparison.Ordinal)
+            || draft.ActivityBefore is null
+            || draft.ActivityAfter is null
+            || draft.WatchlistPageCount is null
+            || draft.ProgressPageCount is null)
+        {
+            throw Rejected("tv_generation_legacy_evidence_invalid");
+        }
+
         ValidateGenerationEnvelope(
             draft.GenerationId,
             draft.Kind,
             draft.StartedAt,
             draft.CompletedAt,
             draft.ActivityAfter,
-            draft.WatchlistPageCount,
+            draft.WatchlistPageCount.Value,
             draft.WatchlistItemCount,
-            draft.ProgressPageCount,
+            draft.ProgressPageCount.Value,
             draft.ProgressItemCount,
             draft.RequestContractVersion,
             draft.RequestFilters,
@@ -227,15 +236,23 @@ public sealed class TvSnapshotValidator
             return;
         }
 
+        if (!string.Equals(manifest.SchemaVersion, "2", StringComparison.Ordinal)
+            || manifest.ActivityCursor is null
+            || manifest.WatchlistPageCount is null
+            || manifest.ProgressPageCount is null)
+        {
+            throw Rejected("tv_generation_legacy_evidence_invalid");
+        }
+
         ValidateGenerationEnvelope(
             manifest.GenerationId,
             manifest.Kind,
             manifest.StartedAt,
             manifest.CompletedAt,
             manifest.ActivityCursor,
-            manifest.WatchlistPageCount,
+            manifest.WatchlistPageCount.Value,
             manifest.WatchlistItemCount,
-            manifest.ProgressPageCount,
+            manifest.ProgressPageCount.Value,
             manifest.ProgressItemCount,
             manifest.RequestContractVersion,
             manifest.RequestFilters,
@@ -372,6 +389,14 @@ public sealed class TvSnapshotValidator
 
     private void ValidateV3Draft(TvGenerationDraft draft)
     {
+        if (draft.ActivityBefore is not null
+            || draft.ActivityAfter is not null
+            || draft.WatchlistPageCount is not null
+            || draft.ProgressPageCount is not null)
+        {
+            throw Rejected("tv_generation_scrob_evidence_invalid");
+        }
+
         ValidateV3Envelope(
             draft.GenerationId,
             draft.Kind,
@@ -395,6 +420,18 @@ public sealed class TvSnapshotValidator
                     showsByTmdbId.Values
                         .Where(show => show.SourceMembership!.ScrobWatchlist)
                         .Select(show => new ScrobWatchlistShow(show.TmdbId!.Value))
+                        .ToArray()),
+                StringComparison.Ordinal)
+            || !string.Equals(
+                draft.SourceFingerprintAfter.NextUpIdentityHash,
+                ScrobTvSourceFingerprintBuilder.ComputeNextUpIdentityHash(
+                    showsByTmdbId.Values
+                        .Where(show => show.SourceMembership!.ScrobNextUp)
+                        .Select(show => new ScrobNextUpShow(
+                            show.TmdbId!.Value,
+                            show.NextEpisode!.TmdbEpisodeId!.Value,
+                            show.NextEpisode.SeasonNumber,
+                            show.NextEpisode.EpisodeNumber))
                         .ToArray()),
                 StringComparison.Ordinal))
         {
@@ -423,6 +460,13 @@ public sealed class TvSnapshotValidator
 
     private static void ValidateV3Manifest(TvGenerationManifest manifest)
     {
+        if (manifest.ActivityCursor is not null
+            || manifest.WatchlistPageCount is not null
+            || manifest.ProgressPageCount is not null)
+        {
+            throw Rejected("tv_generation_scrob_evidence_invalid");
+        }
+
         ValidateV3Envelope(
             manifest.GenerationId,
             manifest.Kind,
@@ -525,6 +569,7 @@ public sealed class TvSnapshotValidator
                 || show.SourceMembership is null
                 || string.IsNullOrWhiteSpace(show.SourceStatus)
                 || show.InWatchlist != show.SourceMembership.ScrobWatchlist
+                || show.SourceMembership.ScrobNextUp != (show.NextEpisode is not null)
                 || show.SpecialEpisodeIdentities.Count != 0
                 || !string.Equals(show.GenerationId, draft.GenerationId, StringComparison.Ordinal)
                 || !Enum.IsDefined(show.IdentityStatus)

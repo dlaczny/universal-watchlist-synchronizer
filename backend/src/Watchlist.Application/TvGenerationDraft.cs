@@ -11,11 +11,11 @@ public sealed record TvGenerationDraft(
     TvGenerationKind Kind,
     DateTimeOffset StartedAt,
     DateTimeOffset CompletedAt,
-    TraktActivityCursor ActivityBefore,
-    TraktActivityCursor ActivityAfter,
-    int WatchlistPageCount,
+    TraktActivityCursor? ActivityBefore,
+    TraktActivityCursor? ActivityAfter,
+    int? WatchlistPageCount,
     int WatchlistItemCount,
-    int ProgressPageCount,
+    int? ProgressPageCount,
     int ProgressItemCount,
     string RequestContractVersion,
     IReadOnlyDictionary<string, string> RequestFilters,
@@ -82,17 +82,16 @@ public sealed record TvGenerationDraft(
         ArgumentNullException.ThrowIfNull(sourceFingerprintAfter);
         ArgumentNullException.ThrowIfNull(shows);
         TvSnapshotValidator validator = new();
-        TraktActivityCursor unusedLegacyCursor = new(startedAt, startedAt);
         return new TvGenerationDraft(
             generationId,
             kind,
             startedAt,
             completedAt,
-            unusedLegacyCursor,
-            unusedLegacyCursor,
-            1,
+            null,
+            null,
+            null,
             watchlistItemCount,
-            1,
+            null,
             completedHistoryItemCount,
             TvSnapshotValidator.ScrobRequestContractVersion,
             new ReadOnlyDictionary<string, string>(

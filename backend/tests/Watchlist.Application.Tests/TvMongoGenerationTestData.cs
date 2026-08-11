@@ -200,22 +200,15 @@ internal static class TvMongoGenerationTestData
             completed.AddMinutes(-1),
             completed.AddHours(-3),
             generationId);
-        ScrobTvSourceFingerprint fingerprint = new(
-            42,
-            completed.AddMinutes(-4),
-            1,
-            ScrobTvSourceFingerprintBuilder.Build(
-                new ScrobWatchlistRead(
-                    42,
-                    completed.AddMinutes(-4),
-                    1,
-                    [new ScrobWatchlistShow(tmdbId)]),
-                historyTotalCount: 0,
-                newestCompletedEvent: null,
-                nextUp: []).ListMembershipHash,
-            0,
-            null,
-            new string('b', 64));
+        ScrobTvSourceFingerprint fingerprint = ScrobTvSourceFingerprintBuilder.Build(
+            new ScrobWatchlistRead(
+                42,
+                completed.AddMinutes(-4),
+                1,
+                [new ScrobWatchlistShow(tmdbId)]),
+            historyTotalCount: 0,
+            newestCompletedEvent: null,
+            nextUp: []);
         return TvGenerationDraft.CreateV3(
             generationId,
             TvGenerationKind.ScheduledFull,

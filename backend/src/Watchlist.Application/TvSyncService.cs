@@ -133,10 +133,9 @@ public sealed class TvSyncService(
             nextUpByTmdbId.TryGetValue(tmdbId, out ScrobNextUpShow? sourceNextUp);
             bool presentInCurrentCatalog = membershipByTmdbId.ContainsKey(tmdbId)
                 || historyByTmdbId.ContainsKey(tmdbId);
-            IReadOnlyList<ScrobCompletedEpisode> effectiveHistory = !presentInCurrentCatalog
-                && previous is not null
-                    ? BuildPreservedHistory(previous, tmdbId)
-                    : history ?? [];
+            IReadOnlyList<ScrobCompletedEpisode> effectiveHistory = previous is null
+                ? history ?? []
+                : MergeCompletedHistory(previous, tmdbId, history ?? []);
             ShowAssemblyV3 assembly = AssembleV3(
                 tmdbId,
                 enrichment,
@@ -450,21 +449,39 @@ public sealed class TvSyncService(
         return result;
     }
 
-    private static IReadOnlyList<ScrobCompletedEpisode> BuildPreservedHistory(
+    private static IReadOnlyList<ScrobCompletedEpisode> MergeCompletedHistory(
         TvShow previous,
-        int tmdbId)
+        int tmdbId,
+        IReadOnlyList<ScrobCompletedEpisode> current)
     {
-        return previous.Seasons
+        Dictionary<(int SeasonNumber, int EpisodeNumber), DateTimeOffset?> merged = previous.Seasons
             .Where(season => season.SeasonNumber > 0)
             .SelectMany(season => season.Episodes)
             .Where(episode => episode.Watched)
-            .OrderBy(episode => episode.SeasonNumber)
-            .ThenBy(episode => episode.EpisodeNumber)
-            .Select(episode => new ScrobCompletedEpisode(
-                tmdbId,
+            .ToDictionary(
+                episode => (episode.SeasonNumber, episode.EpisodeNumber),
+                episode => episode.WatchedAt);
+        foreach (ScrobCompletedEpisode episode in current)
+        {
+            (int SeasonNumber, int EpisodeNumber) identity = (
                 episode.SeasonNumber,
-                episode.EpisodeNumber,
-                episode.WatchedAt))
+                episode.EpisodeNumber);
+            if (!merged.TryGetValue(identity, out DateTimeOffset? existing)
+                || episode.WatchedAt is DateTimeOffset candidate
+                    && (existing is null || candidate > existing.Value))
+            {
+                merged[identity] = episode.WatchedAt;
+            }
+        }
+
+        return merged
+            .OrderBy(item => item.Key.SeasonNumber)
+            .ThenBy(item => item.Key.EpisodeNumber)
+            .Select(item => new ScrobCompletedEpisode(
+                tmdbId,
+                item.Key.SeasonNumber,
+                item.Key.EpisodeNumber,
+                item.Value))
             .ToArray();
     }
 
