@@ -6,6 +6,8 @@ namespace Watchlist.Application.Tests;
 public sealed class ScrobTvSourceCollectorTests
 {
     private const int ListId = 42;
+    private static readonly DateTimeOffset FingerprintWatchedAt =
+        new(2026, 8, 5, 19, 0, 0, TimeSpan.Zero);
 
     [Fact]
     public async Task CollectAsync_ReadsEveryHistoryPageAndReturnsCoherentSnapshot()
@@ -62,9 +64,9 @@ public sealed class ScrobTvSourceCollectorTests
         StubScrobTvClient client = OnePageClient(
             history:
             [
-                HistoryEvent(1, 700, 1, 2, null),
+                HistoryEvent(3, 700, 1, 2, later),
                 HistoryEvent(2, 700, 1, 2, earlier),
-                HistoryEvent(3, 700, 1, 2, later)
+                HistoryEvent(1, 700, 1, 2, null)
             ]);
         ScrobTvSourceCollector collector = new(client);
 
@@ -77,22 +79,17 @@ public sealed class ScrobTvSourceCollectorTests
     }
 
     [Fact]
-    public async Task CollectAsync_OnlyUnknownDuplicateTimestamps_RemainsUnknown()
+    public void FingerprintBuilder_NonemptyHistoryWithoutNewestTimestamp_Rejects()
     {
-        StubScrobTvClient client = OnePageClient(
-            history:
+        Action action = () => ScrobTvSourceFingerprintBuilder.Build(
+            WatchlistRead([]),
             [
                 HistoryEvent(1, 700, 1, 2, null),
                 HistoryEvent(2, 700, 1, 2, null)
-            ]);
-        ScrobTvSourceCollector collector = new(client);
+            ],
+            []);
 
-        ScrobTvSourceSnapshot snapshot = await collector.CollectAsync(
-            ListId,
-            CancellationToken.None);
-
-        snapshot.CompletedEpisodes.Should().Equal(
-            new ScrobCompletedEpisode(700, 1, 2, null));
+        action.Should().Throw<ArgumentException>();
     }
 
     [Fact]
@@ -120,7 +117,7 @@ public sealed class ScrobTvSourceCollectorTests
     public async Task CollectAsync_UnstartedNextUpRow_IsExcludedWithoutRejectingGeneration()
     {
         StubScrobTvClient client = OnePageClient(
-            history: [HistoryEvent(1, 700, 1, 1, null)],
+            history: [HistoryEvent(1, 700, 1, 1, FingerprintWatchedAt)],
             nextUp:
             [
                 new ScrobNextUpShow(700, 9001, 1, 2),
@@ -162,7 +159,7 @@ public sealed class ScrobTvSourceCollectorTests
                     100,
                     1,
                     1,
-                    [HistoryEvent(1, 700, 1, 1, null)])
+                    [HistoryEvent(1, 700, 1, 1, FingerprintWatchedAt)])
             ],
             nextUp: []);
         ScrobTvSourceCollector collector = new(client);
@@ -192,7 +189,7 @@ public sealed class ScrobTvSourceCollectorTests
                     100,
                     1,
                     1,
-                    [HistoryEvent(1, 700, 1, 1, null)])
+                    [HistoryEvent(1, 700, 1, 1, FingerprintWatchedAt)])
             ],
             nextUp: []);
         ScrobTvSourceCollector collector = new(client);
@@ -209,7 +206,12 @@ public sealed class ScrobTvSourceCollectorTests
     {
         ScrobCompletedHistoryEvent[] firstPageItems = Enumerable
             .Range(1, 100)
-            .Select(sourceEventId => HistoryEvent(sourceEventId, 700, 1, 1, null))
+            .Select(sourceEventId => HistoryEvent(
+                sourceEventId,
+                700,
+                1,
+                1,
+                FingerprintWatchedAt))
             .ToArray();
         StubScrobTvClient client = new(
             fingerprints: null,
@@ -242,7 +244,12 @@ public sealed class ScrobTvSourceCollectorTests
     {
         ScrobCompletedHistoryEvent[] firstPageItems = Enumerable
             .Range(1, 100)
-            .Select(sourceEventId => HistoryEvent(sourceEventId, 700, 1, 1, null))
+            .Select(sourceEventId => HistoryEvent(
+                sourceEventId,
+                700,
+                1,
+                1,
+                FingerprintWatchedAt))
             .ToArray();
         StubScrobTvClient client = new(
             fingerprints: null,
@@ -284,7 +291,7 @@ public sealed class ScrobTvSourceCollectorTests
                     100,
                     1,
                     1,
-                    [HistoryEvent(1, 700, 1, 1, null)])
+                    [HistoryEvent(1, 700, 1, 1, FingerprintWatchedAt)])
             ],
             nextUp: [new ScrobNextUpShow(700, 9001, 1, 2)]);
         ScrobTvSourceCollector collector = new(client);
@@ -305,7 +312,8 @@ public sealed class ScrobTvSourceCollectorTests
         {
             UpdatedAt = outerWatchlist.UpdatedAt.AddMinutes(1)
         };
-        ScrobCompletedHistoryEvent[] history = [HistoryEvent(1, 700, 1, 1, null)];
+        ScrobCompletedHistoryEvent[] history =
+            [HistoryEvent(1, 700, 1, 1, FingerprintWatchedAt)];
         ScrobTvSourceFingerprint outerFingerprint =
             ScrobTvSourceFingerprintBuilder.Build(outerWatchlist, history, []);
         StubScrobTvClient client = new(
@@ -328,9 +336,9 @@ public sealed class ScrobTvSourceCollectorTests
     {
         ScrobWatchlistRead watchlist = WatchlistRead([new ScrobWatchlistShow(700)]);
         ScrobCompletedHistoryEvent[] outerHistory =
-            [HistoryEvent(1, 700, 1, 1, null)];
+            [HistoryEvent(1, 700, 1, 1, FingerprintWatchedAt)];
         ScrobCompletedHistoryEvent[] middleHistory =
-            [HistoryEvent(2, 700, 1, 1, null)];
+            [HistoryEvent(2, 700, 1, 1, FingerprintWatchedAt)];
         ScrobTvSourceFingerprint outerFingerprint =
             ScrobTvSourceFingerprintBuilder.Build(watchlist, outerHistory, []);
         StubScrobTvClient client = new(
@@ -352,7 +360,8 @@ public sealed class ScrobTvSourceCollectorTests
     public async Task CollectAsync_AbaNextUp_RejectsMiddlePayload()
     {
         ScrobWatchlistRead watchlist = WatchlistRead([new ScrobWatchlistShow(700)]);
-        ScrobCompletedHistoryEvent[] history = [HistoryEvent(1, 700, 1, 1, null)];
+        ScrobCompletedHistoryEvent[] history =
+            [HistoryEvent(1, 700, 1, 1, FingerprintWatchedAt)];
         ScrobNextUpShow[] outerNextUp = [new ScrobNextUpShow(700, 9001, 1, 2)];
         ScrobNextUpShow[] middleNextUp = [new ScrobNextUpShow(700, 9002, 1, 3)];
         ScrobTvSourceFingerprint outerFingerprint =
@@ -410,7 +419,7 @@ public sealed class ScrobTvSourceCollectorTests
             1,
             new string(character, 64),
             1,
-            HistoryEvent(1, 700, 1, 1, null),
+            HistoryEvent(1, 700, 1, 1, FingerprintWatchedAt),
             new string(character, 64));
     }
 

@@ -542,6 +542,12 @@ public sealed class TvSnapshotValidator
             || sourceFingerprintBefore is null
             || sourceFingerprintAfter is null
             || sourceFingerprintBefore != sourceFingerprintAfter
+            || !ScrobTvSourceEvidencePolicy.IsValidAt(
+                sourceFingerprintBefore,
+                completedAt)
+            || !ScrobTvSourceEvidencePolicy.IsValidAt(
+                sourceFingerprintAfter,
+                completedAt)
             || watchlistItemCount > sourceFingerprintAfter.ListItemCount
             || completedHistoryItemCount != sourceFingerprintAfter.HistoryTotalCount
             || nextUpItemCount < 0
@@ -1292,9 +1298,13 @@ public sealed class TvSnapshotValidator
         bool availabilityShapeValid = availability.State switch
         {
             TvProviderState.Available => availability.FetchedAt is not null
-                && availability.Offers.Count > 0,
+                && availability.Offers.Any(offer =>
+                    offer is not null
+                    && IsStreamingProviderCategory(offer.Category)),
             TvProviderState.ConfirmedUnavailable => availability.FetchedAt is not null
-                && availability.Offers.Count == 0,
+                && availability.Offers.All(offer =>
+                    offer is not null
+                    && offer.Category is TvProviderCategory.Rent or TvProviderCategory.Buy),
             TvProviderState.Unknown => availability.Offers.Count == 0,
             TvProviderState.Stale => availability.FetchedAt is not null,
             _ => false
@@ -1322,6 +1332,13 @@ public sealed class TvSnapshotValidator
                 throw Rejected("tv_snapshot_provider_offer_invalid");
             }
         }
+    }
+
+    private static bool IsStreamingProviderCategory(TvProviderCategory category)
+    {
+        return category is TvProviderCategory.Flatrate
+            or TvProviderCategory.Free
+            or TvProviderCategory.Ads;
     }
 
     private static void ValidateNullableIdentity(

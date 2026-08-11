@@ -13,6 +13,137 @@ public sealed class TvSchemaV3PersistenceTests
         new(2026, 8, 5, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public void ScrobFingerprintConstruction_DefaultOrInconsistentEvidence_Rejects()
+    {
+        string hash = new('0', 64);
+        ScrobCompletedHistoryEvent validNewest = new(1, 123, 1, 1, Now.AddMinutes(-1));
+        ScrobCompletedHistoryEvent missingTimestamp = new(1, 123, 1, 1, null);
+
+        Action defaultListTimestamp = () => _ = new ScrobTvSourceFingerprint(
+            42, default, 0, hash, 0, null, hash);
+        Action emptyHistoryWithNewest = () => _ = new ScrobTvSourceFingerprint(
+            42, Now, 0, hash, 0, validNewest, hash);
+        Action nonemptyHistoryWithoutNewest = () => _ = new ScrobTvSourceFingerprint(
+            42, Now, 0, hash, 1, null, hash);
+        Action nonemptyHistoryWithoutNewestTimestamp = () => _ =
+            new ScrobTvSourceFingerprint(
+                42, Now, 0, hash, 1, missingTimestamp, hash);
+
+        defaultListTimestamp.Should().Throw<ArgumentException>();
+        emptyHistoryWithNewest.Should().Throw<ArgumentException>();
+        nonemptyHistoryWithoutNewest.Should().Throw<ArgumentException>();
+        nonemptyHistoryWithoutNewestTimestamp.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void Validate_V3Evidence_AllowsFiveMinuteSkewAndRejectsAnythingLater()
+    {
+        TvGenerationDraft source = TvMongoGenerationTestData.CreateV3Draft(
+            "generation-v3-evidence-skew",
+            123,
+            "Synthetic",
+            Now);
+        ScrobTvSourceFingerprint boundary = source.SourceFingerprintAfter! with
+        {
+            ListUpdatedAt = source.CompletedAt.AddMinutes(5)
+        };
+        TvGenerationDraft accepted = source with
+        {
+            SourceFingerprintBefore = boundary,
+            SourceFingerprintAfter = boundary
+        };
+        ScrobTvSourceFingerprint tooLate = boundary with
+        {
+            ListUpdatedAt = boundary.ListUpdatedAt.AddTicks(1)
+        };
+        TvGenerationDraft rejected = source with
+        {
+            SourceFingerprintBefore = tooLate,
+            SourceFingerprintAfter = tooLate
+        };
+
+        new TvSnapshotValidator().Invoking(value => value.Validate(accepted))
+            .Should().NotThrow();
+        new TvSnapshotValidator().Invoking(value => value.Validate(rejected))
+            .Should().Throw<TvSourceSnapshotRejectedException>()
+            .WithMessage("tv_generation_scrob_evidence_invalid");
+    }
+
+    [Theory]
+    [InlineData("missing_list_timestamp")]
+    [InlineData("default_list_timestamp")]
+    [InlineData("future_list_timestamp")]
+    [InlineData("nonempty_history_without_newest")]
+    [InlineData("empty_history_with_newest")]
+    [InlineData("nonempty_history_without_newest_timestamp")]
+    [InlineData("future_newest_timestamp")]
+    public void PersistedV3Manifest_TamperedScrobEvidence_FailsClosed(string tampering)
+    {
+        TvGenerationDraft draft = TvMongoGenerationTestData.CreateV3Draft(
+            "generation-v3-tampered-evidence",
+            123,
+            "Synthetic",
+            Now);
+        TvGenerationManifest manifest = TvMongoGenerationTestData.CreateManifest(draft);
+        BsonDocument bson = MongoTvSyncManifestDocument.FromDomain(manifest, showCount: 1)
+            .ToBsonDocument();
+        foreach (string field in new[] { "sourceFingerprintBefore", "sourceFingerprintAfter" })
+        {
+            BsonDocument fingerprint = bson[field].AsBsonDocument;
+            switch (tampering)
+            {
+                case "missing_list_timestamp":
+                    fingerprint.Remove("listUpdatedAt");
+                    break;
+                case "default_list_timestamp":
+                    fingerprint["listUpdatedAt"] = EncodeDateTimeOffset(default);
+                    break;
+                case "future_list_timestamp":
+                    fingerprint["listUpdatedAt"] = EncodeDateTimeOffset(
+                        manifest.CompletedAt.AddMinutes(5).AddTicks(1));
+                    break;
+                case "nonempty_history_without_newest":
+                    fingerprint["historyTotalCount"] = 1;
+                    fingerprint.Remove("newestCompletedEvent");
+                    break;
+                case "empty_history_with_newest":
+                    fingerprint["newestCompletedEvent"] = EncodeHistoryEvent(
+                        Now.AddMinutes(-1));
+                    break;
+                case "nonempty_history_without_newest_timestamp":
+                    fingerprint["historyTotalCount"] = 1;
+                    fingerprint["newestCompletedEvent"] = EncodeHistoryEvent(null);
+                    break;
+                case "future_newest_timestamp":
+                    fingerprint["historyTotalCount"] = 1;
+                    fingerprint["newestCompletedEvent"] = EncodeHistoryEvent(
+                        manifest.CompletedAt.AddMinutes(5).AddTicks(1));
+                    break;
+                default:
+                    throw new InvalidOperationException();
+            }
+        }
+
+        Action action = () =>
+        {
+            MongoTvSyncManifestDocument persisted =
+                BsonSerializer.Deserialize<MongoTvSyncManifestDocument>(bson);
+            TvGenerationManifest restored = persisted.ToDomain();
+            new TvSnapshotValidator().Validate(restored);
+        };
+
+        if (tampering.StartsWith("future_", StringComparison.Ordinal))
+        {
+            action.Should().Throw<TvSourceSnapshotRejectedException>()
+                .WithMessage("tv_generation_scrob_evidence_invalid");
+        }
+        else
+        {
+            action.Should().Throw<ArgumentException>();
+        }
+    }
+
+    [Fact]
     public void V3GenerationContracts_ExposeExplicitFilteredNextUpIdentityHash()
     {
         typeof(TvGenerationDraft).GetProperty("FilteredNextUpIdentityHash")
@@ -336,6 +467,60 @@ public sealed class TvSchemaV3PersistenceTests
             .WithMessage("tv_generation_scrob_evidence_invalid");
     }
 
+    [Theory]
+    [InlineData(TvProviderCategory.Flatrate)]
+    [InlineData(TvProviderCategory.Free)]
+    [InlineData(TvProviderCategory.Ads)]
+    public void Validate_V3ConfirmedUnavailableWithStreamingOffer_Rejects(
+        TvProviderCategory category)
+    {
+        TvGenerationDraft source = TvMongoGenerationTestData.CreateV3Draft(
+            "generation-v3-provider-streaming",
+            123,
+            "Synthetic",
+            Now);
+        TvProviderAvailability invalid = new(
+            TvProviderState.ConfirmedUnavailable,
+            "PL",
+            Now.AddMinutes(-1),
+            null,
+            [new TvProviderOffer(119, "Owned streaming", category, null)]);
+        TvGenerationDraft draft = source with
+        {
+            Shows = [source.Shows[0] with { Availability = invalid }]
+        };
+
+        Action action = () => new TvSnapshotValidator().Validate(draft);
+
+        action.Should().Throw<TvSourceSnapshotRejectedException>()
+            .WithMessage("tv_snapshot_provider_invalid");
+    }
+
+    [Fact]
+    public void Validate_V3ConfirmedUnavailableWithInvalidTransactionalOffer_Rejects()
+    {
+        TvGenerationDraft source = TvMongoGenerationTestData.CreateV3Draft(
+            "generation-v3-provider-invalid",
+            123,
+            "Synthetic",
+            Now);
+        TvProviderAvailability invalid = new(
+            TvProviderState.ConfirmedUnavailable,
+            "PL",
+            Now.AddMinutes(-1),
+            null,
+            [new TvProviderOffer(0, "Invalid", TvProviderCategory.Rent, null)]);
+        TvGenerationDraft draft = source with
+        {
+            Shows = [source.Shows[0] with { Availability = invalid }]
+        };
+
+        Action action = () => new TvSnapshotValidator().Validate(draft);
+
+        action.Should().Throw<TvSourceSnapshotRejectedException>()
+            .WithMessage("tv_snapshot_provider_offer_invalid");
+    }
+
     [Fact]
     public void ToDomain_V3ManifestWithPersistedLegacyActivityEvidence_Rejects()
     {
@@ -528,6 +713,26 @@ public sealed class TvSchemaV3PersistenceTests
             historyTotalCount: 0,
             newestCompletedEvent: null,
             nextUp: []).ListMembershipHash;
+    }
+
+    private static BsonValue EncodeDateTimeOffset(DateTimeOffset value)
+    {
+        return new MongoScrobTvSourceFingerprintDocument
+        {
+            ListUpdatedAt = value
+        }.ToBsonDocument()["listUpdatedAt"];
+    }
+
+    private static BsonDocument EncodeHistoryEvent(DateTimeOffset? watchedAt)
+    {
+        return new MongoScrobCompletedHistoryEventDocument
+        {
+            SourceEventId = 1,
+            TmdbId = 123,
+            SeasonNumber = 1,
+            EpisodeNumber = 1,
+            WatchedAt = watchedAt
+        }.ToBsonDocument();
     }
 
     private static string ComputeNextUpHash(params ScrobNextUpShow[] nextUp)

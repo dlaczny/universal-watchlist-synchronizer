@@ -8,6 +8,68 @@ public sealed class MongoTvIndexHostedService(
     IMongoDatabase database,
     IOptions<MongoDbOptions> options) : IHostedService
 {
+    public const string LegacyGenerationIdentityIndexName =
+        "ux_tv_shows_generation_identity";
+
+    public static IReadOnlyList<CreateIndexModel<MongoTvShowDocument>>
+        CreateShowIndexModels()
+    {
+        IndexKeysDefinitionBuilder<MongoTvShowDocument> keys =
+            Builders<MongoTvShowDocument>.IndexKeys;
+        FilterDefinitionBuilder<MongoTvShowDocument> filters =
+            Builders<MongoTvShowDocument>.Filter;
+        return
+        [
+            new CreateIndexModel<MongoTvShowDocument>(
+                keys
+                    .Ascending(document => document.DocumentKind)
+                    .Ascending(document => document.GenerationId)
+                    .Ascending(document => document.TraktId),
+                new CreateIndexOptions<MongoTvShowDocument>
+                {
+                    Name = "ux_tv_shows_generation_trakt_identity_v2",
+                    Unique = true,
+                    PartialFilterExpression = filters.And(
+                        filters.Eq(
+                            document => document.DocumentKind,
+                            MongoTvShowDocument.GenerationDocumentKind),
+                        filters.Gt(document => document.TraktId, 0))
+                }),
+            new CreateIndexModel<MongoTvShowDocument>(
+                keys
+                    .Ascending(document => document.DocumentKind)
+                    .Ascending(document => document.GenerationId)
+                    .Ascending(document => document.TmdbId),
+                new CreateIndexOptions<MongoTvShowDocument>
+                {
+                    Name = "ux_tv_shows_generation_tmdb_identity_v3",
+                    Unique = true,
+                    PartialFilterExpression = filters.And(
+                        filters.Eq(
+                            document => document.DocumentKind,
+                            MongoTvShowDocument.GenerationDocumentKind),
+                        filters.Eq(document => document.SchemaVersion, "3"),
+                        filters.Gt(document => document.TmdbId, 0))
+                }),
+            new CreateIndexModel<MongoTvShowDocument>(
+                keys
+                    .Ascending(document => document.DocumentKind)
+                    .Ascending(document => document.TvdbId),
+                new CreateIndexOptions
+                {
+                    Name = "ix_tv_shows_document_kind_tvdb_id"
+                }),
+            new CreateIndexModel<MongoTvShowDocument>(
+                keys
+                    .Ascending(document => document.DocumentKind)
+                    .Ascending(document => document.TmdbId),
+                new CreateIndexOptions
+                {
+                    Name = "ix_tv_shows_document_kind_tmdb_id"
+                })
+        ];
+    }
+
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         MongoDbOptions configured = options.Value;
@@ -20,43 +82,11 @@ public sealed class MongoTvIndexHostedService(
             database.GetCollection<MongoTvLifecycleEventDocument>(
                 configured.TvLifecycleEventsCollectionName);
 
-        IndexKeysDefinitionBuilder<MongoTvShowDocument> showKeys =
-            Builders<MongoTvShowDocument>.IndexKeys;
-        FilterDefinitionBuilder<MongoTvShowDocument> showFilters =
-            Builders<MongoTvShowDocument>.Filter;
         await shows.Indexes.CreateManyAsync(
-            [
-                new CreateIndexModel<MongoTvShowDocument>(
-                    showKeys
-                        .Ascending(document => document.DocumentKind)
-                        .Ascending(document => document.GenerationId)
-                        .Ascending(document => document.TraktId),
-                    new CreateIndexOptions<MongoTvShowDocument>
-                    {
-                        Name = "ux_tv_shows_generation_identity",
-                        Unique = true,
-                        PartialFilterExpression = showFilters.Eq(
-                            document => document.DocumentKind,
-                            MongoTvShowDocument.GenerationDocumentKind)
-                    }),
-                new CreateIndexModel<MongoTvShowDocument>(
-                    showKeys
-                        .Ascending(document => document.DocumentKind)
-                        .Ascending(document => document.TvdbId),
-                    new CreateIndexOptions
-                    {
-                        Name = "ix_tv_shows_document_kind_tvdb_id"
-                    }),
-                new CreateIndexModel<MongoTvShowDocument>(
-                    showKeys
-                        .Ascending(document => document.DocumentKind)
-                        .Ascending(document => document.TmdbId),
-                    new CreateIndexOptions
-                    {
-                        Name = "ix_tv_shows_document_kind_tmdb_id"
-                    })
-            ],
+            CreateShowIndexModels(),
             cancellationToken);
+        await DropLegacyGenerationIdentityIndexAsync(shows, cancellationToken)
+            .ConfigureAwait(false);
 
         IndexKeysDefinitionBuilder<MongoTvSyncManifestDocument> manifestKeys =
             Builders<MongoTvSyncManifestDocument>.IndexKeys;
@@ -93,5 +123,23 @@ public sealed class MongoTvIndexHostedService(
     public Task StopAsync(CancellationToken cancellationToken)
     {
         return Task.CompletedTask;
+    }
+
+    private static async Task DropLegacyGenerationIdentityIndexAsync(
+        IMongoCollection<MongoTvShowDocument> shows,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await shows.Indexes.DropOneAsync(
+                LegacyGenerationIdentityIndexName,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (MongoCommandException exception) when (
+            exception.Code == 27
+            || string.Equals(exception.CodeName, "IndexNotFound", StringComparison.Ordinal))
+        {
+            // The exact legacy index was already absent or removed by another instance.
+        }
     }
 }

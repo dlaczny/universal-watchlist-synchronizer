@@ -5,11 +5,66 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 using Watchlist.Application;
 using Watchlist.Infrastructure;
 
 namespace Watchlist.Application.Tests;
+
+public sealed class MongoTvIndexDefinitionTests
+{
+    [Fact]
+    public void ShowIndexModels_UseSchemaSpecificPartialUniqueIdentities()
+    {
+        RenderArgs<MongoTvShowDocument> renderArgs = new(
+            BsonSerializer.SerializerRegistry.GetSerializer<MongoTvShowDocument>(),
+            BsonSerializer.SerializerRegistry);
+
+        IReadOnlyDictionary<string, (BsonDocument Keys, BsonDocument? Partial, bool Unique)> indexes =
+            MongoTvIndexHostedService.CreateShowIndexModels()
+                .ToDictionary(
+                    model => model.Options.Name!,
+                    model => (
+                        model.Keys.Render(renderArgs),
+                        model.Options.PartialFilterExpression?.Render(renderArgs),
+                        model.Options.Unique == true),
+                    StringComparer.Ordinal);
+
+        indexes.Keys.Should().BeEquivalentTo(
+            "ux_tv_shows_generation_trakt_identity_v2",
+            "ux_tv_shows_generation_tmdb_identity_v3",
+            "ix_tv_shows_document_kind_tvdb_id",
+            "ix_tv_shows_document_kind_tmdb_id");
+        indexes["ux_tv_shows_generation_trakt_identity_v2"].Should().Be((
+            new BsonDocument
+            {
+                ["documentKind"] = 1,
+                ["generationId"] = 1,
+                ["traktId"] = 1
+            },
+            new BsonDocument
+            {
+                ["documentKind"] = "generation",
+                ["traktId"] = new BsonDocument("$gt", 0)
+            },
+            true));
+        indexes["ux_tv_shows_generation_tmdb_identity_v3"].Should().Be((
+            new BsonDocument
+            {
+                ["documentKind"] = 1,
+                ["generationId"] = 1,
+                ["tmdbId"] = 1
+            },
+            new BsonDocument
+            {
+                ["documentKind"] = "generation",
+                ["schemaVersion"] = "3",
+                ["tmdbId"] = new BsonDocument("$gt", 0)
+            },
+            true));
+    }
+}
 
 public sealed class MongoTvIndexHostedServiceTests : IAsyncLifetime
 {
@@ -46,19 +101,34 @@ public sealed class MongoTvIndexHostedServiceTests : IAsyncLifetime
             ShowsCollection);
         showIndexes.Keys.Should().BeEquivalentTo(
             "_id_",
-            "ux_tv_shows_generation_identity",
+            "ux_tv_shows_generation_trakt_identity_v2",
+            "ux_tv_shows_generation_tmdb_identity_v3",
             "ix_tv_shows_document_kind_tvdb_id",
             "ix_tv_shows_document_kind_tmdb_id");
-        BsonDocument identityIndex = showIndexes["ux_tv_shows_generation_identity"];
-        identityIndex["unique"].AsBoolean.Should().BeTrue();
-        identityIndex["key"].AsBsonDocument.Should().Equal(new BsonDocument
+        BsonDocument traktIdentity =
+            showIndexes["ux_tv_shows_generation_trakt_identity_v2"];
+        traktIdentity["unique"].AsBoolean.Should().BeTrue();
+        traktIdentity["key"].AsBsonDocument.Should().Equal(new BsonDocument
         {
             ["documentKind"] = 1,
             ["generationId"] = 1,
             ["traktId"] = 1
         });
-        identityIndex["partialFilterExpression"]["documentKind"].AsString
+        traktIdentity["partialFilterExpression"]["documentKind"].AsString
             .Should().Be("generation");
+        traktIdentity["partialFilterExpression"]["traktId"]["$gt"].AsInt32
+            .Should().Be(0);
+        BsonDocument tmdbIdentity =
+            showIndexes["ux_tv_shows_generation_tmdb_identity_v3"];
+        tmdbIdentity["unique"].AsBoolean.Should().BeTrue();
+        tmdbIdentity["key"].AsBsonDocument.Should().Equal(new BsonDocument
+        {
+            ["documentKind"] = 1,
+            ["generationId"] = 1,
+            ["tmdbId"] = 1
+        });
+        tmdbIdentity["partialFilterExpression"]["schemaVersion"].AsString
+            .Should().Be("3");
 
         IReadOnlyDictionary<string, BsonDocument> manifestIndexes = await ReadIndexesAsync(
             ManifestsCollection);
@@ -105,13 +175,13 @@ public sealed class MongoTvIndexHostedServiceTests : IAsyncLifetime
         await first.StartAsync(CancellationToken.None);
         await second.StartAsync(CancellationToken.None);
 
-        (await ReadIndexesAsync(ShowsCollection)).Should().HaveCount(4);
+        (await ReadIndexesAsync(ShowsCollection)).Should().HaveCount(5);
         (await ReadIndexesAsync(ManifestsCollection)).Should().HaveCount(2);
         (await ReadIndexesAsync(EventsCollection)).Should().HaveCount(2);
     }
 
     [Fact]
-    public async Task GenerationIdentityIndex_RejectsDuplicateGenerationRowsButAllowsMultipleLegacyRows()
+    public async Task GenerationIdentityIndexes_RejectDuplicatesAndAllowMultipleV3Shows()
     {
         await CreateService().StartAsync(CancellationToken.None);
         IMongoCollection<BsonDocument> shows = database.GetCollection<BsonDocument>(ShowsCollection);
@@ -135,6 +205,33 @@ public sealed class MongoTvIndexHostedServiceTests : IAsyncLifetime
         await shows.InsertManyAsync([
             new BsonDocument
             {
+                ["_id"] = "generation:generation-v3:tmdb:101",
+                ["documentKind"] = "generation",
+                ["generationId"] = "generation-v3",
+                ["schemaVersion"] = "3",
+                ["tmdbId"] = 101
+            },
+            new BsonDocument
+            {
+                ["_id"] = "generation:generation-v3:tmdb:102",
+                ["documentKind"] = "generation",
+                ["generationId"] = "generation-v3",
+                ["schemaVersion"] = "3",
+                ["tmdbId"] = 102
+            }
+        ]);
+        Func<Task> duplicateV3 = () => shows.InsertOneAsync(new BsonDocument
+        {
+            ["_id"] = "generation:generation-v3:tmdb:101-copy",
+            ["documentKind"] = "generation",
+            ["generationId"] = "generation-v3",
+            ["schemaVersion"] = "3",
+            ["tmdbId"] = 101
+        });
+        await duplicateV3.Should().ThrowAsync<MongoWriteException>();
+        await shows.InsertManyAsync([
+            new BsonDocument
+            {
                 ["_id"] = "legacy:first",
                 ["documentKind"] = "legacy",
                 ["generationId"] = BsonNull.Value,
@@ -151,6 +248,36 @@ public sealed class MongoTvIndexHostedServiceTests : IAsyncLifetime
         long legacyCount = await shows.CountDocumentsAsync(
             new BsonDocument("documentKind", "legacy"));
         legacyCount.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task StartAsync_ExistingExactLegacyIdentityIndex_MigratesIdempotently()
+    {
+        IMongoCollection<BsonDocument> shows = database.GetCollection<BsonDocument>(
+            ShowsCollection);
+        await shows.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
+            Builders<BsonDocument>.IndexKeys
+                .Ascending("documentKind")
+                .Ascending("generationId")
+                .Ascending("traktId"),
+            new CreateIndexOptions<BsonDocument>
+            {
+                Name = MongoTvIndexHostedService.LegacyGenerationIdentityIndexName,
+                Unique = true,
+                PartialFilterExpression = Builders<BsonDocument>.Filter.Eq(
+                    "documentKind",
+                    "generation")
+            }));
+
+        await CreateService().StartAsync(CancellationToken.None);
+        await CreateService().StartAsync(CancellationToken.None);
+
+        IReadOnlyDictionary<string, BsonDocument> indexes = await ReadIndexesAsync(
+            ShowsCollection);
+        indexes.Should().NotContainKey(
+            MongoTvIndexHostedService.LegacyGenerationIdentityIndexName);
+        indexes.Should().ContainKey("ux_tv_shows_generation_trakt_identity_v2");
+        indexes.Should().ContainKey("ux_tv_shows_generation_tmdb_identity_v3");
     }
 
     [Fact]

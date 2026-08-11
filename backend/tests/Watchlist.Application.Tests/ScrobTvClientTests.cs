@@ -389,7 +389,7 @@ public sealed class ScrobTvClientTests
     }
 
     [Fact]
-    public async Task GetFingerprintAsync_DifferentNullableTimestamp_ChangesHistoryHead()
+    public async Task GetFingerprintAsync_NewestHistoryWithoutTimestamp_FailsClosed()
     {
         Queue<HttpResponseMessage> firstResponses = new(
         [
@@ -418,14 +418,16 @@ public sealed class ScrobTvClientTests
         ScrobTvClient secondClient = CreateClient(new TrackingScrobHttpClientFactory(
             new RecordingScrobHandler(_ => secondResponses.Dequeue())));
 
-        ScrobTvSourceFingerprint first = await firstClient.GetFingerprintAsync(
+        Func<Task> invalid = () => firstClient.GetFingerprintAsync(
             ListId,
             CancellationToken.None);
         ScrobTvSourceFingerprint second = await secondClient.GetFingerprintAsync(
             ListId,
             CancellationToken.None);
 
-        first.Should().NotBe(second);
+        await invalid.Should().ThrowAsync<ScrobSourceMalformedException>();
+        second.NewestCompletedEvent!.WatchedAt.Should()
+            .Be(new DateTimeOffset(2026, 8, 5, 20, 30, 0, TimeSpan.Zero));
     }
 
     [Fact]

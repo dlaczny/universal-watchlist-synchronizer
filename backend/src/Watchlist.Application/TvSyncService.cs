@@ -592,7 +592,10 @@ public sealed class TvSyncService(
                 episode.TmdbEpisodeId == sourceNextUp.TmdbEpisodeId
                 && episode.SeasonNumber == sourceNextUp.SeasonNumber
                 && episode.EpisodeNumber == sourceNextUp.EpisodeNumber);
-            if (nextEpisode is null || nextEpisode.Watched || nextEpisode.AiredAt > now)
+            if (nextEpisode is null
+                || nextEpisode.Watched
+                || nextEpisode.AiredAt is null
+                || nextEpisode.AiredAt > now)
             {
                 throw Rejected("tv_next_up_schedule_mismatch");
             }

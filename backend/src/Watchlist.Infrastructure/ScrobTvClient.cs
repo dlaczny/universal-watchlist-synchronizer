@@ -46,11 +46,18 @@ public sealed class ScrobTvClient(
             configuredOptions,
             cancellationToken).ConfigureAwait(false);
 
-        return ScrobTvSourceFingerprintBuilder.Build(
-            list,
-            history.TotalResults,
-            history.Items.FirstOrDefault(),
-            nextUp);
+        try
+        {
+            return ScrobTvSourceFingerprintBuilder.Build(
+                list,
+                history.TotalResults,
+                history.Items.FirstOrDefault(),
+                nextUp);
+        }
+        catch (ArgumentException)
+        {
+            throw new ScrobSourceMalformedException();
+        }
     }
 
     public async Task<ScrobWatchlistRead> GetWatchlistAsync(

@@ -16,7 +16,8 @@ public sealed record ScrobTvSourceFingerprint(
         ? ListId
         : throw new ArgumentOutOfRangeException(nameof(ListId));
 
-    public DateTimeOffset ListUpdatedAt { get; init; } = ListUpdatedAt.ToUniversalTime();
+    public DateTimeOffset ListUpdatedAt { get; init; } =
+        ScrobTvSourceEvidencePolicy.NormalizeListUpdatedAt(ListUpdatedAt);
 
     public int ListItemCount { get; init; } = ListItemCount >= 0
         ? ListItemCount
@@ -29,6 +30,11 @@ public sealed record ScrobTvSourceFingerprint(
     public int HistoryTotalCount { get; init; } = HistoryTotalCount >= 0
         ? HistoryTotalCount
         : throw new ArgumentOutOfRangeException(nameof(HistoryTotalCount));
+
+    public ScrobCompletedHistoryEvent? NewestCompletedEvent { get; init; } =
+        ScrobTvSourceEvidencePolicy.ValidateNewestCompletedEvent(
+            HistoryTotalCount,
+            NewestCompletedEvent);
 
     public string NextUpIdentityHash { get; init; } = NormalizeHash(
         NextUpIdentityHash,

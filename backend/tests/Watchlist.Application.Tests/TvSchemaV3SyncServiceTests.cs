@@ -106,6 +106,94 @@ public sealed class TvSchemaV3SyncServiceTests
     }
 
     [Fact]
+    public async Task SyncAsync_NextUpEpisodeWithUnknownTmdbAirDate_DoesNotStageOrPublish()
+    {
+        ScrobNextUpShow nextUp = new(123, 12_301, 1, 1);
+        ScrobTvSourceFingerprint fingerprint = new(
+            42,
+            Now.AddMinutes(-5),
+            0,
+            ComputeWatchlistHash(),
+            0,
+            null,
+            ComputeNextUpHash(nextUp));
+        TmdbTvEnrichmentResult enrichment = CreateEnrichment(123, 1) with
+        {
+            Seasons =
+            [
+                new TmdbTvSeasonDto(
+                    1231,
+                    1,
+                    [new TmdbTvEpisodeDto(12_301, 1, 1, null, null)])
+            ]
+        };
+        FakeRepository repository = new();
+        TvSyncService service = TvSyncService.CreateScrob(
+            new FakeCollector(new ScrobTvSourceSnapshot(
+                fingerprint,
+                [],
+                [],
+                [nextUp])),
+            listId: 42,
+            new FakeEnrichmentService(enrichment),
+            repository,
+            new FakeRetentionService(),
+            new TraktOperationCoordinator(),
+            new FixedTimeProvider(Now));
+
+        Func<Task> act = () => service.SyncAsync(
+            TvGenerationKind.ScheduledFull,
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<TvSourceSnapshotRejectedException>()
+            .WithMessage("tv_next_up_schedule_mismatch");
+        repository.Operations.Should().BeEmpty();
+        repository.Published.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SyncAsync_ConfirmedUnavailableWithOwnedRentAndBuy_PublishesV3()
+    {
+        TvProviderAvailability transactional = new(
+            TvProviderState.ConfirmedUnavailable,
+            "PL",
+            Now.AddMinutes(-1),
+            "https://www.themoviedb.org/tv/123/watch",
+            [
+                new TvProviderOffer(119, "Owned rent", TvProviderCategory.Rent, null),
+                new TvProviderOffer(119, "Owned buy", TvProviderCategory.Buy, null)
+            ]);
+        TmdbTvEnrichmentResult enrichment = CreateEnrichment(scheduleComplete: true) with
+        {
+            Availability = transactional,
+            SeasonAvailability = new Dictionary<int, TvProviderAvailability>
+            {
+                [1] = transactional
+            }
+        };
+        FakeRepository repository = new();
+        TvSyncService service = TvSyncService.CreateScrob(
+            new FakeCollector(new ScrobTvSourceSnapshot(
+                Fingerprint(),
+                [new ScrobWatchlistShow(123)],
+                [],
+                [])),
+            listId: 42,
+            new FakeEnrichmentService(enrichment),
+            repository,
+            new FakeRetentionService(),
+            new TraktOperationCoordinator(),
+            new FixedTimeProvider(Now));
+
+        await service.SyncAsync(TvGenerationKind.ScheduledFull, CancellationToken.None);
+
+        TvShow published = repository.Published!.Shows.Should().ContainSingle().Subject;
+        published.Availability.Should().Be(transactional);
+        published.Seasons.Should().ContainSingle().Which.Availability.Should()
+            .Be(transactional);
+    }
+
+    [Fact]
     public async Task SyncAsync_PublicationFailure_PreservesPriorPublishedPointer()
     {
         FakeCollector collector = new(new ScrobTvSourceSnapshot(
@@ -330,6 +418,58 @@ public sealed class TvSchemaV3SyncServiceTests
         retained.CompletedEpisodes.Should().Be(1);
         retained.LastWatchedEpisode!.Watched.Should().BeTrue();
         retained.LastWatchedEpisode.WatchedAt.Should().Be(Now.AddDays(-1));
+    }
+
+    [Fact]
+    public async Task SyncAsync_SecondScheduledAbsenceWithScheduleGrowth_PublishesSourceRemoved()
+    {
+        FakeCollector collector = new(new ScrobTvSourceSnapshot(
+            Fingerprint(),
+            [new ScrobWatchlistShow(123)],
+            [],
+            []));
+        int enrichmentCall = 0;
+        FakeRepository repository = new();
+        TvSyncService service = TvSyncService.CreateScrob(
+            collector,
+            listId: 42,
+            new PerShowEnrichmentService(tmdbId => CreateEnrichment(
+                tmdbId,
+                ++enrichmentCall == 3 ? 2 : 1)),
+            repository,
+            new FakeRetentionService(),
+            new TraktOperationCoordinator(),
+            new FixedTimeProvider(Now));
+        await service.SyncAsync(TvGenerationKind.ScheduledFull, CancellationToken.None);
+        collector.Snapshot = new ScrobTvSourceSnapshot(
+            new ScrobTvSourceFingerprint(
+                42,
+                Now.AddMinutes(-4),
+                0,
+                ComputeWatchlistHash(),
+                0,
+                null,
+                ComputeNextUpHash()),
+            [],
+            [],
+            []);
+        await service.SyncAsync(TvGenerationKind.ScheduledFull, CancellationToken.None);
+        collector.Snapshot = collector.Snapshot with
+        {
+            Fingerprint = collector.Snapshot.Fingerprint with
+            {
+                ListUpdatedAt = Now.AddMinutes(-3)
+            }
+        };
+
+        await service.SyncAsync(TvGenerationKind.ScheduledFull, CancellationToken.None);
+
+        TvShow removed = repository.Published!.Shows.Should().ContainSingle().Subject;
+        removed.LifecycleState.Should().Be(TvLifecycleState.SourceRemoved);
+        removed.AiredEpisodes.Should().Be(2);
+        removed.MissingScheduledConfirmations.Should().Be(2);
+        repository.Staged!.LifecycleEvents.Should().ContainSingle()
+            .Which.EventType.Should().Be("source_removed");
     }
 
     [Fact]
