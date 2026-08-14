@@ -244,10 +244,13 @@ class WatchlistAppClient:
         mapped_shows = tuple(self._map_tv_show(show, generated_at) for show in shows)
         tmdb_ids = [show.tmdb_id for show in mapped_shows]
         tvdb_ids = [show.tvdb_id for show in mapped_shows if show.tvdb_id is not None]
+        imdb_ids = [show.imdb_id for show in mapped_shows if show.imdb_id is not None]
         if len(tmdb_ids) != len(set(tmdb_ids)):
             raise WatchlistAppError("watchlist-app TV sync snapshot has duplicate TMDB ID")
         if len(tvdb_ids) != len(set(tvdb_ids)):
             raise WatchlistAppError("watchlist-app TV sync snapshot has duplicate TVDB ID")
+        if len(imdb_ids) != len(set(imdb_ids)):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has duplicate IMDb ID")
         episodes = [
             episode
             for show in mapped_shows
@@ -435,6 +438,11 @@ class WatchlistAppClient:
             for season in seasons
             for episode in season.episodes
         }
+        episode_contracts = {
+            (episode["seasonNumber"], episode["episodeNumber"]): episode
+            for season in raw_seasons
+            for episode in season["episodes"]
+        }
         if len(positions) != sum(len(season.episodes) for season in seasons):
             raise WatchlistAppError("watchlist-app TV sync snapshot has duplicate episode position")
         show_episode_tmdb_ids = [
@@ -464,9 +472,11 @@ class WatchlistAppClient:
             raise WatchlistAppError("watchlist-app TV sync snapshot has invalid aggregate availability")
 
         last_watched = cls._map_tv_episode_reference(
-            item["lastWatchedEpisode"], generated_at, positions
+            item["lastWatchedEpisode"], generated_at, positions, episode_contracts
         )
-        next_episode = cls._map_tv_episode_reference(item["nextEpisode"], generated_at, positions)
+        next_episode = cls._map_tv_episode_reference(
+            item["nextEpisode"], generated_at, positions, episode_contracts
+        )
         if membership["scrobNextUp"] != (next_episode is not None):
             raise WatchlistAppError("watchlist-app TV sync snapshot has invalid sourceMembership")
         if last_watched is not None and not last_watched.watched:
@@ -656,6 +666,7 @@ class WatchlistAppClient:
         item: Any,
         generated_at: datetime,
         positions: dict[tuple[int, int], TvEpisode],
+        episode_contracts: dict[tuple[int, int], dict[str, Any]],
     ) -> TvEpisode | None:
         if item is None:
             return None
@@ -666,7 +677,11 @@ class WatchlistAppClient:
         if not isinstance(season_number, int) or not isinstance(episode_number, int):
             raise WatchlistAppError("watchlist-app TV sync snapshot has invalid episode position coverage")
         mapped = cls._map_tv_episode(item, season_number, generated_at)
-        if positions.get((season_number, episode_number)) != mapped:
+        position = (season_number, episode_number)
+        if (
+            positions.get(position) != mapped
+            or episode_contracts.get(position) != item
+        ):
             raise WatchlistAppError("watchlist-app TV sync snapshot has invalid episode position coverage")
         return mapped
 
@@ -765,8 +780,8 @@ class WatchlistAppClient:
         return (
             isinstance(value, str)
             and value.startswith("tt")
-            and value[2:].isdigit()
-            and int(value[2:]) > 0
+            and len(value) > 2
+            and all("0" <= character <= "9" for character in value[2:])
         )
 
     @classmethod

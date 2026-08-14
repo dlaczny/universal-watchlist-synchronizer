@@ -362,6 +362,7 @@ def test_fetch_tv_sync_snapshot_preserves_valid_missing_and_conflict_identities(
     payload = valid_snapshot()
     missing = changed_show(payload["shows"][0], tmdb_id=304, episode_offset=10)
     missing.update({"tvdbId": None, "identityStatus": "missing", "blockers": ["identity_missing_tvdb"]})
+    missing["imdbId"] = None
     missing.update({"sonarrDesired": False, "sonarrMonitoredDesired": False})
     for item in missing["seasons"][0]["episodes"]:
         item["tvdbId"] = None
@@ -381,6 +382,37 @@ def test_fetch_tv_sync_snapshot_preserves_valid_missing_and_conflict_identities(
         ("missing", None),
         ("conflict", 205),
     ]
+
+
+def test_fetch_tv_sync_snapshot_rejects_duplicate_normalized_imdb_show_identity() -> None:
+    payload = valid_snapshot()
+    duplicate = changed_show(payload["shows"][0], tmdb_id=304, episode_offset=10)
+    duplicate["tvdbId"] = 203
+    payload["shows"].append(duplicate)
+    payload["scrobWatchlistCount"] = 2
+    payload["completedHistoryCount"] = 2
+    payload["nextUpCount"] = 2
+
+    with pytest.raises(WatchlistAppError, match="duplicate IMDb ID"):
+        response_client(payload).fetch_tv_sync_snapshot()
+
+
+@pytest.mark.parametrize("imdb_id", ["TT1234567", " tt1234567 ", "tt１２３４５６７"])
+def test_fetch_tv_sync_snapshot_rejects_noncanonical_imdb_format(imdb_id: str) -> None:
+    payload = valid_snapshot()
+    payload["shows"][0]["imdbId"] = imdb_id
+
+    with pytest.raises(WatchlistAppError, match="invalid IMDb ID"):
+        response_client(payload).fetch_tv_sync_snapshot()
+
+
+def test_fetch_tv_sync_snapshot_accepts_backend_normalized_imdb_zero_suffix() -> None:
+    payload = valid_snapshot()
+    payload["shows"][0]["imdbId"] = "tt0"
+
+    snapshot = response_client(payload).fetch_tv_sync_snapshot()
+
+    assert snapshot.shows[0].imdb_id == "tt0"
 
 
 @pytest.mark.parametrize(
@@ -444,6 +476,58 @@ def test_fetch_tv_sync_snapshot_rejects_invalid_episode_and_availability_contrac
 
     with pytest.raises(WatchlistAppError, match=reason):
         response_client(payload).fetch_tv_sync_snapshot()
+
+
+@pytest.mark.parametrize("reference", ["lastWatchedEpisode", "nextEpisode"])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("title", "Private title mismatch"),
+        ("plexRatingKey", "private-rating-key"),
+        ("watchedByConfiguredPlexAccount", True),
+        ("plexLastViewedAt", "2026-07-03T00:00:00Z"),
+    ],
+)
+def test_fetch_tv_sync_snapshot_rejects_lossy_episode_reference_mismatch(
+    reference: str, field: str, value
+) -> None:
+    payload = valid_snapshot()
+    payload["shows"][0][reference][field] = value
+
+    with pytest.raises(WatchlistAppError, match="episode position coverage") as raised:
+        response_client(payload).fetch_tv_sync_snapshot()
+
+    assert "Private title mismatch" not in str(raised.value)
+    assert "private-rating-key" not in str(raised.value)
+
+
+def test_fetch_tv_sync_snapshot_accepts_exact_episode_references_with_plex_evidence() -> None:
+    payload = valid_snapshot()
+    show = payload["shows"][0]
+    watched = show["seasons"][0]["episodes"][0]
+    watched.update(
+        {
+            "title": "Private watched title",
+            "plexRatingKey": "episode-1",
+            "watchedByConfiguredPlexAccount": True,
+            "plexLastViewedAt": "2026-07-03T00:00:00Z",
+        }
+    )
+    next_episode = show["seasons"][0]["episodes"][1]
+    next_episode.update(
+        {
+            "title": "Private next title",
+            "plexRatingKey": "episode-2",
+            "watchedByConfiguredPlexAccount": False,
+            "plexLastViewedAt": None,
+        }
+    )
+    show["lastWatchedEpisode"] = copy.deepcopy(watched)
+    show["nextEpisode"] = copy.deepcopy(next_episode)
+
+    snapshot = response_client(payload).fetch_tv_sync_snapshot()
+
+    assert snapshot.shows[0].tmdb_id == 303
 
 
 def nested(value, path):
