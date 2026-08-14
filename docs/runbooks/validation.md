@@ -6,8 +6,8 @@ tags:
   - validation
   - tests
   - okf
-timestamp: 2026-07-31T00:00:00Z
-version: 0.5.0
+timestamp: 2026-08-14T00:00:00Z
+version: 0.6.0
 ---
 
 # OKF And Deployment Tooling
@@ -49,8 +49,10 @@ export.
 TV coverage must include protected Trakt connection/key-ring restart behavior,
 complete paginated reads, cursor-race rejection, publish-last generation
 reads, provider `unknown`/`stale` behavior, legacy-row migration, TV browse
-state validation, schema-v2 export serialization (`destinationSync` and
-per-season `polandAvailability`), and all locked-false history/cleanup gates.
+state validation, schema-v3 export serialization (`sourceMembership`, source
+counts, TMDB episode identity, per-season `polandAvailability`, and aggregate
+availability), schema-v2 public/export rejection, and all locked-false
+history/cleanup gates.
 Scheduling tests must prove a six-hour scheduled full-sync interval and the
 unchanged five-minute activity poll.
 
@@ -93,8 +95,9 @@ python -m compileall -q src continuous_sync.py sync_movies.py sync_tv.py reconci
 ```
 
 Run the full worker suite rather than relying on a historical test count. It
-includes strict schema-v2 snapshot parsing, exact TVDB Sonarr and verified Plex
-identity checks, selected-season/provider planning, SQLite origin/action audit,
+includes strict schema-v3 snapshot parsing with schema-v2 rejection, exact
+TVDB Sonarr and verified Plex identity checks, selected-season/provider
+planning, SQLite origin/action audit,
 report-only and separately armed adoption/apply policy, independent workflow
 scheduling/health, and movie regression coverage.
 

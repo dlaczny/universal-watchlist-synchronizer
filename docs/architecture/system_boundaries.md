@@ -7,7 +7,7 @@ tags:
   - boundaries
   - agents
 timestamp: 2026-08-14T00:00:00Z
-version: 0.5.0
+version: 0.5.1
 ---
 
 # Overview
@@ -66,10 +66,14 @@ Android TV --> backend read APIs only (client work is deferred)
   after the latest fully watched season. Specials do not participate.
 - Sonarr additions, selected-season monitoring, and searches are allowed only
   for a selected season confirmed unavailable in Poland. A provider `unknown`
-  or `stale` observation blocks a new Sonarr action. Plex Watchlist is desired
-  when that season is confirmed available in Poland or the configured Plex TV
-  library has an exactly identified episode; an exact watchlist row may be
-  removed when neither condition holds.
+  or `stale` observation blocks a new Sonarr action. Plex Watchlist eligibility
+  does not use the selected season. It follows the complete exact-identity rule
+  `desired Plex Watchlist = L union ((W union C) intersect A)`, where `L` is
+  live Plex TV-library membership, `W` is Scrob-list membership, `C` is Scrob
+  Next Up, and `A` is available when any regular season has a current
+  owned-provider observation in PL. Provider uncertainty preserves an existing
+  exact row and blocks a new add; an exact row outside the complete desired set
+  may be removed only through the bounded report-first workflow.
 - Existing exact Sonarr rows are report-only adoption candidates. Only a
   separately armed supervised adoption records `manual` origin, and neither
   `manual` nor `worker` origin authorizes a Sonarr removal in this release.

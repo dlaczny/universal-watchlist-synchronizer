@@ -8,8 +8,8 @@ tags:
   - sonarr
   - plex
   - operations
-timestamp: 2026-08-05T00:00:00Z
-version: 1.5.2
+timestamp: 2026-08-14T00:00:00Z
+version: 1.6.0
 ---
 
 # Safety Boundary
@@ -35,10 +35,12 @@ rollback window closes.
 
 After cutover, the TV worker consumes one immutable schema-v3 export and
 independently collects Sonarr, Plex TV-library, Plex Watchlist, and SQLite
-state before it plans. Until then, schema-v2 exports are read-only compatibility
-input during the migration and rollback window. Do not call Scrob from the
-worker or infer a destination action from a missing export: `404` means no
-published generation, not an empty desired state.
+state before it plans. Schema-v3 is the only normal public and worker export
+contract. Schema-v2 is internal persistence evidence only for protected
+rollback and migration workflows; it must never be supplied to a worker or
+drive a destination mutation. Do not call Scrob from the worker or infer a
+destination action from a missing export: `404` means no published generation,
+not an empty desired state.
 
 Only `watchlist-api` publishes TV generations to MongoDB. The worker has no
 MongoDB generation-write path: it reads the backend export and writes only its
@@ -906,7 +908,8 @@ moving tag, or image name without its 40-character SHA as rollback authority.
 
 Invoke one authenticated `POST /api/sync/tv`. Verify that it succeeds, that the
 published pointer advances to its returned generation ID, and then inspect TV
-browse, one detail response, public sync status, and the schema-v2 export:
+browse, one detail response, public sync status, and the schema-v3 export. A
+schema-v2 current pointer is a `503` stop condition, not a compatibility input:
 
 ```bash
 curl -fsS -X POST -H "X-Watchlist-Sync-Key: $SYNC_KEY" http://127.0.0.1:5000/api/sync/tv

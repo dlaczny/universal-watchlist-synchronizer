@@ -62,7 +62,7 @@ production removals. It remains for compatibility and source comparison.
 `GET /api/export/sonarr/tv` returns an empty array. It is a compatibility
 surface, not the TV destination contract.
 
-# Schema-V3 TV Sync State
+# Schema-Version-3 TV Sync State
 
 `GET /api/export/tv/sync-state` resolves exactly one immutable published TV
 generation and returns `404` until one exists. A retained schema-v2 current

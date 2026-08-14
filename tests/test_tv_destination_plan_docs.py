@@ -22,16 +22,47 @@ def test_tv_operations_document_report_only_before_apply() -> None:
     assert "Sonarr deletion" not in runbook.split("Reversible destination rollout", 1)[1]
 
 
-def test_tv_contract_docs_describe_schema_v2_and_exact_identity() -> None:
+def test_tv_contract_docs_describe_schema_v3_cutover_and_exact_identity() -> None:
     export = (ROOT / "docs/apis/export_endpoints.md").read_text(encoding="utf-8")
     read_model = (ROOT / "docs/architecture/tv_sync_read_model.md").read_text(
         encoding="utf-8"
     )
+    runbook = (ROOT / "docs/runbooks/tv_sync_operations.md").read_text(
+        encoding="utf-8"
+    )
+    validation = (ROOT / "docs/runbooks/validation.md").read_text(encoding="utf-8")
 
-    assert "schema-version-2" in export
+    assert "schema-version-3" in export.lower()
     assert "destinationSync" in export
     assert "TVDB is mandatory for a Sonarr action" in export
     assert "An unstarted show selects Season 1" in read_model
+    for document in (read_model, runbook):
+        normalized_document = normalized(document)
+        assert (
+            "Schema-v3 is the only normal public and worker export contract"
+            in normalized_document
+        )
+        assert (
+            "Schema-v2 is internal persistence evidence only"
+            in normalized_document
+        )
+    assert "schema-v3 export serialization" in validation
+    assert "strict schema-v3 snapshot parsing" in validation
+
+
+def test_system_boundary_separates_any_season_plex_from_selected_season_sonarr() -> None:
+    boundaries = (ROOT / "docs/architecture/system_boundaries.md").read_text(
+        encoding="utf-8"
+    )
+    normalized_boundaries = normalized(boundaries)
+
+    assert "desired Plex Watchlist = L union ((W union C) intersect A)" in boundaries
+    assert "`A` is available when any regular season" in normalized_boundaries
+    assert (
+        "Plex Watchlist eligibility does not use the selected season"
+        in normalized_boundaries
+    )
+    assert "selected season confirmed unavailable" in normalized_boundaries
 
 
 def test_rollout_ledger_records_completed_reversible_destination_stages() -> None:

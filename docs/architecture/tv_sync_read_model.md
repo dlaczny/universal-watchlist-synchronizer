@@ -7,8 +7,8 @@ tags:
   - scrob
   - mongodb
   - read-model
-timestamp: 2026-08-05T00:00:00Z
-version: 1.4.0
+timestamp: 2026-08-14T00:00:00Z
+version: 1.5.0
 ---
 
 # Source And Publication Boundary
@@ -37,9 +37,11 @@ malformed payload, duplicate or nonpositive identity, history page/count drift,
 or incomplete Next Up result rejects the candidate.
 
 The legacy `mutationCapable=false` field remains false for compatibility; it is
-not a destination permission or a cleanup permission. Schema-v2 generations
-and their `destinationSync` envelope remain immutable and readable only during
-the migration and rollback compatibility window. Schema-v3 publishes
+not a destination permission or a cleanup permission. Schema-v3 is the only
+normal public and worker export contract. Schema-v2 is internal persistence
+evidence only for protected rollback and migration workflows; it is never a
+normal public response, worker input, or destination-mutation authority.
+Schema-v3 publishes
 source-neutral `scrobWatchlist` and `scrobNextUp` membership facts. Its
 destination capability is true only for a valid, published generation with no
 manifest validation failures. Stable envelope blockers remain
@@ -183,8 +185,11 @@ generation. `collection=all` includes movies plus active TV rows only;
 documented in [Backend API](../apis/backend_api.md).
 
 After cutover, `GET /api/export/tv/sync-state` is source-neutral schema version
-3. Schema-v2 exports remain read-only and supported only for the compatibility
-window. No export is a Sonarr command stream. The worker rejects an incapable, stale,
+3. Schema-v3 is the only normal public and worker export contract. Schema-v2
+is internal persistence evidence only for protected rollback and migration
+workflows; the endpoint rejects a schema-v2 current generation, and schema-v2
+must never drive a destination mutation. No export is a Sonarr command stream.
+The worker rejects an incapable, stale,
 malformed, duplicate, raced, or credential-shaped payload and reports without
 destination writes. It records each successful reversible action immediately,
 then re-collects live state on a later run rather than replaying an old plan.
