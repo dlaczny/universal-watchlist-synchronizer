@@ -19,7 +19,7 @@ TvAction = Literal[
     "plex_remove",
     "keep",
     "skip",
-    "uncertain",
+    "preserve",
 ]
 
 

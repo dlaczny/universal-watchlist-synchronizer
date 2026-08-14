@@ -143,11 +143,14 @@ class Config:
             == "true"
         )
 
-        # TV sync is read-only until a later destination implementation explicitly changes it.
+        # TV destination writes remain independently disabled unless every apply gate is armed.
         self.tv_sync_enabled: bool = os.getenv("TV_SYNC_ENABLED", "false").lower() == "true"
         self.tv_sync_apply: bool = os.getenv("TV_SYNC_APPLY", "false").lower() == "true"
         self.tv_sync_adopt_existing_destinations: bool = (
             os.getenv("TV_SYNC_ADOPT_EXISTING_DESTINATIONS", "false").lower() == "true"
+        )
+        self.trakt_history_sync_apply: bool = (
+            os.getenv("TRAKT_HISTORY_SYNC_APPLY", "false").lower() == "true"
         )
         self.tv_sync_interval_seconds: int = self._parse_int(
             "TV_SYNC_INTERVAL_SECONDS", default="900", minimum=60
@@ -338,6 +341,7 @@ class Config:
             )
 
         for key, enabled in (
+            ("TRAKT_HISTORY_SYNC_APPLY", self.trakt_history_sync_apply),
             ("TV_SYNC_ALLOW_SEASON_FILE_DELETION", self.tv_sync_allow_season_file_deletion),
             ("TV_SYNC_ALLOW_TERMINAL_SERIES_DELETION", self.tv_sync_allow_terminal_series_deletion),
             ("TV_SYNC_ALLOW_NO_RECYCLE_BIN_DELETE", self.tv_sync_allow_no_recycle_bin_delete),

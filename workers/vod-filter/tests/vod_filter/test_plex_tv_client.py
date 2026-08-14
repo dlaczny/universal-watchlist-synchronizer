@@ -17,10 +17,11 @@ class Guid:
 
 
 class Item:
-    def __init__(self, item_type: str, key: str, guids: list[str]):
+    def __init__(self, item_type: str, key: str, guids: list[str], title: str | None = "Example"):
         self.type = item_type
         self.ratingKey = key
         self.guids = [Guid(guid) for guid in guids]
+        self.title = title
         self.added = False
         self.removed = False
 
@@ -81,18 +82,53 @@ def client(account: Account, library_items: list[Item] = []) -> PlexTvClient:
     return PlexTvClient.from_objects(account=account, server=Server(library_items))
 
 
-def test_watchlist_and_library_keep_only_show_rows_with_verified_tvdb_guids() -> None:
+def test_watchlist_preserves_unverified_rows_and_library_exposes_exact_title() -> None:
     show = Item("show", "show-1", ["tvdb://123", "tmdb://9", "imdb://tt0000009"])
     movie = Item("movie", "movie-1", ["tvdb://123"])
     missing_tvdb = Item("show", "show-2", ["tmdb://9"])
     account = Account([show, movie, missing_tvdb], [])
     plex = client(account, [show, movie, missing_tvdb])
 
-    assert plex.get_watchlist_shows() == [
-        PlexTvShow(target_id="show-1", identity=VerifiedTvIdentity(123, 9, "tt0000009"))
-    ]
+    watchlist = plex.get_watchlist_shows()
+    assert len(watchlist) == 2
+    assert watchlist[0] == PlexTvShow(
+        target_id="show-1",
+        identity=VerifiedTvIdentity(123, 9, "tt0000009"),
+    )
+    assert watchlist[1].identity is None
+    assert watchlist[1].identity_status == "missing"
     assert plex.get_library_show_identities("TV") == {
         VerifiedTvIdentity(123, 9, "tt0000009")
+    }
+    assert hasattr(plex, "get_library_shows")
+    library = plex.get_library_shows("TV")
+    assert library[0].identity == VerifiedTvIdentity(123, 9, "tt0000009")
+    assert library[0].title == "Example"
+    assert library[1].identity is None
+    assert library[1].identity_status == "missing"
+
+
+def test_duplicate_live_tvdb_rows_are_collected_as_ambiguous_preserves() -> None:
+    first = Item("show", "show-1", ["tvdb://123", "tmdb://9"])
+    second = Item("show", "show-2", ["tvdb://123", "tmdb://9"])
+
+    rows = client(Account([first, second], [])).get_watchlist_shows()
+
+    assert len(rows) == 2
+    assert {row.identity_status for row in rows} == {"ambiguous"}
+
+
+def test_unidentified_target_keys_are_stable_across_live_collection_order() -> None:
+    missing = Item("show", "", ["tmdb://9"])
+    conflict = Item("show", "", ["tvdb://invalid"])
+
+    forward = client(Account([missing, conflict], [])).get_watchlist_shows()
+    reverse = client(Account([conflict, missing], [])).get_watchlist_shows()
+
+    assert {
+        row.identity_status: row.target_id for row in forward
+    } == {
+        row.identity_status: row.target_id for row in reverse
     }
 
 

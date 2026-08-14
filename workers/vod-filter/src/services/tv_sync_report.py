@@ -7,7 +7,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from src.services.tv_destination_executor import TvDestinationExecutionResult
+from src.services.tv_destination_executor import (
+    TvDestinationExecutionResult,
+    TvDestinationExecutor,
+)
 
 
 @dataclass(frozen=True)
@@ -24,10 +27,29 @@ def write_tv_sync_reports(
     run_id: int,
     mode: str,
     written_at: datetime | None = None,
+    run_state: str = "report_only_pending",
+    converged: bool = False,
+    final_report_required: bool = False,
 ) -> TvSyncReportPaths:
     """Write only stable identifiers, outcomes, and reasons -- never boundary payloads."""
     if mode not in {"report_only", "apply"}:
         raise ValueError("TV report mode is invalid")
+    if run_state not in {
+        "blocked",
+        "partial_failure",
+        "recollection_required",
+        "final_report_required",
+        "report_only_pending",
+        "converged",
+    }:
+        raise ValueError("TV report run state is invalid")
+    if converged and (mode != "report_only" or run_state != "converged"):
+        raise ValueError("TV convergence requires a final report-only run")
+    if converged and any(
+        decision.action not in {"keep", "skip", "preserve"}
+        for decision in execution.plan.decisions
+    ):
+        raise ValueError("TV convergence report contains a pending mutation")
     timestamp = written_at or datetime.now(timezone.utc)
     report_dir.mkdir(parents=True, exist_ok=True)
     stem = f"tv-sync-{run_id}-{timestamp.strftime('%Y%m%dT%H%M%SZ')}"
@@ -50,9 +72,20 @@ def write_tv_sync_reports(
         "run_id": run_id,
         "generation_id": execution.plan.generation_id,
         "mode": mode,
+        "run_state": run_state,
+        "converged": converged,
+        "recollection_required": execution.recollection_required,
+        "final_report_required": final_report_required,
         "blockers": list(blockers),
         "collection_errors": list(execution.plan.collection_errors),
         "action_counts": _counts(rows),
+        "plex_batch": {
+            "max_mutations": TvDestinationExecutor.max_plex_mutations,
+            "max_removals": TvDestinationExecutor.max_plex_removals,
+            "attempted": execution.attempted_plex_mutations,
+            "successful": execution.successful_plex_mutations,
+            "deferred": execution.deferred_plex_mutations,
+        },
         "actions": rows,
     }
     json_path = report_dir / f"{stem}.json"
@@ -77,6 +110,9 @@ def _markdown(payload: dict[str, object]) -> str:
         f"- Run: {payload['run_id']}",
         f"- Generation: {payload['generation_id']}",
         f"- Mode: {payload['mode']}",
+        f"- Run state: {payload['run_state']}",
+        f"- Converged: {str(payload['converged']).lower()}",
+        f"- Recollection required: {str(payload['recollection_required']).lower()}",
         f"- Blockers: {', '.join(payload['blockers']) or 'none'}",
         "",
         "## Actions",

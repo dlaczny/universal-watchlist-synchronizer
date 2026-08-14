@@ -13,10 +13,17 @@ class TvDestinationExecutionResult:
     plan: TvPlan
     statuses: tuple[str, ...]
     errors: tuple[str, ...]
+    attempted_plex_mutations: int = 0
+    successful_plex_mutations: int = 0
+    deferred_plex_mutations: int = 0
+    recollection_required: bool = False
 
 
 class TvDestinationExecutor:
     """Apply a fresh deterministic plan; no delete action exists in this surface."""
+
+    max_plex_mutations = 50
+    max_plex_removals = 25
 
     executable_actions = frozenset(
         {
@@ -24,6 +31,7 @@ class TvDestinationExecutor:
             "sonarr_monitor_series",
             "sonarr_monitor_season",
             "sonarr_search_episodes",
+            "sonarr_adoption_candidate",
             "plex_add",
             "plex_remove",
         }
@@ -57,23 +65,82 @@ class TvDestinationExecutor:
         if not apply:
             return TvDestinationExecutionResult(plan, tuple("dry_run" for _ in plan.decisions), ())
 
-        statuses: list[str] = []
+        statuses = [
+            "deferred_recollection_required"
+            if decision.action in self.executable_actions
+            else "skipped"
+            for decision in plan.decisions
+        ]
         errors: list[str] = []
-        for decision in plan.decisions:
+        plex_indices = [
+            index
+            for index, decision in enumerate(plan.decisions)
+            if decision.action in {"plex_add", "plex_remove"}
+        ]
+        selected_plex_indices = self._select_plex_batch(plan, plex_indices)
+        non_plex_indices = [
+            index
+            for index, decision in enumerate(plan.decisions)
+            if decision.action in self.executable_actions
+            and decision.action not in {"plex_add", "plex_remove"}
+        ]
+        execution_indices = [*non_plex_indices, *selected_plex_indices]
+        attempted_plex = 0
+        successful_plex = 0
+        for index in execution_indices:
+            decision = plan.decisions[index]
+            if decision.action in {"plex_add", "plex_remove"}:
+                attempted_plex += 1
             try:
                 status = self._execute_decision(decision, adopt=adopt)
-                statuses.append(status)
+                statuses[index] = status
                 if status == "completed":
                     self.state_store.record_action(decision.action_id, decision.action, "completed")
+                    if decision.action in {"plex_add", "plex_remove"}:
+                        successful_plex += 1
             except Exception:
-                statuses.append("error")
+                statuses[index] = "error"
                 # Do not place a client exception (which can contain headers or URLs) in reports.
                 errors.append(f"{decision.action_id}: failed")
                 self.state_store.record_action(decision.action_id, decision.action, "failed")
-        return TvDestinationExecutionResult(plan, tuple(statuses), tuple(errors))
+        return TvDestinationExecutionResult(
+            plan,
+            tuple(statuses),
+            tuple(errors),
+            attempted_plex_mutations=attempted_plex,
+            successful_plex_mutations=successful_plex,
+            deferred_plex_mutations=len(plex_indices) - len(selected_plex_indices),
+            recollection_required=bool(execution_indices),
+        )
+
+    def _select_plex_batch(
+        self,
+        plan: TvPlan,
+        indices: list[int],
+    ) -> list[int]:
+        ordered = sorted(
+            indices,
+            key=lambda index: (
+                0 if plan.decisions[index].action == "plex_add" else 1,
+                plan.decisions[index].tvdb_id is None,
+                plan.decisions[index].tvdb_id or 0,
+            ),
+        )
+        selected: list[int] = []
+        removal_count = 0
+        for index in ordered:
+            if len(selected) >= self.max_plex_mutations:
+                break
+            decision = plan.decisions[index]
+            if decision.action == "plex_remove":
+                if removal_count >= self.max_plex_removals:
+                    continue
+                removal_count += 1
+            selected.append(index)
+        return selected
 
     def _execute_decision(self, decision: TvDecision, *, adopt: bool) -> str:
-        if decision.action in {"keep", "skip", "uncertain"}:
+        if decision.action in {"keep", "skip", "preserve"}:
             return "skipped"
         tvdb_id = self._tvdb_id(decision)
         if decision.action == "sonarr_adoption_candidate":
@@ -115,7 +182,16 @@ class TvDestinationExecutor:
             self.state_store.record_ownership("plex_watchlist", tvdb_id, "worker")
             return "completed"
         if decision.action == "plex_remove":
-            self.plex_client.remove_watchlist_show(tvdb_id, decision.tmdb_id, decision.imdb_id)
+            removed = self.plex_client.remove_watchlist_show(
+                tvdb_id,
+                decision.tmdb_id,
+                decision.imdb_id,
+            )
+            if not removed:
+                raise RuntimeError("Plex exact watchlist row changed before removal")
+            remove_ownership = getattr(self.state_store, "remove_ownership", None)
+            if callable(remove_ownership):
+                remove_ownership("plex_watchlist", tvdb_id)
             return "completed"
         raise RuntimeError("TV action is not executable")
 

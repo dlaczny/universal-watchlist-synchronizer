@@ -10,15 +10,26 @@ from datetime import datetime, timezone
 
 
 class FakeStateStore:
-    def __init__(self) -> None:
+    def __init__(self, events: list[tuple[str, object]] | None = None) -> None:
         self.actions: list[tuple[str, str]] = []
         self.ownership: list[tuple[str, int, str]] = []
+        self.removed_ownership: list[tuple[str, int]] = []
+        self.events = events
 
     def record_action(self, action_id: str, action: str, status: str) -> None:
         self.actions.append((action, status))
+        if self.events is not None:
+            self.events.append(("audit", (action, status)))
 
     def record_ownership(self, destination: str, tvdb_id: int, origin: str) -> None:
         self.ownership.append((destination, tvdb_id, origin))
+        if self.events is not None:
+            self.events.append(("ownership", (destination, tvdb_id, origin)))
+
+    def remove_ownership(self, destination: str, tvdb_id: int) -> None:
+        self.removed_ownership.append((destination, tvdb_id))
+        if self.events is not None:
+            self.events.append(("ownership_removed", (destination, tvdb_id)))
 
 
 class FakeSonarr:
@@ -50,18 +61,35 @@ class FakeSonarr:
 
 
 class FakePlex:
-    def __init__(self) -> None:
-        self.calls: list[str] = []
+    def __init__(
+        self,
+        *,
+        events: list[tuple[str, object]] | None = None,
+        fail_tvdb_ids: set[int] | None = None,
+        missing_tvdb_ids: set[int] | None = None,
+    ) -> None:
+        self.calls: list[tuple[str, int]] = []
         self.add_titles: list[str] = []
+        self.events = events
+        self.fail_tvdb_ids = fail_tvdb_ids or set()
+        self.missing_tvdb_ids = missing_tvdb_ids or set()
 
     def add_watchlist_show(self, identity, title: str) -> bool:
-        self.calls.append("add")
+        self.calls.append(("add", identity.tvdb_id))
+        if self.events is not None:
+            self.events.append(("remote", ("add", identity.tvdb_id)))
+        if identity.tvdb_id in self.fail_tvdb_ids:
+            raise RuntimeError("private upstream failure")
         self.add_titles.append(title)
         return True
 
     def remove_watchlist_show(self, tvdb_id: int, tmdb_id: int | None, imdb_id: str | None) -> bool:
-        self.calls.append("remove")
-        return True
+        self.calls.append(("remove", tvdb_id))
+        if self.events is not None:
+            self.events.append(("remote", ("remove", tvdb_id)))
+        if tvdb_id in self.fail_tvdb_ids:
+            raise RuntimeError("private upstream failure")
+        return tvdb_id not in self.missing_tvdb_ids
 
 
 def decision(action: str, *, tvdb_id: int = 100, destination: str = "plex_watchlist") -> TvDecision:
@@ -82,14 +110,15 @@ def plan_with(*decisions: TvDecision) -> TvPlan:
     return TvPlan("generation-1", decisions, MappingProxyType({}), (), True)
 
 
-def test_executor_records_plex_removal_before_next_action() -> None:
+def test_executor_reorders_plex_addition_before_removal() -> None:
     state = FakeStateStore()
     plex = FakePlex()
     result = TvDestinationExecutor(state, FakeSonarr(), plex, sonarr_root_folder="/tv", sonarr_quality_profile_id=1).execute(
         plan_with(decision("plex_remove"), decision("plex_add")), blockers=(), apply=True, adopt=False
     )
 
-    assert state.actions == [("plex_remove", "completed"), ("plex_add", "completed")]
+    assert state.actions == [("plex_add", "completed"), ("plex_remove", "completed")]
+    assert plex.calls == [("add", 100), ("remove", 100)]
     assert plex.add_titles == ["Exact Show"]
     assert result.errors == ()
 
@@ -160,3 +189,134 @@ def test_executor_never_exposes_sonarr_delete_action() -> None:
     executor = TvDestinationExecutor(FakeStateStore(), FakeSonarr(), FakePlex(), sonarr_root_folder="/tv", sonarr_quality_profile_id=1)
 
     assert "delete" not in executor.executable_actions
+
+
+def test_executor_batches_more_than_fifty_plex_changes_add_first_and_by_tvdb() -> None:
+    state = FakeStateStore()
+    plex = FakePlex()
+    decisions = tuple(
+        [decision("plex_remove", tvdb_id=value) for value in range(30, 0, -1)]
+        + [decision("plex_add", tvdb_id=value) for value in range(130, 100, -1)]
+    )
+
+    result = TvDestinationExecutor(
+        state,
+        FakeSonarr(),
+        plex,
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    ).execute(plan_with(*decisions), blockers=(), apply=True, adopt=False)
+
+    assert plex.calls == [
+        *[("add", value) for value in range(101, 131)],
+        *[("remove", value) for value in range(1, 21)],
+    ]
+    assert result.attempted_plex_mutations == 50
+    assert result.successful_plex_mutations == 50
+    assert result.deferred_plex_mutations == 10
+    assert result.recollection_required is True
+    assert result.statuses.count("deferred_recollection_required") == 10
+
+
+def test_executor_caps_a_removal_only_batch_at_twenty_five() -> None:
+    plex = FakePlex()
+    decisions = tuple(
+        decision("plex_remove", tvdb_id=value) for value in range(40, 0, -1)
+    )
+
+    result = TvDestinationExecutor(
+        FakeStateStore(),
+        FakeSonarr(),
+        plex,
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    ).execute(plan_with(*decisions), blockers=(), apply=True, adopt=False)
+
+    assert plex.calls == [("remove", value) for value in range(1, 26)]
+    assert result.attempted_plex_mutations == 25
+    assert result.deferred_plex_mutations == 15
+
+
+def test_executor_persists_each_success_before_the_next_remote_action() -> None:
+    events: list[tuple[str, object]] = []
+    state = FakeStateStore(events)
+    plex = FakePlex(events=events)
+
+    TvDestinationExecutor(
+        state,
+        FakeSonarr(),
+        plex,
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    ).execute(
+        plan_with(decision("plex_add", tvdb_id=101), decision("plex_add", tvdb_id=102)),
+        blockers=(),
+        apply=True,
+        adopt=False,
+    )
+
+    assert events == [
+        ("remote", ("add", 101)),
+        ("ownership", ("plex_watchlist", 101, "worker")),
+        ("audit", ("plex_add", "completed")),
+        ("remote", ("add", 102)),
+        ("ownership", ("plex_watchlist", 102, "worker")),
+        ("audit", ("plex_add", "completed")),
+    ]
+
+
+def test_executor_records_partial_failure_without_claiming_success_and_continues() -> None:
+    state = FakeStateStore()
+    plex = FakePlex(fail_tvdb_ids={101})
+
+    result = TvDestinationExecutor(
+        state,
+        FakeSonarr(),
+        plex,
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    ).execute(
+        plan_with(decision("plex_add", tvdb_id=101), decision("plex_add", tvdb_id=102)),
+        blockers=(),
+        apply=True,
+        adopt=False,
+    )
+
+    assert plex.calls == [("add", 101), ("add", 102)]
+    assert state.actions == [("plex_add", "failed"), ("plex_add", "completed")]
+    assert state.ownership == [("plex_watchlist", 102, "worker")]
+    assert result.statuses == ("error", "completed")
+    assert result.successful_plex_mutations == 1
+    assert result.recollection_required is True
+
+
+def test_executor_does_not_claim_a_raced_missing_remove_as_success() -> None:
+    state = FakeStateStore()
+    plex = FakePlex(missing_tvdb_ids={100})
+
+    result = TvDestinationExecutor(
+        state,
+        FakeSonarr(),
+        plex,
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    ).execute(plan_with(decision("plex_remove")), blockers=(), apply=True, adopt=False)
+
+    assert result.statuses == ("error",)
+    assert state.actions == [("plex_remove", "failed")]
+    assert state.removed_ownership == []
+
+
+def test_successful_plex_remove_clears_stale_worker_ownership_immediately() -> None:
+    state = FakeStateStore()
+
+    result = TvDestinationExecutor(
+        state,
+        FakeSonarr(),
+        FakePlex(),
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    ).execute(plan_with(decision("plex_remove")), blockers=(), apply=True, adopt=False)
+
+    assert result.statuses == ("completed",)
+    assert state.removed_ownership == [("plex_watchlist", 100)]

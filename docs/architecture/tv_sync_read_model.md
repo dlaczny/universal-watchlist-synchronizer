@@ -7,8 +7,8 @@ tags:
   - scrob
   - mongodb
   - read-model
-timestamp: 2026-08-14T00:00:00Z
-version: 1.5.0
+timestamp: 2026-08-15T00:00:00Z
+version: 1.6.0
 ---
 
 # Source And Publication Boundary
@@ -171,6 +171,23 @@ independently selected-season rule. Provider uncertainty preserves an existing
 exact Plex Watchlist row and blocks a new add. When the complete desired state
 excludes a show, the worker can remove only an exactly identified Plex row
 through the existing bounded report-first workflow.
+
+In the current Plex identity model, a positive TVDB GUID is mutation authority;
+known TMDB or IMDb GUIDs are conflict checks and title matching never grants
+authority. A nonblank live-library title is discovery input only, and Plex
+Discover must return one show whose GUID evidence is compatible with that
+TVDB-anchored identity before an add. Missing or conflicting evidence,
+duplicate rows, and ambiguous results are preserved and cannot authorize an
+add or removal. A future-dated generation is not fresh and cannot authorize
+destination writes.
+
+One fresh effective-apply run attempts at most 50 Plex mutations, including at
+most 25 removals, with additions first and positive TVDB order inside each
+action class. A successful applied batch returns exit code `4`; a partial
+action failure returns `2`. Either state requires complete source and
+destination recollection before another batch. Apply mode cannot be the
+convergence certificate; a final report-only run must contain only `keep`,
+`skip`, and `preserve` decisions.
 
 An existing exact-TVDB Sonarr row is an adoption candidate, not automatically
 worker-owned. After a report review, a separately armed adoption run records

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+from dataclasses import dataclass, replace
 from typing import Any
 
 from plexapi.myplex import MyPlexAccount
@@ -32,10 +33,18 @@ class VerifiedTvIdentity:
 
 @dataclass(frozen=True)
 class PlexTvShow:
-    """A universal-watchlist show with an exact GUID identity."""
+    """One observed Plex show, including fail-closed identity evidence."""
 
     target_id: str
-    identity: VerifiedTvIdentity
+    identity: VerifiedTvIdentity | None
+    title: str | None = None
+    identity_status: str = "verified"
+
+    def __post_init__(self) -> None:
+        if self.identity_status not in {"verified", "missing", "conflict", "ambiguous"}:
+            raise PlexTvError("Plex TV identity status is invalid")
+        if self.identity_status == "verified" and self.identity is None:
+            raise PlexTvError("Plex TV verified identity is missing")
 
 
 class PlexTvClient:
@@ -66,26 +75,36 @@ class PlexTvClient:
 
     def get_library_show_identities(self, library_name: str) -> set[VerifiedTvIdentity]:
         """Read exact show identities from a Plex library without writing to it."""
+        return {
+            row.identity
+            for row in self.get_library_shows(library_name)
+            if row.identity_status == "verified" and row.identity is not None
+        }
+
+    def get_library_shows(self, library_name: str) -> list[PlexTvShow]:
+        """Read complete library-show evidence, including exact discovery titles."""
         if not isinstance(library_name, str) or not library_name.strip():
             raise PlexTvError("Plex TV library name is required")
         try:
             rows = self.server.library.section(library_name).all()
         except Exception as error:
             raise PlexTvError("Plex TV library read failed") from error
-        return {row.identity for row in self._show_rows(rows, "library")}
+        return self._show_rows(rows, "library")
 
     def add_watchlist_show(self, identity: VerifiedTvIdentity, title: str) -> bool:
         """Add one discovered show only when its canonical TVDB GUID is exact."""
         self._require_identity(identity)
         if not isinstance(title, str) or not title.strip():
             raise PlexTvError("Plex TV discovery title is required")
-        existing = [
+        observed = [
             row
             for row in self.get_watchlist_shows()
-            if row.identity.tvdb_id == identity.tvdb_id
+            if row.identity is not None and row.identity.tvdb_id == identity.tvdb_id
         ]
-        if existing:
-            return self._identities_compatible(existing[0].identity, identity)
+        if observed:
+            if len(observed) != 1 or observed[0].identity_status != "verified":
+                return False
+            return self._identities_compatible(observed[0].identity, identity)
         try:
             candidates = self.account.searchDiscover(
                 query=title.strip(),
@@ -116,7 +135,9 @@ class PlexTvClient:
         matches = [
             row
             for row in self.get_watchlist_shows()
-            if self._identities_compatible(row.identity, identity)
+            if row.identity_status == "verified"
+            and row.identity is not None
+            and self._identities_compatible(row.identity, identity)
         ]
         if not matches:
             return False
@@ -160,21 +181,32 @@ class PlexTvClient:
         if not isinstance(rows, (list, tuple)):
             raise PlexTvError(f"Plex TV {source} returned a non-list payload")
         result: list[PlexTvShow] = []
-        seen_tvdb_ids: set[int] = set()
         for item in rows:
             if getattr(item, "type", None) != "show":
                 continue
-            identity = cls._identity_from_item(item)
-            if identity is None:
-                continue
-            target_id = cls._target_id(item)
-            if target_id is None:
-                continue
-            if identity.tvdb_id in seen_tvdb_ids:
-                raise PlexTvError(f"Plex TV {source} has duplicate TVDB {identity.tvdb_id}")
-            seen_tvdb_ids.add(identity.tvdb_id)
-            result.append(PlexTvShow(target_id=target_id, identity=identity))
-        return result
+            identity, identity_status = cls._identity_evidence(item)
+            target_id = cls._target_id(item) or cls._opaque_target_id(item, source)
+            raw_title = getattr(item, "title", None) if source == "library" else None
+            title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else None
+            result.append(
+                PlexTvShow(
+                    target_id=target_id,
+                    identity=identity,
+                    title=title,
+                    identity_status=identity_status,
+                )
+            )
+
+        counts: dict[int, int] = {}
+        for row in result:
+            if row.identity_status == "verified" and row.identity is not None:
+                counts[row.identity.tvdb_id] = counts.get(row.identity.tvdb_id, 0) + 1
+        return [
+            replace(row, identity_status="ambiguous")
+            if row.identity is not None and counts.get(row.identity.tvdb_id, 0) > 1
+            else row
+            for row in result
+        ]
 
     @classmethod
     def _identity_matches(
@@ -217,8 +249,25 @@ class PlexTvClient:
                 return str(value)
         return None
 
+    @staticmethod
+    def _opaque_target_id(item: Any, source: str) -> str:
+        guid_values = sorted(
+            str(getattr(guid, "id", guid))
+            for guid in getattr(item, "guids", ())
+        )
+        digest = hashlib.sha256("\x00".join(guid_values).encode("utf-8")).hexdigest()[:16]
+        return f"unidentified-{source}-{digest}"
+
     @classmethod
     def _identity_from_item(cls, item: Any) -> VerifiedTvIdentity | None:
+        identity, status = cls._identity_evidence(item)
+        return identity if status == "verified" else None
+
+    @classmethod
+    def _identity_evidence(
+        cls,
+        item: Any,
+    ) -> tuple[VerifiedTvIdentity | None, str]:
         values: dict[str, str] = {}
         for guid in getattr(item, "guids", ()):
             raw = getattr(guid, "id", guid)
@@ -233,21 +282,26 @@ class PlexTvClient:
                 continue
             previous = values.get(kind)
             if previous is not None and previous != value:
-                return None
+                return None, "conflict"
             values[kind] = value
         tvdb_raw = values.get("tvdb")
-        if tvdb_raw is None or not tvdb_raw.isdigit() or not _is_positive_id(int(tvdb_raw)):
-            return None
+        if tvdb_raw is None:
+            return None, "missing"
+        if not tvdb_raw.isdigit() or not _is_positive_id(int(tvdb_raw)):
+            return None, "conflict"
         tmdb_raw = values.get("tmdb")
         if tmdb_raw is not None and (not tmdb_raw.isdigit() or not _is_positive_id(int(tmdb_raw))):
-            return None
+            return None, "conflict"
         imdb_raw = values.get("imdb")
         if imdb_raw is not None and not _is_imdb_id(imdb_raw):
-            return None
-        return VerifiedTvIdentity(
-            tvdb_id=int(tvdb_raw),
-            tmdb_id=int(tmdb_raw) if tmdb_raw is not None else None,
-            imdb_id=imdb_raw,
+            return None, "conflict"
+        return (
+            VerifiedTvIdentity(
+                tvdb_id=int(tvdb_raw),
+                tmdb_id=int(tmdb_raw) if tmdb_raw is not None else None,
+                imdb_id=imdb_raw,
+            ),
+            "verified",
         )
 
 

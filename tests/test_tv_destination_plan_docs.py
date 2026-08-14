@@ -113,9 +113,21 @@ def test_active_tv_docs_activate_the_approved_scrob_source_design() -> None:
 
 def test_tv_operations_document_the_approved_scrob_destination_contract() -> None:
     runbook = (ROOT / "docs/runbooks/tv_sync_operations.md").read_text(encoding="utf-8")
+    read_model = (ROOT / "docs/architecture/tv_sync_read_model.md").read_text(
+        encoding="utf-8"
+    )
 
     assert "desired Plex Watchlist = L union ((W union C) intersect A)" in runbook
     assert "Scrob destination writes are prohibited" in runbook
+    for document in (runbook, read_model):
+        contract = normalized(document)
+        assert "positive TVDB GUID is mutation authority" in contract
+        assert "library title is discovery input only" in contract
+        assert "50 Plex mutations" in contract
+        assert "25 removals" in contract
+        assert "exit code `4`" in contract
+        assert "final report-only run" in contract
+    assert "Require `converged=true`" in normalized(runbook)
 
 
 def test_current_scrob_hold_disables_apply_and_preserves_writer_isolation() -> None:

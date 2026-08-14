@@ -77,6 +77,18 @@ class TvStateStore:
             ).fetchall()
         return tuple(dict(row) for row in rows)
 
+    def remove_ownership(self, destination: str, tvdb_id: int) -> None:
+        """Clear stale ownership immediately after a successful exact removal."""
+        if destination not in {"sonarr", "plex_watchlist"}:
+            raise ValueError("TV destination is invalid")
+        if not isinstance(tvdb_id, int) or isinstance(tvdb_id, bool) or tvdb_id <= 0:
+            raise ValueError("TVDB ID must be positive")
+        with self.connection() as connection:
+            connection.execute(
+                "DELETE FROM tv_destination_ownership WHERE destination = ? AND tvdb_id = ?",
+                (destination, tvdb_id),
+            )
+
     def record_action(self, action_id: str, action: str, status: str) -> None:
         if status not in {"planned", "completed", "failed", "skipped"}:
             raise ValueError("TV action status is invalid")

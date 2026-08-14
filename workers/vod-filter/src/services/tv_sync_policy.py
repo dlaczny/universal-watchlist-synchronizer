@@ -16,14 +16,16 @@ class TvSyncPolicy:
     enabled: bool = False
     apply_enabled: bool = False
     adoption_enabled: bool = False
+    history_apply_enabled: bool = False
+    plex_library_mutation_enabled: bool = False
+    season_file_deletion_enabled: bool = False
+    terminal_series_deletion_enabled: bool = False
+    no_recycle_bin_delete_enabled: bool = False
     max_snapshot_age_minutes: int = 30
-    max_action_count: int = 100
 
     def __post_init__(self) -> None:
         if self.max_snapshot_age_minutes < 1:
             raise ValueError("max_snapshot_age_minutes must be at least 1")
-        if self.max_action_count < 0:
-            raise ValueError("max_action_count cannot be negative")
 
 
 def evaluate_tv_plan(
@@ -44,16 +46,28 @@ def evaluate_tv_plan(
         blockers.append("tv_apply_disabled")
     if snapshot is None:
         blockers.append("tv_snapshot_incapable")
+    if snapshot is not None and snapshot.schema_version != "3":
+        blockers.append("tv_schema_v3_required")
+    if snapshot is not None and not snapshot.destination_capable:
+        blockers.append("tv_snapshot_incapable")
+    if snapshot is not None and (
+        snapshot.published_at > current_time or snapshot.generated_at > current_time
+    ):
+        blockers.append("tv_snapshot_future")
     if snapshot is not None and current_time - snapshot.published_at > _minutes(policy.max_snapshot_age_minutes):
         blockers.append("tv_snapshot_stale")
     if plan.collection_errors or not plan.applyable:
         blockers.append("tv_collection_errors")
+    for enabled, blocker in (
+        (policy.history_apply_enabled, "tv_history_apply_enabled"),
+        (policy.plex_library_mutation_enabled, "plex_library_mutation_enabled"),
+        (policy.season_file_deletion_enabled, "tv_season_file_deletion_enabled"),
+        (policy.terminal_series_deletion_enabled, "tv_terminal_series_deletion_enabled"),
+        (policy.no_recycle_bin_delete_enabled, "tv_no_recycle_bin_delete_enabled"),
+    ):
+        if enabled:
+            blockers.append(blocker)
 
-    executable = [
-        item
-        for item in plan.decisions
-        if item.action not in {"keep", "skip", "uncertain", "sonarr_adoption_candidate"}
-    ]
     action_ids = [item.action_id for item in plan.decisions]
     if len(set(action_ids)) != len(action_ids):
         blockers.append("tv_duplicate_actions")
@@ -73,8 +87,6 @@ def evaluate_tv_plan(
         blockers.append("tv_action_identity_invalid")
     if any(item.action in {"plex_add", "plex_remove"} for item in invalid_identity_actions):
         blockers.append("plex_identity_missing")
-    if len(executable) > policy.max_action_count:
-        blockers.append("tv_action_count_exceeded")
     if apply_requested and any(
         item.action == "sonarr_adoption_candidate" for item in plan.decisions
     ) and not policy.adoption_enabled:

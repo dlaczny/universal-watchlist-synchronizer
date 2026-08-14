@@ -8,8 +8,8 @@ tags:
   - sonarr
   - plex
   - operations
-timestamp: 2026-08-14T00:00:00Z
-version: 1.6.0
+timestamp: 2026-08-15T00:00:00Z
+version: 1.7.0
 ---
 
 # Safety Boundary
@@ -233,8 +233,18 @@ history or cleanup flag.
 
 TVDB is mandatory for Sonarr. Missing, nonpositive, or conflicting TVDB IDs
 are report blockers, not candidates for title/year matching. Plex needs an
-exact TVDB GUID, or an exact TMDB/IMDb GUID verified by the backend as the same
-TVDB show. An unknown or ambiguous Plex row must be reported and preserved.
+exact positive TVDB GUID; known TMDB/IMDb GUIDs must agree with the backend
+mapping for that same TVDB show. An unknown or ambiguous Plex row must be
+reported and preserved.
+In the current Plex identity model, a positive TVDB GUID is mutation authority;
+known TMDB or IMDb GUIDs are conflict checks and title matching never grants
+authority. A nonblank live-library title is discovery input only, and Plex
+Discover must return one show whose GUID evidence is compatible with that
+TVDB-anchored identity before an add. A missing library title, conflicting
+GUID, duplicate row, or ambiguous result is a `preserve`, never a guessed add.
+An unidentified live Watchlist row also blocks new adds until a fresh exact
+collection can exclude a duplicate. Future-dated generations are not fresh and
+cannot authorize destination writes.
 
 The worker selects regular seasons only: Season 1 for an unstarted Scrob-list
 show; otherwise Scrob Next Up's season, or the next aired numbered season after
@@ -255,6 +265,13 @@ specials never count. This any-season Plex rule does not change Sonarr's
 selected-season rule. Provider uncertainty preserves an existing exact Plex
 row and blocks a new add. A row outside the complete desired set is removable
 only through the bounded report-first workflow and exact identity checks.
+One fresh effective-apply run attempts at most 50 Plex mutations, including at
+most 25 removals, with additions first and positive TVDB order inside each
+action class. A successful applied batch returns exit code `4`; a partial
+action failure returns `2`. Either state requires complete source and
+destination recollection before another batch. Apply mode is never final
+convergence: after the last batch, disable per-run apply and require a final
+report-only run whose decisions contain only `keep`, `skip`, and `preserve`.
 
 # Reversible destination rollout (Historical)
 
@@ -335,11 +352,13 @@ docker compose -f deploy/production/compose.yaml exec -T movie-sync-worker \
   python sync_tv.py --once --apply --report-dir /app/data/reports
 ```
 
-Only after this review passes, run the same command a second time. The second
-report should converge to `keep` or `skip` decisions. If it does not, leave
-apply enabled only long enough to preserve evidence, return to report-only by
-setting `TV_SYNC_APPLY=false`, and investigate from fresh collection rather
-than replaying an old plan.
+Only after this review passes, recollect every source and destination. Run
+another supervised `--apply` batch only when that fresh report still contains
+approved mutations; review every batch before continuing. After the last
+batch, set `TV_SYNC_APPLY=false` and run `sync_tv.py --once` without `--apply`.
+Require `converged=true` and only `keep`, `skip`, or `preserve` decisions in
+that final report-only result. If either condition fails, investigate from the
+fresh collection rather than replaying an old plan.
 
 # Historical Trakt Device Authorization And Key-Ring Recovery
 

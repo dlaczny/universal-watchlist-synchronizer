@@ -71,6 +71,8 @@ def test_execute_tv_sync_allows_report_only_apply_blocker_and_writes_reports(tmp
     assert result.blockers == ("tv_apply_disabled",)
     assert result.json_path.exists()
     assert store.finished == [(3, "completed")]
+    assert result.run_state == "report_only_pending"
+    assert result.converged is False
 
 
 def test_parse_args_supports_required_tv_flags() -> None:
@@ -80,3 +82,54 @@ def test_parse_args_supports_required_tv_flags() -> None:
     assert args.report_dir == "reports"
     assert args.quiet is True
     assert args.once is True
+
+
+def test_apply_exit_contract_requires_fresh_recollection_and_final_report(tmp_path: Path) -> None:
+    class ApplyingExecutor:
+        def execute(self, plan, blockers, apply, adopt):
+            from src.services.tv_destination_executor import TvDestinationExecutionResult
+
+            assert apply is True
+            return TvDestinationExecutionResult(
+                plan,
+                ("completed",),
+                (),
+                attempted_plex_mutations=1,
+                successful_plex_mutations=1,
+                recollection_required=True,
+            )
+
+    result = execute_tv_sync(
+        collector=FakeCollector(),
+        planner=lambda collected: TvPlan(
+            "generation-1",
+            (
+                TvDecision(
+                    "a",
+                    "plex_watchlist",
+                    "plex_add",
+                    100,
+                    1,
+                    "safe",
+                    title="Example",
+                ),
+            ),
+            MappingProxyType({}),
+            (),
+            True,
+        ),
+        executor=ApplyingExecutor(),
+        state_store=FakeStateStore(),
+        policy=__import__(
+            "src.services.tv_sync_policy", fromlist=["TvSyncPolicy"]
+        ).TvSyncPolicy(enabled=True, apply_enabled=True),
+        apply_requested=True,
+        report_dir=tmp_path,
+        now=NOW,
+    )
+
+    assert result.exit_code == 4
+    assert result.run_state == "recollection_required"
+    assert result.recollection_required is True
+    assert result.final_report_required is True
+    assert result.converged is False

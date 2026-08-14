@@ -48,6 +48,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         "TV_SYNC_ENABLED",
         "TV_SYNC_APPLY",
         "TV_SYNC_ADOPT_EXISTING_DESTINATIONS",
+        "TRAKT_HISTORY_SYNC_APPLY",
         "TV_SYNC_ALLOW_SEASON_FILE_DELETION",
         "TV_SYNC_ALLOW_TERMINAL_SERIES_DELETION",
         "TV_SYNC_ALLOW_NO_RECYCLE_BIN_DELETE",
@@ -105,6 +106,7 @@ def test_tv_sync_defaults_are_disabled_and_conservative() -> None:
     assert config.tv_sync_enabled is False
     assert config.tv_sync_apply is False
     assert config.tv_sync_adopt_existing_destinations is False
+    assert config.trakt_history_sync_apply is False
     assert config.tv_sync_interval_seconds == 900
     assert config.tv_sync_max_snapshot_age_minutes == 30
 
@@ -227,6 +229,7 @@ def test_tv_sync_enabled_accepts_destination_settings_without_enabling_mutation(
 @pytest.mark.parametrize(
     ("key", "value"),
     [
+        ("TRAKT_HISTORY_SYNC_APPLY", "true"),
         ("TV_SYNC_ALLOW_SEASON_FILE_DELETION", "true"),
         ("TV_SYNC_ALLOW_TERMINAL_SERIES_DELETION", "true"),
         ("TV_SYNC_ALLOW_NO_RECYCLE_BIN_DELETE", "true"),

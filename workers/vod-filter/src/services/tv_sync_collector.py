@@ -21,9 +21,9 @@ class TvSyncCollector:
         watchlist = self._read("plex_watchlist", self.plex_client.get_watchlist_shows, errors, ())
         library = self._read(
             "plex_library",
-            lambda: self.plex_client.get_library_show_identities(self.plex_library_name),
+            self._read_plex_library,
             errors,
-            frozenset(),
+            (),
         )
         ownership_rows = self._read("worker_ownership", self.state_store.get_ownership, errors, ())
         ownership: list[TvOwnership] = []
@@ -44,6 +44,12 @@ class TvSyncCollector:
             ownership=tuple(ownership),
             collection_errors=tuple(errors),
         )
+
+    def _read_plex_library(self):
+        complete_reader = getattr(self.plex_client, "get_library_shows", None)
+        if callable(complete_reader):
+            return complete_reader(self.plex_library_name)
+        return self.plex_client.get_library_show_identities(self.plex_library_name)
 
     @staticmethod
     def _read(name: str, operation, errors: list[str], fallback):

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
+from pathlib import Path
 
 from src.clients.plex_tv_client import PlexTvShow, VerifiedTvIdentity
 from src.clients.sonarr_tv_client import SonarrSeries
@@ -11,6 +13,7 @@ from src.models.tv_sync import TvAvailability, TvEpisode, TvSeason, TvShow, TvSn
 from src.services.tv_destination_executor import TvDestinationExecutor
 from src.services.tv_sync_planner import build_tv_plan
 from src.services.tv_sync_policy import TvSyncPolicy, evaluate_tv_plan
+from sync_tv import execute_tv_sync
 
 
 NOW = datetime(2026, 7, 26, 12, tzinfo=timezone.utc)
@@ -21,12 +24,28 @@ class StateStore:
     def __init__(self) -> None:
         self.actions: list[tuple[str, str]] = []
         self.ownership: list[TvOwnership] = []
+        self.runs: list[tuple[int, str]] = []
 
     def record_action(self, action_id: str, action: str, status: str) -> None:
         self.actions.append((action, status))
 
     def record_ownership(self, destination: str, tvdb_id: int, origin: str) -> None:
         self.ownership.append(TvOwnership(destination, tvdb_id, origin))
+
+    def remove_ownership(self, destination: str, tvdb_id: int) -> None:
+        self.ownership = [
+            item
+            for item in self.ownership
+            if (item.destination, item.tvdb_id) != (destination, tvdb_id)
+        ]
+
+    def start_run(self, generation_id: str) -> int:
+        run_id = len(self.runs) + 1
+        self.runs.append((run_id, "running"))
+        return run_id
+
+    def finish_run(self, run_id: int, status: str) -> None:
+        self.runs[run_id - 1] = (run_id, status)
 
 
 class Sonarr:
@@ -100,6 +119,14 @@ def show(*, first: str, second: str | None = None, season_one_watched: bool = Fa
     seasons = [season(1, first, season_one_watched)]
     if second:
         seasons.append(season(2, second, False))
+    states = [value.availability.state for value in seasons]
+    aggregate = (
+        "available"
+        if "available" in states
+        else "confirmed_unavailable"
+        if all(value == "confirmed_unavailable" for value in states)
+        else "uncertain"
+    )
     return TvShow(
         9001,
         TVDB_ID,
@@ -108,6 +135,8 @@ def show(*, first: str, second: str | None = None, season_one_watched: bool = Fa
         tuple(seasons),
         next_episode_season=2 if second and season_one_watched else None,
         imdb_id="tt0009001",
+        scrob_next_up=bool(second and season_one_watched),
+        any_regular_season_availability=aggregate,
     )
 
 
@@ -219,3 +248,71 @@ def test_unknown_provider_is_quarantined_and_second_apply_converges_to_keep_or_s
     assert convergence_blockers == []
     assert convergence_result.errors == ()
     assert {item.action for item in converged_plan.decisions} <= {"keep", "skip"}
+
+
+class LiveCollector:
+    def __init__(self, plex: Plex, state: StateStore) -> None:
+        self.plex = plex
+        self.state = state
+        self.collect_count = 0
+
+    def collect(self) -> TvCollectedState:
+        self.collect_count += 1
+        return collected(
+            show(first="available"),
+            plex_existing=TVDB_ID in self.plex.watchlist,
+            ownership=tuple(self.state.ownership),
+        )
+
+
+def test_apply_stops_after_one_batch_and_final_convergence_recollects_report_only(
+    tmp_path: Path,
+) -> None:
+    state, sonarr, plex = StateStore(), Sonarr(), Plex()
+    collector = LiveCollector(plex, state)
+    executor = TvDestinationExecutor(
+        state,
+        sonarr,
+        plex,
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    )
+
+    applied = execute_tv_sync(
+        collector=collector,
+        planner=build_tv_plan,
+        executor=executor,
+        state_store=state,
+        policy=TvSyncPolicy(enabled=True, apply_enabled=True),
+        apply_requested=True,
+        report_dir=tmp_path,
+        now=NOW,
+    )
+
+    assert applied.exit_code == 4
+    assert applied.run_state == "recollection_required"
+    assert applied.recollection_required is True
+    assert applied.converged is False
+    assert collector.collect_count == 1
+    assert plex.watchlist == {TVDB_ID}
+
+    final = execute_tv_sync(
+        collector=collector,
+        planner=build_tv_plan,
+        executor=executor,
+        state_store=state,
+        policy=TvSyncPolicy(enabled=True, apply_enabled=False),
+        apply_requested=False,
+        report_dir=tmp_path,
+        now=NOW,
+    )
+
+    assert collector.collect_count == 2
+    assert final.exit_code == 0
+    assert final.run_state == "converged"
+    assert final.recollection_required is False
+    assert final.converged is True
+    payload = json.loads(final.json_path.read_text(encoding="utf-8"))
+    assert payload["mode"] == "report_only"
+    assert payload["converged"] is True
+    assert {item["action"] for item in payload["actions"]} <= {"keep", "skip", "preserve"}

@@ -54,11 +54,10 @@ def run_sync() -> int:
 
 
 def run_tv_sync() -> int:
-    """Lazily execute TV work only when the TV schedule is enabled."""
+    """Lazily execute scheduled TV work in report-only mode."""
     from sync_tv import main as sync_tv_main
 
-    apply_args = ["--apply"] if os.getenv("TV_SYNC_APPLY", "false").lower() == "true" else []
-    return sync_tv_main(apply_args)
+    return sync_tv_main([])
 
 
 def _advance_deadline(deadline: float, interval: int, now: float) -> float:

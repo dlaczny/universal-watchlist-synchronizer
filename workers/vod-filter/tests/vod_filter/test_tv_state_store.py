@@ -48,3 +48,12 @@ def test_tv_state_store_lease_is_exclusive_until_released(tmp_path: Path) -> Non
     assert store.acquire_lease("worker-b") is False
     store.release_lease("worker-a")
     assert store.acquire_lease("worker-b") is True
+
+
+def test_tv_state_store_removes_plex_ownership_after_successful_removal(tmp_path: Path) -> None:
+    store = TvStateStore(tmp_path / "vod-filter.db")
+    store.record_ownership("plex_watchlist", 101, "worker")
+
+    store.remove_ownership("plex_watchlist", 101)
+
+    assert store.get_ownership() == ()

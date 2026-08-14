@@ -31,6 +31,19 @@ def test_continuous_run_uses_single_movie_sync_entrypoint(monkeypatch):
     assert calls == [("movie_sync", [])]
 
 
+def test_scheduled_tv_run_never_synthesizes_explicit_apply_flag(monkeypatch) -> None:
+    continuous_sync = importlib.reload(importlib.import_module("continuous_sync"))
+    sync_tv = importlib.import_module("sync_tv")
+    calls: list[list[str]] = []
+    monkeypatch.setenv("TV_SYNC_APPLY", "true")
+    monkeypatch.setattr(sync_tv, "main", lambda argv: calls.append(argv) or 0)
+
+    exit_code = continuous_sync.run_tv_sync()
+
+    assert exit_code == 0
+    assert calls == [[]]
+
+
 class ManualClock:
     def __init__(self) -> None:
         self.now = 0.0

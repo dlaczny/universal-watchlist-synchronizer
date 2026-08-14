@@ -33,6 +33,10 @@ class TvSyncRunResult:
     blockers: tuple[str, ...]
     json_path: Path
     markdown_path: Path
+    run_state: str
+    recollection_required: bool
+    final_report_required: bool
+    converged: bool
 
 
 def execute_tv_sync(
@@ -67,16 +71,48 @@ def execute_tv_sync(
             adopt=apply and policy.adoption_enabled,
         )
         effective_blockers = tuple(blockers) if apply_requested else report_only_blockers(blockers)
-        exit_code = 2 if execution.errors else 3 if effective_blockers else 0
+        final_actions = {"keep", "skip", "preserve"}
+        final_report_required = apply and not effective_blockers
+        if execution.errors:
+            run_state = "partial_failure"
+            exit_code = 2
+        elif effective_blockers:
+            run_state = "blocked"
+            exit_code = 3
+        elif apply and execution.recollection_required:
+            run_state = "recollection_required"
+            exit_code = 4
+        elif apply:
+            run_state = "final_report_required"
+            exit_code = 4
+        elif all(decision.action in final_actions for decision in plan.decisions):
+            run_state = "converged"
+            exit_code = 0
+        else:
+            run_state = "report_only_pending"
+            exit_code = 0
+        converged = run_state == "converged"
         paths = write_tv_sync_reports(
             execution,
             blockers=blockers,
             report_dir=report_dir,
             run_id=run_id,
             mode="apply" if apply else "report_only",
+            run_state=run_state,
+            converged=converged,
+            final_report_required=final_report_required,
         )
-        state_store.finish_run(run_id, "completed" if exit_code == 0 else "failed")
-        return TvSyncRunResult(exit_code, tuple(blockers), paths.json_path, paths.markdown_path)
+        state_store.finish_run(run_id, "completed" if exit_code in {0, 4} else "failed")
+        return TvSyncRunResult(
+            exit_code,
+            tuple(blockers),
+            paths.json_path,
+            paths.markdown_path,
+            run_state,
+            execution.recollection_required,
+            final_report_required,
+            converged,
+        )
     except Exception:
         state_store.finish_run(run_id, "failed")
         raise
@@ -96,6 +132,11 @@ def build_tv_sync_policy(config) -> TvSyncPolicy:
         enabled=config.tv_sync_enabled,
         apply_enabled=config.tv_sync_apply,
         adoption_enabled=config.tv_sync_adopt_existing_destinations,
+        history_apply_enabled=config.trakt_history_sync_apply,
+        plex_library_mutation_enabled=False,
+        season_file_deletion_enabled=config.tv_sync_allow_season_file_deletion,
+        terminal_series_deletion_enabled=config.tv_sync_allow_terminal_series_deletion,
+        no_recycle_bin_delete_enabled=config.tv_sync_allow_no_recycle_bin_delete,
         max_snapshot_age_minutes=config.tv_sync_max_snapshot_age_minutes,
     )
 
@@ -146,7 +187,12 @@ def main(argv=None) -> int:
     except (ConfigurationError, Exception) as error:
         print(f"TV sync failed: {error}", file=sys.stderr)
         return 1
-    heartbeat_status = {0: "completed" if args.apply else "reconciliation", 2: "partial", 3: "blocked"}.get(result.exit_code, "failed")
+    heartbeat_status = {
+        0: "completed" if result.converged else "reconciliation",
+        2: "partial",
+        3: "blocked",
+        4: "reconciliation",
+    }.get(result.exit_code, "failed")
     write_heartbeat(
         config.database_path.parent / "last-run.json",
         status=heartbeat_status,
