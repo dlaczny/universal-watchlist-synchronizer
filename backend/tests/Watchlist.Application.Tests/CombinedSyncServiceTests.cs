@@ -126,6 +126,7 @@ public sealed class CombinedSyncServiceTests
                     1,
                     1,
                     1,
+                    1,
                     0,
                     false,
                     ["plex_history_phase_not_implemented", "worker_tv_mutation_disabled"]))

@@ -12,6 +12,15 @@ public static class TvEndpointRouteBuilderExtensions
     /// </summary>
     public static IEndpointRouteBuilder MapTvEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        endpoints.MapGet("/api/export/tv/sync-state", async (
+            ITvExportService exportService,
+            CancellationToken cancellationToken) =>
+        {
+            WorkerTvSnapshotDto? snapshot = await exportService
+                .GetTvSyncSnapshotAsync(cancellationToken);
+            return snapshot is null ? Results.NotFound() : Results.Ok(snapshot);
+        });
+
         RouteGroupBuilder integrations = endpoints.MapGroup("/api/integrations")
             .AddEndpointFilter<SyncApiKeyFilter>();
 

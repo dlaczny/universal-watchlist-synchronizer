@@ -44,7 +44,14 @@ public sealed class TvSyncApiTests
         HttpResponseMessage response = await client.PostAsync("/api/sync/tv", null);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await response.Content.ReadAsStringAsync()).Should().Contain("seeded-tv-generation");
+        string json = await response.Content.ReadAsStringAsync();
+        using JsonDocument body = JsonDocument.Parse(json);
+        body.RootElement.GetProperty("generationId").GetString()
+            .Should().Be("seeded-tv-generation");
+        body.RootElement.GetProperty("scrobWatchlistItemsFetched").GetInt32().Should().Be(3);
+        body.RootElement.GetProperty("completedHistoryItemsFetched").GetInt32().Should().Be(3);
+        body.RootElement.GetProperty("nextUpItemsFetched").GetInt32().Should().Be(1);
+        AssertNoLegacyTraktFields(json);
     }
 
     [Theory]
@@ -218,15 +225,22 @@ public sealed class TvSyncApiTests
         string body = await response.Content.ReadAsStringAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        body.Should().Contain("\"schemaVersion\":\"2\"");
+        body.Should().Contain("\"schemaVersion\":\"3\"");
         body.Should().Contain("\"generationId\":\"seeded-tv-generation\"");
         body.Should().Contain("\"mutationCapable\":false");
         body.Should().Contain("\"destinationSync\":{\"capable\":true");
         using JsonDocument document = JsonDocument.Parse(body);
+        document.RootElement.GetProperty("scrobWatchlistCount").GetInt32().Should().Be(3);
+        document.RootElement.GetProperty("completedHistoryCount").GetInt32().Should().Be(3);
+        document.RootElement.GetProperty("nextUpCount").GetInt32().Should().Be(1);
+        JsonElement show = document.RootElement.GetProperty("shows")[0];
+        show.GetProperty("sourceMembership").GetProperty("scrobWatchlist")
+            .GetBoolean().Should().BeTrue();
+        show.GetProperty("anyRegularSeasonAvailability").GetString().Should().Be("available");
         JsonElement season = document.RootElement.GetProperty("shows")[0].GetProperty("seasons")[0];
         season.GetProperty("polandAvailability").GetProperty("state").GetString().Should().Be("available");
-        body.Should().Contain("phase_1_read_only");
         body.Should().NotContain("seeded-access-token");
+        AssertNoLegacyTraktFields(body);
     }
 
     [Fact]
@@ -241,7 +255,39 @@ public sealed class TvSyncApiTests
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         body.Should().Contain("\"status\":\"seeded\"");
         body.Should().Contain("\"tv\":");
-        body.Should().Contain("\"connectionStatus\":\"connected\"");
+        body.Should().Contain("\"sourceStatus\":\"ready\"");
+        body.Should().Contain("\"lastSourcePoll\":\"2026-07-19T12:00:00+00:00\"");
+        body.Should().Contain("\"scrobWatchlistCount\":3");
+        body.Should().Contain("\"completedHistoryCount\":3");
+        body.Should().Contain("\"nextUpCount\":1");
         body.Should().Contain("\"mutationCapable\":false");
+        AssertNoLegacyTraktFields(body);
+    }
+
+    [Theory]
+    [InlineData("/api/export/tv/sync-state")]
+    [InlineData("/api/sync/status")]
+    public async Task TvRead_WhenCurrentGenerationIsSchemaV2_FailsClosed(string path)
+    {
+        using SeededApiFactory factory = new(serveLegacyTvGeneration: true);
+        using HttpClient client = factory.CreateClient();
+
+        HttpResponseMessage response = await client.GetAsync(path);
+        string json = await response.Content.ReadAsStringAsync();
+        using JsonDocument body = JsonDocument.Parse(json);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        body.RootElement.GetProperty("code").GetString()
+            .Should().Be("tv_schema_v3_generation_required");
+        AssertNoLegacyTraktFields(json);
+    }
+
+    private static void AssertNoLegacyTraktFields(string json)
+    {
+        string[] forbidden = ["traktId", "traktEpisodeId", "traktStatus", "inTraktWatchlist"];
+        foreach (string field in forbidden)
+        {
+            json.Contains(field, StringComparison.OrdinalIgnoreCase).Should().BeFalse();
+        }
     }
 }

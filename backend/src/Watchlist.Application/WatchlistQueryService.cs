@@ -50,17 +50,20 @@ public sealed class WatchlistQueryService(
                 .Select(ToDto));
         }
 
-        if (query.Collection is (WatchlistCollection.All or WatchlistCollection.Tv)
-            && query.Availability.Contains(AvailabilityStatus.UnknownMatch))
+        if (query.Collection is WatchlistCollection.All or WatchlistCollection.Tv)
         {
             PublishedTvGeneration? generation = await tvRepository.GetPublishedAsync(cancellationToken);
-            IEnumerable<TvShow> shows = generation?.Shows ?? [];
-            TvBrowseState desiredState = query.Collection == WatchlistCollection.All
-                ? TvBrowseState.Active
-                : query.TvState ?? TvBrowseState.Active;
-            browseItems.AddRange(shows
-                .Where(show => MatchesBrowseState(show, desiredState))
-                .Select(ToTvDto));
+            EnsureSchemaV3(generation);
+            if (query.Availability.Contains(AvailabilityStatus.UnknownMatch))
+            {
+                IEnumerable<TvShow> shows = generation?.Shows ?? [];
+                TvBrowseState desiredState = query.Collection == WatchlistCollection.All
+                    ? TvBrowseState.Active
+                    : query.TvState ?? TvBrowseState.Active;
+                browseItems.AddRange(shows
+                    .Where(show => MatchesBrowseState(show, desiredState))
+                    .Select(ToTvDto));
+            }
         }
 
         if (query.Availability.Contains(AvailabilityStatus.AvailableOnPlex))
@@ -90,7 +93,11 @@ public sealed class WatchlistQueryService(
     {
         if (IsPublishedTvId(id))
         {
-            TvShow? tvShow = await tvRepository.GetPublishedShowAsync(id, cancellationToken);
+            PublishedTvGeneration? generation = await tvRepository
+                .GetPublishedAsync(cancellationToken);
+            EnsureSchemaV3(generation);
+            TvShow? tvShow = generation?.Shows.SingleOrDefault(
+                show => string.Equals(show.Id, id, StringComparison.Ordinal));
             return tvShow is null ? null : ToTvDto(tvShow);
         }
 
@@ -121,7 +128,11 @@ public sealed class WatchlistQueryService(
     {
         if (IsPublishedTvId(id))
         {
-            TvShow? tvShow = await tvRepository.GetPublishedShowAsync(id, cancellationToken);
+            PublishedTvGeneration? generation = await tvRepository
+                .GetPublishedAsync(cancellationToken);
+            EnsureSchemaV3(generation);
+            TvShow? tvShow = generation?.Shows.SingleOrDefault(
+                show => string.Equals(show.Id, id, StringComparison.Ordinal));
             return tvShow is null ? null : ToTvDetailsDto(tvShow);
         }
 
@@ -158,8 +169,8 @@ public sealed class WatchlistQueryService(
         return new WatchlistItemDto(
             show.Id,
             "tv",
-            "trakt",
-            GetRequiredTraktId(show)
+            "scrob",
+            GetRequiredTmdbId(show)
                 .ToString(System.Globalization.CultureInfo.InvariantCulture),
             show.Title,
             show.Year,
@@ -190,8 +201,8 @@ public sealed class WatchlistQueryService(
         return new WatchlistItemDetailsDto(
             show.Id,
             "tv",
-            "trakt",
-            GetRequiredTraktId(show)
+            "scrob",
+            GetRequiredTmdbId(show)
                 .ToString(System.Globalization.CultureInfo.InvariantCulture),
             show.Title,
             show.Year,
@@ -225,25 +236,26 @@ public sealed class WatchlistQueryService(
         };
     }
 
-    private static long GetRequiredTraktId(TvShow show)
+    private static int GetRequiredTmdbId(TvShow show)
     {
-        if (show.TraktId is not > 0)
+        if (show.TmdbId is not > 0)
         {
             throw new TvPublishedGenerationInvalidException("tv_query_show_identity_missing");
         }
 
-        return show.TraktId.Value;
+        return show.TmdbId.Value;
     }
 
     private static TvBrowseDto ToTvBrowseDto(TvShow show)
     {
         TvSeasonProgress? relevantSeason = FindRelevantSeason(show);
         return new TvBrowseDto(
-            1,
+            3,
+            GetRequiredTmdbId(show),
             ToApiValue(show.LifecycleState),
             show.LastLifecycleEvent,
-            show.TraktStatus,
-            show.InWatchlist,
+            GetRequiredSourceStatus(show),
+            ToSourceMembershipDto(show),
             ToApiValue(show.IdentityStatus),
             show.AiredEpisodes,
             show.CompletedEpisodes,
@@ -251,6 +263,7 @@ public sealed class WatchlistQueryService(
             false,
             "unknown",
             ToProviderAvailabilityDto(show.Availability),
+            AggregateRegularSeasonAvailability(show.Seasons),
             relevantSeason?.SeasonNumber,
             relevantSeason is null ? null : ToProviderAvailabilityDto(relevantSeason.Availability));
     }
@@ -273,17 +286,19 @@ public sealed class WatchlistQueryService(
             .ToArray();
 
         return new TvDetailsDto(
-            1,
+            3,
+            GetRequiredTmdbId(show),
             ToApiValue(show.LifecycleState),
             show.LastLifecycleEvent,
-            show.TraktStatus,
-            show.InWatchlist,
+            GetRequiredSourceStatus(show),
+            ToSourceMembershipDto(show),
             ToApiValue(show.IdentityStatus),
             show.AiredEpisodes,
             show.CompletedEpisodes,
             ToEpisodeDto(show.LastWatchedEpisode),
             ToEpisodeDto(show.NextEpisode),
             ToProviderAvailabilityDto(show.Availability),
+            AggregateRegularSeasonAvailability(show.Seasons),
             new TvDestinationStatusDto("unknown", "unknown", null),
             seasons);
     }
@@ -307,12 +322,66 @@ public sealed class WatchlistQueryService(
         return episode is null
             ? null
             : new TvEpisodeProgressDto(
+                GetRequiredTmdbEpisodeId(episode),
                 episode.SeasonNumber,
                 episode.EpisodeNumber,
                 episode.Title,
                 episode.AiredAt,
                 episode.Watched,
                 episode.WatchedAt);
+    }
+
+    private static void EnsureSchemaV3(PublishedTvGeneration? generation)
+    {
+        if (generation is not null
+            && !string.Equals(generation.Manifest.SchemaVersion, "3", StringComparison.Ordinal))
+        {
+            throw new TvPublishedGenerationInvalidException("tv_query_schema_v3_required");
+        }
+    }
+
+    private static string GetRequiredSourceStatus(TvShow show)
+    {
+        if (string.IsNullOrWhiteSpace(show.SourceStatus))
+        {
+            throw new TvPublishedGenerationInvalidException("tv_query_source_status_missing");
+        }
+
+        return show.SourceStatus;
+    }
+
+    private static TvSourceMembershipDto ToSourceMembershipDto(TvShow show)
+    {
+        TvSourceMembership membership = show.SourceMembership
+            ?? throw new TvPublishedGenerationInvalidException("tv_query_source_membership_missing");
+        return new TvSourceMembershipDto(membership.ScrobWatchlist, membership.ScrobNextUp);
+    }
+
+    private static int GetRequiredTmdbEpisodeId(TvEpisodeProgress episode)
+    {
+        if (episode.TmdbEpisodeId is not > 0)
+        {
+            throw new TvPublishedGenerationInvalidException("tv_query_episode_identity_missing");
+        }
+
+        return episode.TmdbEpisodeId.Value;
+    }
+
+    private static string AggregateRegularSeasonAvailability(
+        IReadOnlyList<TvSeasonProgress> seasons)
+    {
+        TvProviderState[] states = seasons
+            .Where(season => season.SeasonNumber > 0)
+            .Select(season => season.Availability.State)
+            .ToArray();
+        if (states.Contains(TvProviderState.Available))
+        {
+            return "available";
+        }
+
+        return states.Length > 0 && states.All(state => state == TvProviderState.ConfirmedUnavailable)
+            ? "confirmed_unavailable"
+            : "uncertain";
     }
 
     private static TvProviderAvailabilityDto ToProviderAvailabilityDto(TvProviderAvailability availability)
@@ -550,7 +619,7 @@ public sealed class WatchlistQueryService(
 
     private static bool IsPublishedTvId(string id)
     {
-        return id.StartsWith("tv-trakt-", StringComparison.Ordinal);
+        return id.StartsWith("tv-tmdb-", StringComparison.Ordinal);
     }
 
     private static string ToApiValue(TvLifecycleState lifecycleState)

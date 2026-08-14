@@ -24,7 +24,8 @@ public sealed class SeededApiFactory(
     Action? tmdbTvSyncInvoked = null,
     Exception? tvSyncException = null,
     List<string>? capturedLogs = null,
-    bool useProductionCombinedSyncService = false) : WebApplicationFactory<Program>
+    bool useProductionCombinedSyncService = false,
+    bool serveLegacyTvGeneration = false) : WebApplicationFactory<Program>
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -66,7 +67,8 @@ public sealed class SeededApiFactory(
             RemoveLegacyTvMigrationHostedService(services);
             RemoveTvIndexHostedService(services);
             services.AddSingleton<IWatchlistReadRepository, SeededWatchlistReadRepository>();
-            services.AddSingleton<ITvShowReadRepository, SeededTvShowReadRepository>();
+            services.AddSingleton<ITvShowReadRepository>(
+                _ => new SeededTvShowReadRepository(serveLegacyTvGeneration));
             services.AddSingleton<ISyncStatusReadRepository, SeededSyncStatusReadRepository>();
             services.AddSingleton<ILetterboxdMovieSyncService>(
                 _ => new SeededLetterboxdMovieSyncService(letterboxdSyncException));
@@ -88,9 +90,12 @@ public sealed class SeededApiFactory(
                     _ => new SeededCombinedSyncService(combinedSyncException));
             }
             services.AddSingleton<ITvSyncService>(_ => new SeededTvSyncService(tvSyncException));
-            services.AddSingleton<ITvGenerationRepository, SeededTvGenerationRepository>();
+            services.AddSingleton<ITvGenerationRepository>(
+                _ => new SeededTvGenerationRepository(serveLegacyTvGeneration));
             services.AddSingleton<ITvExportService, TvExportService>();
-            services.AddSingleton<ITvStatusService, TvStatusService>();
+            services.AddSingleton<ITvStatusService>(serviceProvider => new TvStatusService(
+                serviceProvider.GetRequiredService<ITvGenerationRepository>(),
+                serviceProvider.GetRequiredService<TimeProvider>()));
             services.AddSingleton<ITmdbTvWatchlistSyncService>(
                 _ => new SeededTmdbTvWatchlistSyncService(
                     tmdbTvSyncException,
@@ -155,7 +160,8 @@ public sealed class SeededApiFactory(
         }
     }
 
-    private sealed class SeededTvShowReadRepository : ITvShowReadRepository
+    private sealed class SeededTvShowReadRepository(bool serveLegacyTvGeneration)
+        : ITvShowReadRepository
     {
         private static readonly TvProviderAvailability Availability = new(
             TvProviderState.Available,
@@ -164,21 +170,20 @@ public sealed class SeededApiFactory(
             "https://www.themoviedb.org/tv/456/watch?locale=PL",
             [new TvProviderOffer(8, "Netflix", TvProviderCategory.Flatrate, "https://image.tmdb.org/t/p/w500/logo%2fprivate.png")]);
 
-        private static readonly TvEpisodeProgress Episode = new(
-            501,
+        private static readonly TvEpisodeProgress Episode = TvEpisodeProgress.CreateV3(
             601,
             1,
             1,
-            "Pilot",
+            "Synthetic Episode",
             DateTimeOffset.Parse("2026-07-01T00:00:00Z"),
             false,
             null);
 
         private static readonly IReadOnlyList<TvShow> Shows =
         [
-            CreateShow("tv-trakt-12345", 12345, TvLifecycleState.Active),
-            CreateShow("tv-trakt-12346", 12346, TvLifecycleState.CaughtUp),
-            CreateShow("tv-trakt-12347", 12347, TvLifecycleState.RetiredTerminal)
+            CreateShow(456, TvLifecycleState.Active),
+            CreateShow(457, TvLifecycleState.CaughtUp),
+            CreateShow(458, TvLifecycleState.RetiredTerminal)
         ];
 
         internal static readonly PublishedTvGeneration Generation = new(
@@ -189,12 +194,12 @@ public sealed class SeededApiFactory(
                 DateTimeOffset.Parse("2026-07-19T11:59:00Z"),
                 DateTimeOffset.Parse("2026-07-19T12:00:00Z"),
                 DateTimeOffset.Parse("2026-07-19T12:00:00Z"),
-                new TraktActivityCursor(DateTimeOffset.Parse("2026-07-19T11:00:00Z"), DateTimeOffset.Parse("2026-07-19T11:00:00Z")),
-                1,
+                null,
+                null,
                 3,
-                1,
+                null,
                 3,
-                "v1",
+                "scrob-v1",
                 new Dictionary<string, string>(),
                 "membership",
                 "progress",
@@ -207,41 +212,57 @@ public sealed class SeededApiFactory(
                 [],
                 false,
                 ["plex_history_phase_not_implemented", "worker_tv_mutation_disabled"],
-                []),
+                [])
+            {
+                SchemaVersion = "3",
+                SourceFingerprintBefore = CreateFingerprint(),
+                SourceFingerprintAfter = CreateFingerprint(),
+                CompletedHistoryItemCount = 3,
+                NextUpItemCount = 1,
+                FilteredNextUpIdentityHash = new string('b', 64),
+                LastScheduledFullAt = DateTimeOffset.Parse("2026-07-19T12:00:00Z")
+            },
             Shows);
 
         public Task<PublishedTvGeneration?> GetPublishedAsync(CancellationToken cancellationToken)
         {
-            return Task.FromResult<PublishedTvGeneration?>(Generation);
+            return Task.FromResult<PublishedTvGeneration?>(serveLegacyTvGeneration
+                ? Generation with { Manifest = Generation.Manifest with { SchemaVersion = "2" } }
+                : Generation);
         }
 
         public Task<TvShow?> GetPublishedShowAsync(string id, CancellationToken cancellationToken)
         {
-            return Task.FromResult(Shows.SingleOrDefault(show => show.Id == id));
+            if (serveLegacyTvGeneration)
+            {
+                return Task.FromResult<TvShow?>(null);
+            }
+
+            TvShow? show = Shows.SingleOrDefault(item => item.Id == id);
+            return Task.FromResult(show);
         }
 
-        private static TvShow CreateShow(string id, long traktId, TvLifecycleState lifecycleState)
+        private static TvShow CreateShow(int tmdbId, TvLifecycleState lifecycleState)
         {
-            return new TvShow(
-                id,
-                traktId,
+            return TvShow.CreateV3(
+                tmdbId,
                 123,
-                456,
                 "tt1234567",
                 TvIdentityStatus.Verified,
-                "Seeded TV Show",
+                "Synthetic TV Show",
                 2026,
-                "A seeded TV overview.",
+                "A synthetic TV overview.",
                 "https://image.tmdb.org/t/p/w500/poster.png",
                 "https://image.tmdb.org/t/p/w1280/backdrop.png",
-                "returning series",
-                lifecycleState != TvLifecycleState.RetiredTerminal,
+                "returning_series",
+                new TvSourceMembership(
+                    lifecycleState == TvLifecycleState.Active,
+                    lifecycleState == TvLifecycleState.Active),
                 1,
                 0,
                 null,
                 Episode,
                 [new TvSeasonProgress(1, 1, 0, false, Availability, [Episode])],
-                [],
                 Availability,
                 lifecycleState,
                 lifecycleState == TvLifecycleState.Active ? null : "lifecycle_event",
@@ -250,12 +271,26 @@ public sealed class SeededApiFactory(
                 DateTimeOffset.Parse("2026-07-18T00:00:00Z"),
                 DateTimeOffset.Parse("2026-07-19T00:00:00Z"),
                 DateTimeOffset.Parse("2026-07-19T00:00:00Z"),
-                "seeded-tv-generation",
-                null);
+                "seeded-tv-generation");
         }
+
+        private static ScrobTvSourceFingerprint CreateFingerprint() => new(
+            7,
+            DateTimeOffset.Parse("2026-07-19T11:55:00Z"),
+            3,
+            new string('a', 64),
+            3,
+            new ScrobCompletedHistoryEvent(
+                99,
+                456,
+                1,
+                1,
+                DateTimeOffset.Parse("2026-07-19T11:00:00Z")),
+            new string('b', 64));
     }
 
-    private sealed class SeededTvGenerationRepository : ITvGenerationRepository
+    private sealed class SeededTvGenerationRepository(bool serveLegacyTvGeneration)
+        : ITvGenerationRepository
     {
         public Task StageAsync(TvGenerationDraft draft, CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -263,7 +298,10 @@ public sealed class SeededApiFactory(
 
         public Task<PublishedTvGeneration?> GetPublishedAsync(CancellationToken cancellationToken)
         {
-            return Task.FromResult<PublishedTvGeneration?>(SeededTvShowReadRepository.Generation);
+            PublishedTvGeneration generation = SeededTvShowReadRepository.Generation;
+            return Task.FromResult<PublishedTvGeneration?>(serveLegacyTvGeneration
+                ? generation with { Manifest = generation.Manifest with { SchemaVersion = "2" } }
+                : generation);
         }
     }
 
@@ -284,6 +322,7 @@ public sealed class SeededApiFactory(
                 "scheduled_full",
                 3,
                 3,
+                1,
                 3,
                 0,
                 false,
@@ -644,7 +683,7 @@ public sealed class SeededApiFactory(
                 DateTimeOffset.Parse("2026-06-05T12:00:04Z"),
                 new LetterboxdSyncResultDto("completed", DateTimeOffset.Parse("2026-06-05T12:00:00Z"), DateTimeOffset.Parse("2026-06-05T12:00:01Z"), 2, 2, 0, "letterboxd-snapshot"),
                 new TmdbMovieEnrichmentResultDto("completed", DateTimeOffset.Parse("2026-06-05T12:00:01Z"), DateTimeOffset.Parse("2026-06-05T12:00:02Z"), 2, 2, 0, 0),
-                new TvSyncResultDto("completed", DateTimeOffset.Parse("2026-06-05T12:00:04Z"), DateTimeOffset.Parse("2026-06-05T12:00:04Z"), "seeded-tv-generation", "scheduled_full", 3, 3, 3, 0, false, ["plex_history_phase_not_implemented", "worker_tv_mutation_disabled"]),
+                new TvSyncResultDto("completed", DateTimeOffset.Parse("2026-06-05T12:00:04Z"), DateTimeOffset.Parse("2026-06-05T12:00:04Z"), "seeded-tv-generation", "scheduled_full", 3, 3, 1, 3, 0, false, ["plex_history_phase_not_implemented", "worker_tv_mutation_disabled"]),
                 new PlexMovieSyncResultDto("completed", DateTimeOffset.Parse("2026-06-05T12:00:03Z"), DateTimeOffset.Parse("2026-06-05T12:00:04Z"), 1, 500, 500, 0, 40, 220, 3));
 
             return Task.FromResult(result);

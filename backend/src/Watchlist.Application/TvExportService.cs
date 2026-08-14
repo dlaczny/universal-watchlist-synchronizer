@@ -4,26 +4,43 @@ namespace Watchlist.Application;
 
 public sealed class TvExportService(ITvGenerationRepository generationRepository) : ITvExportService
 {
-    public async Task<WorkerTvSnapshotDto?> GetTvSyncSnapshotAsync(CancellationToken cancellationToken)
+    public async Task<WorkerTvSnapshotDto?> GetTvSyncSnapshotAsync(
+        CancellationToken cancellationToken)
     {
-        PublishedTvGeneration? published = await generationRepository.GetPublishedAsync(cancellationToken);
+        PublishedTvGeneration? published = await generationRepository
+            .GetPublishedAsync(cancellationToken);
         if (published is null)
         {
             return null;
         }
 
         TvGenerationManifest manifest = published.Manifest;
+        if (!string.Equals(manifest.SchemaVersion, "3", StringComparison.Ordinal))
+        {
+            throw new TvPublishedGenerationInvalidException("tv_export_schema_v3_required");
+        }
+
+        WorkerTvDestinationSyncDto destinationSync = ToDestinationSync(manifest);
+        if (!destinationSync.Capable)
+        {
+            throw new TvPublishedGenerationInvalidException("tv_export_generation_invalid");
+        }
+
         return new WorkerTvSnapshotDto(
-            "2",
+            "3",
             manifest.GenerationId,
             manifest.PublishedAt,
             manifest.CompletedAt,
             ToApiValue(manifest.Kind),
+            manifest.WatchlistItemCount,
+            manifest.CompletedHistoryItemCount,
+            manifest.NextUpItemCount,
             false,
-            ToDestinationSync(manifest),
+            destinationSync,
             manifest.HealthReasons,
             new WorkerTvPlexHistoryDto(false, false, null, null, null, null, null, null),
-            published.Shows.OrderBy(show => show.TraktId)
+            published.Shows
+                .OrderBy(show => GetRequiredTmdbId(show))
                 .Select(show => ToShow(show, manifest.CompletedAt))
                 .ToArray(),
             []);
@@ -31,49 +48,31 @@ public sealed class TvExportService(ITvGenerationRepository generationRepository
 
     private static WorkerTvShowDto ToShow(TvShow show, DateTimeOffset generatedAt)
     {
-        long traktId = show.TraktId.GetValueOrDefault();
-        if (traktId <= 0)
+        if (!string.Equals(show.SchemaVersion, "3", StringComparison.Ordinal))
         {
-            throw new TvPublishedGenerationInvalidException("tv_export_show_identity_missing");
+            throw new TvPublishedGenerationInvalidException("tv_export_show_schema_invalid");
         }
 
-        List<WorkerTvSeasonDto> seasons = show.Seasons
+        int tmdbId = GetRequiredTmdbId(show);
+        TvSourceMembership membership = show.SourceMembership
+            ?? throw new TvPublishedGenerationInvalidException("tv_export_source_membership_missing");
+        if (string.IsNullOrWhiteSpace(show.SourceStatus))
+        {
+            throw new TvPublishedGenerationInvalidException("tv_export_source_status_missing");
+        }
+
+        WorkerTvSeasonDto[] seasons = show.Seasons
             .OrderBy(season => season.SeasonNumber)
             .Select(season => ToSeason(season, show.LifecycleState, generatedAt))
-            .ToList();
-        if (show.SpecialEpisodeIdentities.Count > 0)
+            .ToArray();
+        if (seasons.Any(season => season.SeasonNumber <= 0))
         {
-            if (show.SpecialEpisodeIdentities.Any(episode => episode.TraktEpisodeId <= 0))
-            {
-                throw new TvPublishedGenerationInvalidException("tv_export_episode_identity_missing");
-            }
-
-            seasons.Insert(0, new WorkerTvSeasonDto(
-                0,
-                0,
-                0,
-                false,
-                [],
-                "not_authorized",
-                ToAvailability(show.Availability),
-                show.SpecialEpisodeIdentities.OrderBy(episode => episode.EpisodeNumber)
-                    .Select(episode => new WorkerTvEpisodeDto(
-                        episode.TraktEpisodeId,
-                        episode.SeasonNumber,
-                        episode.EpisodeNumber,
-                        episode.TvdbId,
-                        null,
-                        null,
-                        false,
-                        false,
-                        null,
-                        null,
-                        null,
-                        null))
-                    .ToArray()));
+            throw new TvPublishedGenerationInvalidException("tv_export_regular_season_invalid");
         }
-        bool activeOrCaughtUp = show.LifecycleState is TvLifecycleState.Active or TvLifecycleState.CaughtUp;
-        List<string> blockers = [TvBlockerCodes.Phase1ReadOnly];
+
+        bool activeOrCaughtUp = show.LifecycleState is
+            TvLifecycleState.Active or TvLifecycleState.CaughtUp;
+        List<string> blockers = [];
         if (show.IdentityStatus == TvIdentityStatus.Missing)
         {
             blockers.Add(TvBlockerCodes.IdentityMissingTvdb);
@@ -83,27 +82,31 @@ public sealed class TvExportService(ITvGenerationRepository generationRepository
             blockers.Add(TvBlockerCodes.IdentityConflict);
         }
 
+        string aggregateAvailability = AggregateRegularSeasonAvailability(show.Seasons);
         return new WorkerTvShowDto(
-            traktId,
+            tmdbId,
             show.TvdbId,
-            show.TmdbId,
             show.ImdbId,
             show.Title,
             show.Year,
             ToApiValue(show.IdentityStatus),
-            show.InWatchlist,
+            new TvSourceMembershipDto(membership.ScrobWatchlist, membership.ScrobNextUp),
             ToApiValue(show.LifecycleState),
             show.LifecycleVersion,
-            show.TraktStatus,
+            show.SourceStatus,
             show.AiredEpisodes,
             show.CompletedEpisodes,
             ToNullableEpisode(show.LastWatchedEpisode, generatedAt),
             ToNullableEpisode(show.NextEpisode, generatedAt),
             activeOrCaughtUp,
             activeOrCaughtUp,
-            show.InWatchlist || show.CompletedEpisodes < show.AiredEpisodes,
+            membership.IsPresent && string.Equals(
+                aggregateAvailability,
+                "available",
+                StringComparison.Ordinal),
             seasons,
             ToAvailability(show.Availability),
+            aggregateAvailability,
             blockers);
     }
 
@@ -116,11 +119,6 @@ public sealed class TvExportService(ITvGenerationRepository generationRepository
             .OrderBy(episode => episode.EpisodeNumber)
             .Select(episode => ToEpisode(episode, generatedAt))
             .ToArray();
-        if (episodes.Any(episode => episode.TraktEpisodeId <= 0))
-        {
-            throw new TvPublishedGenerationInvalidException("tv_export_episode_identity_missing");
-        }
-
         bool monitoredDesired = lifecycleState is TvLifecycleState.Active or TvLifecycleState.CaughtUp;
         return new WorkerTvSeasonDto(
             season.SeasonNumber,
@@ -167,16 +165,18 @@ public sealed class TvExportService(ITvGenerationRepository generationRepository
         return episode is null ? null : ToEpisode(episode, generatedAt);
     }
 
-    private static WorkerTvEpisodeDto ToEpisode(TvEpisodeProgress episode, DateTimeOffset generatedAt)
+    private static WorkerTvEpisodeDto ToEpisode(
+        TvEpisodeProgress episode,
+        DateTimeOffset generatedAt)
     {
-        long traktEpisodeId = episode.TraktEpisodeId.GetValueOrDefault();
-        if (traktEpisodeId <= 0)
+        int tmdbEpisodeId = episode.TmdbEpisodeId.GetValueOrDefault();
+        if (tmdbEpisodeId <= 0 || episode.SeasonNumber <= 0 || episode.EpisodeNumber <= 0)
         {
             throw new TvPublishedGenerationInvalidException("tv_export_episode_identity_missing");
         }
 
         return new WorkerTvEpisodeDto(
-            traktEpisodeId,
+            tmdbEpisodeId,
             episode.SeasonNumber,
             episode.EpisodeNumber,
             episode.TvdbId,
@@ -188,6 +188,33 @@ public sealed class TvExportService(ITvGenerationRepository generationRepository
             null,
             null,
             null);
+    }
+
+    private static int GetRequiredTmdbId(TvShow show)
+    {
+        if (show.TmdbId is not > 0)
+        {
+            throw new TvPublishedGenerationInvalidException("tv_export_show_identity_missing");
+        }
+
+        return show.TmdbId.Value;
+    }
+
+    private static string AggregateRegularSeasonAvailability(
+        IReadOnlyList<TvSeasonProgress> seasons)
+    {
+        TvProviderState[] states = seasons
+            .Where(season => season.SeasonNumber > 0)
+            .Select(season => season.Availability.State)
+            .ToArray();
+        if (states.Contains(TvProviderState.Available))
+        {
+            return "available";
+        }
+
+        return states.Length > 0 && states.All(state => state == TvProviderState.ConfirmedUnavailable)
+            ? "confirmed_unavailable"
+            : "uncertain";
     }
 
     private static TvProviderAvailabilityDto ToAvailability(TvProviderAvailability availability)

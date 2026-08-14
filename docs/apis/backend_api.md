@@ -6,8 +6,8 @@ tags:
   - api
   - backend
   - worker
-timestamp: 2026-07-31T00:00:00Z
-version: 0.6.0
+timestamp: 2026-08-13T00:00:00Z
+version: 0.7.0
 ---
 
 # Boundary
@@ -41,32 +41,43 @@ Invalid query values return `400`. Selecting Plex availability may include
 Plex-only movies with `source=plex` and `libraryMembership=plex_only`.
 `state` with `collection=all` or `collection=movie` returns `400`. TV browse
 and detail rows keep the existing common movie fields and add a nullable `tv`
-object. The JSON field names for its version-1 public contract are exact:
+object. `GET /api/watchlist/{id}` returns `404` when no cached item exists.
+These objects expose no credential, authorization, mutation, or apply field.
+
+The public TV contract is source-neutral schema v3. Common TV rows use
+`id=tv-tmdb-{tmdbId}`, `source=scrob`, and the positive TMDB ID as `sourceId`.
+The exact v3 TV field names are:
 
 ```text
 GET /api/watchlist?collection=tv
   items[].tv: {
-    contractVersion, lifecycleState, lastLifecycleEvent, traktStatus,
-    inWatchlist, identityStatus, airedEpisodes, completedEpisodes,
-    nextEpisode, seasonCleanupPending, plexAvailability, availability,
-    relevantSeasonNumber, relevantSeasonAvailability
+    contractVersion, tmdbId, lifecycleState, lastLifecycleEvent,
+    sourceStatus, sourceMembership, identityStatus, airedEpisodes,
+    completedEpisodes, nextEpisode, seasonCleanupPending, plexAvailability,
+    availability, anyRegularSeasonAvailability, relevantSeasonNumber,
+    relevantSeasonAvailability
   }
 
 GET /api/watchlist/{id}
   item.tv: {
-    contractVersion, lifecycleState, lastLifecycleEvent, traktStatus,
-    inWatchlist, identityStatus, airedEpisodes, completedEpisodes,
-    lastWatchedEpisode, nextEpisode, availability, destinations, seasons
+    contractVersion, tmdbId, lifecycleState, lastLifecycleEvent,
+    sourceStatus, sourceMembership, identityStatus, airedEpisodes,
+    completedEpisodes, lastWatchedEpisode, nextEpisode, availability,
+    anyRegularSeasonAvailability, destinations, seasons
   }
+  sourceMembership: { scrobWatchlist, scrobNextUp }
   seasons[]: { seasonNumber, airedEpisodes, completedEpisodes,
     hasKnownFutureEpisode, cleanupState, availability, episodes }
-  episodes[]: { seasonNumber, episodeNumber, title, airedAt, watched, watchedAt }
+  episodes[]: { tmdbEpisodeId, seasonNumber, episodeNumber, title, airedAt,
+    watched, watchedAt }
 ```
 
-`inWatchlist` is the public browse/detail membership field. `airedEpisodes` and
-`completedEpisodes` are public totals; they are deliberately not abbreviated.
-`GET /api/watchlist/{id}` returns `404` when no cached item exists. These
-objects expose no credential, authorization, mutation, or apply field.
+`contractVersion` is `3`. `anyRegularSeasonAvailability` is `available` when
+any regular season is available, `confirmed_unavailable` when every usable
+regular season is confirmed unavailable, and `uncertain` otherwise. Normal
+browse/detail reads require the current published generation to be schema v3;
+a retained schema-v2 current pointer returns HTTP `503` with
+`code=tv_schema_v3_generation_required` and is never translated.
 
 # Movie Sync
 
@@ -97,7 +108,7 @@ lifecycle transition or source snapshot.
 | `POST /api/sync/plex/movies` | Refresh Plex movie inventory and matching. |
 | `POST /api/sync/availability/refresh` | Run stale-aware Plex availability refresh. |
 | `POST /api/sync/tmdb/tv` | Returns `410 Gone` with `code=legacy_tv_sync_disabled`; the TMDB-account TV route is retired. |
-| `POST /api/sync/tv` | Runs one protected scheduled full Trakt TV read generation. Response includes source counts, provider failure count, generation ID/kind, and `mutationCapable=false`; destination eligibility is published only in the schema-v2 export. |
+| `POST /api/sync/tv` | Runs one protected scheduled full TV generation. The source-neutral response includes `scrobWatchlistItemsFetched`, `completedHistoryItemsFetched`, `nextUpItemsFetched`, provider failure count, generation ID/kind, and `mutationCapable=false`. |
 | `POST /api/sync/all` | Runs the established movie sequence and then one scheduled full TV generation when TV is wired; typed TV failures produce an HTTP `200` partial combined result. |
 
 TV source/validation/race failures publish no candidate and preserve the
@@ -114,7 +125,8 @@ The successful manual TV sync result has this exact JSON shape:
 ```text
 {
   status, startedAt, finishedAt, generationId, kind,
-  watchlistItemsFetched, progressItemsFetched, showsPublished,
+  scrobWatchlistItemsFetched, completedHistoryItemsFetched,
+  nextUpItemsFetched, showsPublished,
   providerFailures, mutationCapable, healthReasons
 }
 ```
@@ -193,10 +205,21 @@ only active Letterboxd IDs from the latest published manifest. Watched rows are
 retained for audit and cleanup authorization but are absent from normal reads.
 
 `GET /api/export/tv/sync-state` is read-only and returns `404` until one TV
-generation has been published. Schema version `2` adds
-`destinationSync: { capable, blockers }` and each regular season's
-`polandAvailability`; it preserves `mutationCapable=false`, the legacy health
-reasons, incapable Plex-history block, and empty cleanup authorization list.
+generation has been published. It requires a valid current schema-v3
+generation and returns HTTP `503` with `code=tv_schema_v3_generation_required`
+for a retained schema-v2 current pointer or invalid v3 publication. The exact
+top-level source counts are `scrobWatchlistCount`, `completedHistoryCount`, and
+`nextUpCount`. `destinationSync: { capable, blockers }` remains generation
+capability evidence, `mutationCapable=false`, Plex history remains incapable,
+and cleanup authorizations remain empty.
+
+Each v3 worker show contains `tmdbId`, supporting `tvdbId`/`imdbId`,
+`sourceMembership`, `sourceStatus`, source-neutral `lifecycleState`, regular
+seasons with `polandAvailability`, and aggregate
+`anyRegularSeasonAvailability`. Episodes contain `tmdbEpisodeId` plus positive
+`seasonNumber` and `episodeNumber`. The serialized v3 browse, detail, status,
+sync-result, and export objects contain no legacy Trakt show/episode identity,
+status, or membership field.
 `destinationSync.capable` means only that the immutable generation is valid,
 published, and has no manifest validation failures. It is not an apply command,
 and the worker still requires complete live collection, exact identity, current
@@ -220,13 +243,16 @@ persisted backend sync status. Its optional TV object uses exact names:
 {
   status, lastSuccessfulSyncAt,
   tv: {
-    connectionStatus, lastActivityPoll, lastCompleteGeneration, generationAge,
+    sourceStatus, lastSourcePoll, lastCompleteGeneration, generationAge,
+    scrobWatchlistCount, completedHistoryCount, nextUpCount,
     activeCount, caughtUpCount, sourceRemovedCount, providerErrorCount,
     mutationCapable, healthReasons
   }
 }
 ```
 
+`sourceStatus` is `ready` when a valid current schema-v3 generation is readable
+and `lastSourcePoll` is that generation's completed coherent collection time.
 The protected `GET /api/integrations/trakt/status` is different: it reports
 only the Trakt connection state and must not be used as a substitute for this
 public operational status.

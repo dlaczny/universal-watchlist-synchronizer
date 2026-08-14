@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FluentAssertions;
 using Watchlist.Application;
 using Watchlist.Domain;
@@ -6,79 +7,166 @@ namespace Watchlist.Application.Tests;
 
 public sealed class TvExportServiceTests
 {
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     [Fact]
-    public async Task Export_MapsTheSinglePublishedGenerationAndKeepsMutationsLocked()
+    public async Task Export_MapsOnlyThePublishedSchemaV3Generation()
     {
         TvExportService service = new(new FakeRepository(CreatePublishedGeneration()));
 
         WorkerTvSnapshotDto? snapshot = await service.GetTvSyncSnapshotAsync(CancellationToken.None);
 
         snapshot.Should().NotBeNull();
-        snapshot!.SchemaVersion.Should().Be("2");
+        snapshot!.SchemaVersion.Should().Be("3");
         snapshot.GenerationId.Should().Be("tv-generation");
+        snapshot.ScrobWatchlistCount.Should().Be(1);
+        snapshot.CompletedHistoryCount.Should().Be(1);
+        snapshot.NextUpCount.Should().Be(1);
         snapshot.MutationCapable.Should().BeFalse();
-        snapshot.DestinationSync.Capable.Should().BeTrue();
-        snapshot.DestinationSync.Blockers.Should().BeEmpty();
-        snapshot.HealthReasons.Should().ContainInOrder(
-            "plex_history_phase_not_implemented", "worker_tv_mutation_disabled");
-        snapshot.PlexHistory.Should().Be(new WorkerTvPlexHistoryDto(false, false, null, null, null, null, null, null));
+        snapshot.DestinationSync.Should().Be(new WorkerTvDestinationSyncDto(true, []));
         WorkerTvShowDto show = snapshot.Shows.Should().ContainSingle().Which;
-        show.LifecycleState.Should().Be("source_removed");
-        show.SonarrDesired.Should().BeFalse();
-        show.PlexWatchlistDesired.Should().BeTrue();
-        show.Blockers.Should().Equal("phase_1_read_only");
-        show.Seasons.Single(season => season.SeasonNumber == 0).Episodes.Should().ContainSingle()
-            .Which.TraktEpisodeId.Should().Be(800);
-        WorkerTvSeasonDto season = show.Seasons.Single(season => season.SeasonNumber == 1);
-        season.SearchAiredUnwatchedEpisodes.Should().Equal(1);
-        season.PolandAvailability.State.Should().Be("confirmed_unavailable");
+        show.TmdbId.Should().Be(72);
+        show.SourceStatus.Should().Be("returning_series");
+        show.SourceMembership.Should().Be(new TvSourceMembershipDto(true, true));
+        show.LifecycleState.Should().Be("active");
+        show.AnyRegularSeasonAvailability.Should().Be("available");
+        WorkerTvSeasonDto season = show.Seasons.Should().ContainSingle().Which;
+        season.SeasonNumber.Should().Be(1);
+        season.PolandAvailability.State.Should().Be("available");
+        WorkerTvEpisodeDto episode = season.Episodes.Should().ContainSingle().Which;
+        episode.TmdbEpisodeId.Should().Be(700);
+        episode.SeasonNumber.Should().Be(1);
+        episode.EpisodeNumber.Should().Be(1);
     }
 
     [Fact]
-    public async Task Export_InvalidPublishedGeneration_BlocksDestinationSync()
+    public async Task Export_SerializedSchemaV3ShapeContainsNoTraktFields()
     {
-        TvExportService service = new(new FakeRepository(CreatePublishedGeneration(validationStatus: "invalid")));
-
+        TvExportService service = new(new FakeRepository(CreatePublishedGeneration()));
         WorkerTvSnapshotDto? snapshot = await service.GetTvSyncSnapshotAsync(CancellationToken.None);
 
-        snapshot.Should().NotBeNull();
-        snapshot!.DestinationSync.Capable.Should().BeFalse();
-        snapshot.DestinationSync.Blockers.Should().Equal("tv_generation_not_valid");
+        string json = JsonSerializer.Serialize(snapshot, JsonOptions);
+        using JsonDocument document = JsonDocument.Parse(json);
+
+        JsonElement root = document.RootElement;
+        root.GetProperty("schemaVersion").GetString().Should().Be("3");
+        JsonElement show = root.GetProperty("shows")[0];
+        show.GetProperty("tmdbId").GetInt32().Should().Be(72);
+        show.GetProperty("sourceMembership").GetProperty("scrobWatchlist")
+            .GetBoolean().Should().BeTrue();
+        show.GetProperty("anyRegularSeasonAvailability").GetString().Should().Be("available");
+        JsonElement episode = show.GetProperty("seasons")[0].GetProperty("episodes")[0];
+        episode.GetProperty("tmdbEpisodeId").GetInt32().Should().Be(700);
+        AssertNoLegacyTraktFields(json);
+    }
+
+    [Theory]
+    [InlineData("2", "valid", "tv_export_schema_v3_required")]
+    [InlineData("3", "invalid", "tv_export_generation_invalid")]
+    public async Task Export_IncompatibleCurrentGeneration_FailsClosed(
+        string schemaVersion,
+        string validationStatus,
+        string expectedCode)
+    {
+        TvExportService service = new(new FakeRepository(
+            CreatePublishedGeneration(schemaVersion, validationStatus)));
+
+        Func<Task> action = async () =>
+            await service.GetTvSyncSnapshotAsync(CancellationToken.None);
+
+        TvPublishedGenerationInvalidException exception = (await action.Should()
+            .ThrowAsync<TvPublishedGenerationInvalidException>()).Which;
+        exception.Code.Should().Be(expectedCode);
     }
 
     private static PublishedTvGeneration CreatePublishedGeneration(
-        string validationStatus = "valid",
-        IReadOnlyList<string>? validationFailures = null)
+        string schemaVersion = "3",
+        string validationStatus = "valid")
     {
-        DateTimeOffset timestamp = DateTimeOffset.Parse("2026-07-19T12:00:00Z");
-        TvProviderAvailability availability = new(TvProviderState.Unknown, "PL", null, null, []);
-        TvProviderAvailability seasonAvailability = new(
-            TvProviderState.ConfirmedUnavailable,
+        DateTimeOffset timestamp = DateTimeOffset.Parse("2026-08-05T12:00:00Z");
+        TvProviderAvailability availability = new(
+            TvProviderState.Available,
             "PL",
             timestamp,
             null,
-            []);
-        TvEpisodeProgress episode = new(700, 701, 1, 1, "Pilot", timestamp.AddDays(-1), false, null);
-        TvShow show = new(
-            "tv-trakt-70", 70, 71, 72, "tt0000070", TvIdentityStatus.Verified,
-            "Exported Show", 2026, null, null, null, "ended", false, 1, 0,
-            null, episode, [new TvSeasonProgress(1, 1, 0, false, seasonAvailability, [episode])],
-            [new TvSpecialEpisodeIdentity(800, 801, 0, 1)], availability,
-            TvLifecycleState.SourceRemoved, "tv:70:3:source_removed", 3, 2,
-            timestamp.AddDays(-2), timestamp, timestamp, "tv-generation", null);
+            [new TvProviderOffer(8, "Provider", TvProviderCategory.Flatrate, null)]);
+        TvEpisodeProgress episode = TvEpisodeProgress.CreateV3(
+            700,
+            1,
+            1,
+            "Episode",
+            timestamp.AddDays(-1),
+            false,
+            null);
+        TvShow show = TvShow.CreateV3(
+            72,
+            71,
+            "tt0000070",
+            TvIdentityStatus.Verified,
+            "Synthetic Show",
+            2026,
+            null,
+            null,
+            null,
+            "returning_series",
+            new TvSourceMembership(true, true),
+            1,
+            0,
+            null,
+            episode,
+            [new TvSeasonProgress(1, 1, 0, false, availability, [episode])],
+            availability,
+            TvLifecycleState.Active,
+            null,
+            1,
+            0,
+            timestamp.AddDays(-2),
+            timestamp,
+            timestamp,
+            "tv-generation");
+        ScrobTvSourceFingerprint fingerprint = new(
+            7,
+            timestamp.AddMinutes(-2),
+            1,
+            new string('a', 64),
+            1,
+            new ScrobCompletedHistoryEvent(99, 72, 1, 1, timestamp.AddDays(-1)),
+            new string('b', 64));
         TvGenerationManifest manifest = new(
-            "tv-generation", null, TvGenerationKind.ScheduledFull, timestamp.AddMinutes(-1), timestamp,
-            timestamp, new TraktActivityCursor(timestamp.AddMinutes(-2), timestamp.AddMinutes(-2)),
-            1, 1, 1, 1, "v1", new Dictionary<string, string>(), "membership", "progress",
-            null, null, timestamp, validationStatus, validationFailures ?? [], [], [], false,
-            ["plex_history_phase_not_implemented", "worker_tv_mutation_disabled"], []);
+            "tv-generation", null, TvGenerationKind.ScheduledFull,
+            timestamp.AddMinutes(-1), timestamp, timestamp, null, null, 1, null, 1,
+            "scrob-v1", new Dictionary<string, string>(), "membership", "progress",
+            null, null, timestamp, validationStatus, [], [], [], false,
+            ["plex_history_phase_not_implemented", "worker_tv_mutation_disabled"], [])
+        {
+            SchemaVersion = schemaVersion,
+            SourceFingerprintBefore = fingerprint,
+            SourceFingerprintAfter = fingerprint,
+            CompletedHistoryItemCount = 1,
+            NextUpItemCount = 1,
+            FilteredNextUpIdentityHash = new string('b', 64),
+            LastScheduledFullAt = timestamp
+        };
         return new PublishedTvGeneration(manifest, [show]);
+    }
+
+    private static void AssertNoLegacyTraktFields(string json)
+    {
+        string[] forbidden = ["traktId", "traktEpisodeId", "traktStatus", "inTraktWatchlist"];
+        foreach (string field in forbidden)
+        {
+            json.Contains(field, StringComparison.OrdinalIgnoreCase).Should().BeFalse();
+        }
     }
 
     private sealed class FakeRepository(PublishedTvGeneration published) : ITvGenerationRepository
     {
-        public Task StageAsync(TvGenerationDraft draft, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task PublishAsync(TvGenerationManifest manifest, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StageAsync(TvGenerationDraft draft, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public Task PublishAsync(TvGenerationManifest manifest, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
         public Task<PublishedTvGeneration?> GetPublishedAsync(CancellationToken cancellationToken) =>
             Task.FromResult<PublishedTvGeneration?>(published);
     }

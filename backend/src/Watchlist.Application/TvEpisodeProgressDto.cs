@@ -1,6 +1,7 @@
 namespace Watchlist.Application;
 
 public sealed record TvEpisodeProgressDto(
+    int TmdbEpisodeId,
     int SeasonNumber,
     int EpisodeNumber,
     string? Title,

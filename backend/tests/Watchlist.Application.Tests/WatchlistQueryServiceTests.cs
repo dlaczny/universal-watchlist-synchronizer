@@ -18,7 +18,7 @@ public sealed class WatchlistQueryServiceTests
         ];
         WatchlistQueryService service = new(
             new StubWatchlistReadRepository(items),
-            new StubTvShowReadRepository([CreateTvShow("tv-trakt-12345", TvLifecycleState.Active)]));
+            new StubTvShowReadRepository([CreateTvShow("tv-tmdb-12345", TvLifecycleState.Active)]));
         WatchlistQuery query = new(
             WatchlistCollection.All,
             new HashSet<AvailabilityStatus> { AvailabilityStatus.AvailableOnPlex, AvailabilityStatus.NotOnPlex, AvailabilityStatus.UnknownMatch },
@@ -27,14 +27,14 @@ public sealed class WatchlistQueryServiceTests
 
         IReadOnlyList<WatchlistItemDto> result = await service.GetItemsAsync(query, CancellationToken.None);
 
-        result.Select(item => item.Id).Should().Equal("tv-trakt-12345", "old-movie");
+        result.Select(item => item.Id).Should().Equal("tv-tmdb-12345", "old-movie");
     }
 
     [Theory]
-    [InlineData(null, "tv-trakt-12345")]
-    [InlineData(TvBrowseState.Active, "tv-trakt-12345")]
-    [InlineData(TvBrowseState.CaughtUp, "tv-trakt-45678")]
-    [InlineData(TvBrowseState.Retired, "tv-trakt-78901")]
+    [InlineData(null, "tv-tmdb-12345")]
+    [InlineData(TvBrowseState.Active, "tv-tmdb-12345")]
+    [InlineData(TvBrowseState.CaughtUp, "tv-tmdb-45678")]
+    [InlineData(TvBrowseState.Retired, "tv-tmdb-78901")]
     public async Task GetItemsAsync_WhenCollectionTv_AppliesPublishedTvState(
         TvBrowseState? state,
         string expectedId)
@@ -43,10 +43,10 @@ public sealed class WatchlistQueryServiceTests
             new StubWatchlistReadRepository([]),
             new StubTvShowReadRepository(
             [
-                CreateTvShow("tv-trakt-12345", TvLifecycleState.Active),
-                CreateTvShow("tv-trakt-45678", TvLifecycleState.CaughtUp),
-                CreateTvShow("tv-trakt-78901", TvLifecycleState.RetiredTerminal),
-                CreateTvShow("tv-trakt-99999", TvLifecycleState.SourceRemoved)
+                CreateTvShow("tv-tmdb-12345", TvLifecycleState.Active),
+                CreateTvShow("tv-tmdb-45678", TvLifecycleState.CaughtUp),
+                CreateTvShow("tv-tmdb-78901", TvLifecycleState.RetiredTerminal),
+                CreateTvShow("tv-tmdb-99999", TvLifecycleState.SourceRemoved)
             ]));
         WatchlistQuery query = new(
             WatchlistCollection.Tv,
@@ -58,7 +58,7 @@ public sealed class WatchlistQueryServiceTests
 
         result.Should().ContainSingle();
         result[0].Id.Should().Be(expectedId);
-        result[0].Source.Should().Be("trakt");
+        result[0].Source.Should().Be("scrob");
         result[0].AvailabilityStatus.Should().Be("unknown_match");
         result[0].Tv.Should().NotBeNull();
     }
@@ -68,13 +68,13 @@ public sealed class WatchlistQueryServiceTests
     {
         WatchlistQueryService service = new(
             new StubWatchlistReadRepository([]),
-            new StubTvShowReadRepository([CreateTvShow("tv-trakt-12345", TvLifecycleState.Active)]));
+            new StubTvShowReadRepository([CreateTvShow("tv-tmdb-12345", TvLifecycleState.Active)]));
 
-        WatchlistItemDetailsDto? result = await service.GetItemDetailsAsync("tv-trakt-12345", CancellationToken.None);
+        WatchlistItemDetailsDto? result = await service.GetItemDetailsAsync("tv-tmdb-12345", CancellationToken.None);
 
         result.Should().NotBeNull();
         result!.MediaType.Should().Be("tv");
-        result.Source.Should().Be("trakt");
+        result.Source.Should().Be("scrob");
         result.Tv.Should().NotBeNull();
         result.Tv!.Destinations.SonarrState.Should().Be("unknown");
         result.Tv.Seasons.Should().ContainSingle();
@@ -122,7 +122,7 @@ public sealed class WatchlistQueryServiceTests
         ];
         WatchlistQueryService service = new(
             new StubWatchlistReadRepository(items),
-            new StubTvShowReadRepository([CreateTvShow("tv-trakt-1", TvLifecycleState.Active)]));
+            new StubTvShowReadRepository([CreateTvShow("tv-tmdb-1", TvLifecycleState.Active)]));
         WatchlistQuery query = new(
             WatchlistCollection.Tv,
             new HashSet<AvailabilityStatus> { AvailabilityStatus.UnknownMatch },
@@ -131,7 +131,7 @@ public sealed class WatchlistQueryServiceTests
         IReadOnlyList<WatchlistItemDto> result = await service.GetItemsAsync(query, CancellationToken.None);
 
         result.Should().ContainSingle();
-        result[0].Id.Should().Be("tv-trakt-1");
+        result[0].Id.Should().Be("tv-tmdb-1");
         result[0].MediaType.Should().Be("tv");
     }
 
@@ -170,7 +170,7 @@ public sealed class WatchlistQueryServiceTests
         WatchlistQueryService service = new(
             new StubWatchlistReadRepository(items),
             new StubTvShowReadRepository(
-                [CreateTvShow("tv-trakt-2", TvLifecycleState.Active) with { AddedAt = latestAddedAt, Title = "Second" }]));
+                [CreateTvShow("tv-tmdb-2", TvLifecycleState.Active) with { AddedAt = latestAddedAt, Title = "Second" }]));
         WatchlistQuery query = new(
             WatchlistCollection.All,
             new HashSet<AvailabilityStatus> { AvailabilityStatus.AvailableOnPlex, AvailabilityStatus.UnknownMatch },
@@ -178,7 +178,7 @@ public sealed class WatchlistQueryServiceTests
 
         IReadOnlyList<WatchlistItemDto> result = await service.GetItemsAsync(query, CancellationToken.None);
 
-        result.Select(item => item.Id).Should().Equal("tie-first", "tv-trakt-2", "older");
+        result.Select(item => item.Id).Should().Equal("tie-first", "tv-tmdb-2", "older");
     }
 
     [Fact]
@@ -191,7 +191,7 @@ public sealed class WatchlistQueryServiceTests
         ];
         WatchlistQueryService service = new(
             new StubWatchlistReadRepository(items),
-            new StubTvShowReadRepository([CreateTvShow("tv-trakt-3", TvLifecycleState.Active) with { Title = "Andor" }]));
+            new StubTvShowReadRepository([CreateTvShow("tv-tmdb-3", TvLifecycleState.Active) with { Title = "Andor" }]));
         WatchlistQuery query = new(
             WatchlistCollection.All,
             new HashSet<AvailabilityStatus>
@@ -477,12 +477,12 @@ public sealed class WatchlistQueryServiceTests
                 DateTimeOffset.Parse("2026-07-19T11:59:00Z"),
                 DateTimeOffset.Parse("2026-07-19T12:00:00Z"),
                 DateTimeOffset.Parse("2026-07-19T12:00:00Z"),
-                new TraktActivityCursor(DateTimeOffset.Parse("2026-07-19T11:00:00Z"), DateTimeOffset.Parse("2026-07-19T11:00:00Z")),
-                1,
+                null,
+                null,
                 shows.Count,
-                1,
+                null,
                 shows.Count,
-                "v1",
+                "scrob-v1",
                 new Dictionary<string, string>(),
                 "membership",
                 "progress",
@@ -495,7 +495,16 @@ public sealed class WatchlistQueryServiceTests
                 [],
                 false,
                 ["plex_history_phase_not_implemented", "worker_tv_mutation_disabled"],
-                []),
+                [])
+            {
+                SchemaVersion = "3",
+                SourceFingerprintBefore = CreateFingerprint(shows.Count),
+                SourceFingerprintAfter = CreateFingerprint(shows.Count),
+                CompletedHistoryItemCount = shows.Count,
+                NextUpItemCount = shows.Count,
+                FilteredNextUpIdentityHash = new string('b', 64),
+                LastScheduledFullAt = DateTimeOffset.Parse("2026-07-19T12:00:00Z")
+            },
             shows);
 
         public Task<PublishedTvGeneration?> GetPublishedAsync(CancellationToken cancellationToken)
@@ -509,11 +518,26 @@ public sealed class WatchlistQueryServiceTests
         }
     }
 
+    private static ScrobTvSourceFingerprint CreateFingerprint(int count) => new(
+        7,
+        DateTimeOffset.Parse("2026-07-19T11:55:00Z"),
+        count,
+        new string('a', 64),
+        count,
+        count == 0
+            ? null
+            : new ScrobCompletedHistoryEvent(
+                99,
+                1,
+                1,
+                1,
+                DateTimeOffset.Parse("2026-07-19T11:00:00Z")),
+        new string('b', 64));
+
     private static TvShow CreateTvShow(string id, TvLifecycleState lifecycleState)
     {
-        long traktId = long.Parse(id["tv-trakt-".Length..], System.Globalization.CultureInfo.InvariantCulture);
-        TvEpisodeProgress episode = new(
-            555,
+        int tmdbId = int.Parse(id["tv-tmdb-".Length..], System.Globalization.CultureInfo.InvariantCulture);
+        TvEpisodeProgress episode = TvEpisodeProgress.CreateV3(
             777,
             1,
             1,
@@ -528,11 +552,9 @@ public sealed class WatchlistQueryServiceTests
             "https://www.themoviedb.org/tv/123/watch?locale=PL",
             [new TvProviderOffer(8, "Netflix", TvProviderCategory.Flatrate, "https://image.tmdb.org/t/p/w500/logo.png")]);
 
-        return new TvShow(
-            id,
-            traktId,
+        return TvShow.CreateV3(
+            tmdbId,
             123,
-            456,
             "tt1234567",
             TvIdentityStatus.Verified,
             "Example TV Show",
@@ -540,14 +562,15 @@ public sealed class WatchlistQueryServiceTests
             "A TV overview.",
             "https://image.tmdb.org/t/p/w500/poster.png",
             "https://image.tmdb.org/t/p/w1280/backdrop.png",
-            "returning series",
-            lifecycleState != TvLifecycleState.RetiredTerminal,
+            "returning_series",
+            new TvSourceMembership(
+                lifecycleState == TvLifecycleState.Active,
+                lifecycleState == TvLifecycleState.Active),
             1,
             0,
             null,
             episode,
             [new TvSeasonProgress(1, 1, 0, false, availability, [episode])],
-            [],
             availability,
             lifecycleState,
             lifecycleState == TvLifecycleState.Active ? null : "lifecycle_event",
@@ -556,8 +579,7 @@ public sealed class WatchlistQueryServiceTests
             AddedAt,
             UpdatedAt,
             UpdatedAt,
-            "tv-generation",
-            null);
+            "tv-generation");
     }
 
     private sealed class StubPlexMovieInventoryRepository(

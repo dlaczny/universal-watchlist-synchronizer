@@ -2,10 +2,11 @@ namespace Watchlist.Application;
 
 public sealed record TvBrowseDto(
     int ContractVersion,
+    int TmdbId,
     string LifecycleState,
     string? LastLifecycleEvent,
-    string TraktStatus,
-    bool InWatchlist,
+    string SourceStatus,
+    TvSourceMembershipDto SourceMembership,
     string IdentityStatus,
     int AiredEpisodes,
     int CompletedEpisodes,
@@ -13,5 +14,6 @@ public sealed record TvBrowseDto(
     bool SeasonCleanupPending,
     string PlexAvailability,
     TvProviderAvailabilityDto Availability,
+    string AnyRegularSeasonAvailability,
     int? RelevantSeasonNumber,
     TvProviderAvailabilityDto? RelevantSeasonAvailability);

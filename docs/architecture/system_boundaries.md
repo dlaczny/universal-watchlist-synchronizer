@@ -6,8 +6,8 @@ tags:
   - architecture
   - boundaries
   - agents
-timestamp: 2026-07-11T00:00:00Z
-version: 0.4.0
+timestamp: 2026-08-14T00:00:00Z
+version: 0.5.0
 ---
 
 # Overview
@@ -26,7 +26,7 @@ Plex library-/          |
                            |               |
                         Radarr        Plex watchlist
 
-Trakt + TMDB --> .NET backend --> immutable TV generation --> read APIs / schema-v2 TV export
+Scrob + TMDB --> .NET backend --> immutable TV generation --> read APIs / schema-v3 TV export
                                                                   |
                                                     Python TV worker --> Sonarr / Plex Watchlist
 
@@ -46,13 +46,15 @@ Android TV --> backend read APIs only (client work is deferred)
 - Plex library media is always read-only.
 - Unmanaged Radarr and Plex-watchlist rows are preserved except for the exact
   watched/manual-removal authorizations defined by Production Movie Sync.
-- Trakt supplies TV source/progress state; TMDB supplies exact-ID TV metadata
+- Scrob supplies TV source/progress state; TMDB supplies exact-ID TV metadata
   and per-season Poland (`PL`) provider observations. The backend alone owns
-  their credentials, OAuth, generation publication, lifecycle reduction, and
-  the immutable schema-v2 desired-state export.
+  their credentials, generation publication, lifecycle reduction, and the
+  immutable schema-v3 desired-state export. Temporary Trakt runtime
+  registration remains until its retirement task, but it is not valid
+  schema-v3 read or export authority.
 - Android clients call only backend read APIs and contain no integration
   credentials. Android TV feature work is deferred until explicitly requested.
-- The TV worker reads one schema-v2 export plus live Sonarr, Plex TV-library,
+- The TV worker contract reads one schema-v3 export plus live Sonarr, Plex TV-library,
   and Plex Watchlist observations. It plans deterministically and writes a
   redacted report before any destination action. Effective TV apply requires
   `TV_SYNC_ENABLED=true`, host `TV_SYNC_APPLY=true`, and an explicit `--apply`.
@@ -60,7 +62,7 @@ Android TV --> backend read APIs only (client work is deferred)
   require an exact TVDB GUID, or a verified TMDB/IMDb GUID that maps to the
   same TVDB show; title/year matching is never mutation authority.
 - The selected regular season controls each show: Season 1 when unstarted;
-  otherwise Trakt's next-episode season, or the next aired numbered season
+  otherwise Scrob's Next Up season, or the next aired numbered season
   after the latest fully watched season. Specials do not participate.
 - Sonarr additions, selected-season monitoring, and searches are allowed only
   for a selected season confirmed unavailable in Poland. A provider `unknown`
@@ -83,8 +85,8 @@ Android TV --> backend read APIs only (client work is deferred)
 |---|---|---|
 | Android TV client | Read-only rendering and remote navigation. | External credentials, sync orchestration, mutations. |
 | .NET backend | Source ingestion, metadata, Plex inventory, MongoDB read model, sync and export contracts. | Radarr or Plex-watchlist mutations. |
-| MongoDB | Normalized movie read model, published Letterboxd lifecycle, protected Trakt connection, immutable TV generations, Plex inventory, backend sync history. | Live destination state. |
-| Movie and TV worker | Movie live-state collection, planning, policy, and authorized Radarr/Plex-watchlist actions; independently, TV schema-v2 collection, exact-identity planning, SQLite destination origins/audit, reports, and the gated reversible Sonarr/Plex Watchlist actions. | Backend persistence, Plex library mutation, Trakt history writes, TV cleanup, or Sonarr file/season/series removal. |
+| MongoDB | Normalized movie read model, published Letterboxd lifecycle, retained protected Trakt connection for the rollback window, immutable TV generations, Plex inventory, backend sync history. | Live destination state or Scrob's PostgreSQL source data. |
+| Movie and TV worker | Movie live-state collection, planning, policy, and authorized Radarr/Plex-watchlist actions; independently, TV schema-v3 collection, exact-identity planning, SQLite destination origins/audit, reports, and the gated reversible Sonarr/Plex Watchlist actions. | Backend persistence, Plex library mutation, source history writes, TV cleanup, or Sonarr file/season/series removal. |
 | GitHub Actions | Tests, OKF validation, secret scanning, image-build validation. | Runtime credentials or deployment access. |
 | Homelab deployer | Exact-SHA CI gate, local image build, health checks, release state, rollback. | Editing the legacy `/opt/watchlist-app` checkout. |
 

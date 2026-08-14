@@ -1,13 +1,13 @@
 ---
 type: API
 title: Export Endpoints
-description: Cached backend contracts for the movie worker, schema-v2 TV destination handoff, and legacy compatibility consumers.
+description: Cached backend contracts for the movie worker, schema-v3 TV destination handoff, and legacy compatibility consumers.
 tags:
   - api
   - worker
   - radarr
-timestamp: 2026-07-11T00:00:00Z
-version: 0.4.0
+timestamp: 2026-08-13T00:00:00Z
+version: 0.5.0
 ---
 
 # Complete Movie Sync State
@@ -62,79 +62,67 @@ production removals. It remains for compatibility and source comparison.
 `GET /api/export/sonarr/tv` returns an empty array. It is a compatibility
 surface, not the TV destination contract.
 
-# Schema-V2 TV Sync State
+# Schema-V3 TV Sync State
 
 `GET /api/export/tv/sync-state` resolves exactly one immutable published TV
-generation and returns `404` until one exists. It is read-only and the worker
-must fetch one complete envelope before it collects live destination state. The
-schema-version-2 envelope contains these exact field names:
+generation and returns `404` until one exists. A retained schema-v2 current
+pointer or invalid schema-v3 generation returns HTTP `503` with
+`code=tv_schema_v3_generation_required`; this destination contract never
+translates schema v2 into schema v3.
+
+The top-level schema-v3 envelope contains:
 
 ```text
 {
   schemaVersion, generationId, publishedAt, generatedAt, kind,
-  mutationCapable, destinationSync, healthReasons, plexHistory, shows,
-  cleanupAuthorizations
+  scrobWatchlistCount, completedHistoryCount, nextUpCount,
+  mutationCapable, destinationSync, healthReasons, plexHistory,
+  shows, cleanupAuthorizations
 }
 ```
 
-`destinationSync` has exact fields `capable` and `blockers`.
-`capable=true` means the manifest is `valid`, has a positive publication time,
-and has no manifest validation failures. When false, `blockers` is the sorted,
-de-duplicated set of `tv_generation_not_valid`,
-`tv_generation_unpublished`, and/or `tv_generation_validation_failed`.
-This capability is intentionally narrower than a write authorization.
+`destinationSync` has exact fields `capable` and `blockers`. A response is
+returned only when `capable=true`: the manifest is valid and published and has
+no validation failures. This generation capability is narrower than write
+authorization. `mutationCapable` remains false for compatibility, Plex history
+remains incapable, and cleanup authorizations remain empty.
 
-Each `shows[]` member uses the worker-specific names below (not the public
-`inWatchlist`, `airedEpisodes`, and `completedEpisodes` names):
+Each `shows[]` member uses:
 
 ```text
 {
-  traktId, tvdbId, tmdbId, imdbId, title, year, identityStatus,
-  inTraktWatchlist, lifecycleState, lifecycleVersion, traktStatus,
+  tmdbId, tvdbId, imdbId, title, year, identityStatus,
+  sourceMembership, lifecycleState, lifecycleVersion, sourceStatus,
   aired, completed, lastWatchedEpisode, nextEpisode,
   sonarrDesired, sonarrMonitoredDesired, plexWatchlistDesired,
-  seasons, polandAvailability, blockers
+  seasons, polandAvailability, anyRegularSeasonAvailability, blockers
 }
 ```
 
+`sourceMembership` has exact boolean fields `scrobWatchlist` and
+`scrobNextUp`. `anyRegularSeasonAvailability` is `available` when any regular
+season is available, `confirmed_unavailable` when all usable regular seasons
+are confirmed unavailable, and `uncertain` otherwise.
+
 `seasons[]` has `seasonNumber`, `aired`, `completed`, `monitoredDesired`,
 `searchAiredUnwatchedEpisodes`, `cleanupState`, `polandAvailability`, and
-`episodes`. `polandAvailability` is the season-specific PL observation; show
-availability must not be substituted for it. Every
-`episodes[]` item has `traktEpisodeId`, `seasonNumber`, `episodeNumber`,
-`tvdbId`, `title`, `firstAired`, `aired`, `watched`, `lastWatchedAt`,
-`plexRatingKey`, `watchedByConfiguredPlexAccount`, and `plexLastViewedAt`.
-The envelope has a complete show list and this hard safety contract:
+`episodes`. Every `episodes[]` item has `tmdbEpisodeId`, `seasonNumber`,
+`episodeNumber`, optional advisory `tvdbId`, `title`, `firstAired`, `aired`,
+`watched`, `lastWatchedAt`, `plexRatingKey`,
+`watchedByConfiguredPlexAccount`, and `plexLastViewedAt`. Schema-v3 exports
+contain regular seasons only; season zero and specials cannot select or
+authorize a destination.
 
-```text
-mutationCapable: false
-destinationSync: { capable: true|false, blockers: []|stable generation blockers }
-plexHistory: capable=false, bootstrapComplete=false
-cleanupAuthorizations: []
-```
+TVDB is mandatory for a Sonarr action. Missing, nonpositive, or conflicting
+TVDB identity is a per-show blocker and title/year fallback is prohibited.
+Selected-season `unknown` or `stale` evidence blocks new Sonarr work. Plex
+library media is never altered, and neither manual nor worker origin permits a
+Sonarr file, season, or series removal.
 
-Shows carry exact Trakt and supporting identities, lifecycle/progress, regular
-season episodes, S00 identity-only specials, and PL provider data. Desired
-Sonarr/Plex fields express backend desired state but are not an executable
-command stream. The separate TV worker derives one selected regular season:
-Season 1 when unstarted; otherwise the season of `nextEpisode`, or the next
-aired numbered season after the latest fully watched season. Specials never
-select a destination season.
-
-TVDB is mandatory for a Sonarr action. A missing, nonpositive, or conflicting
-TVDB value is a per-show blocker and title/year fallback is prohibited. The
-worker may add, monitor, and search a selected season only when that season is
-`confirmed_unavailable` in PL; `unknown` and `stale` block the new Sonarr
-action. It may add an exactly identified Plex Watchlist show when the selected
-season is `available` or the configured Plex TV library has an exact episode,
-and it may remove an exactly identified Plex Watchlist row when neither fact
-is true. Plex library media is never altered.
-
-Existing exact Sonarr rows are adoption candidates. An operator-reviewed,
-separately armed adoption stores `manual` origin; worker-created rows store
-`worker` origin. Neither origin permits a Sonarr file, season, or series
-removal. `404` means no TV generation has been published; it is not an empty
-snapshot and no worker may infer a cleanup from it.
+Retained schema-v2 generations remain persistence-readable only for rollback
+and the one-time migration workflow. They cannot be returned by this endpoint
+or drive a new destination mutation. A `404` is not an empty snapshot and no
+worker may infer cleanup from it.
 
 # Links
 

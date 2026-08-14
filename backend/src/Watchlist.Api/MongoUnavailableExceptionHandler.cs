@@ -38,6 +38,19 @@ public sealed class MongoUnavailableExceptionHandler(
                 cancellationToken);
         }
 
+        if (exception is TvPublishedGenerationInvalidException invalid)
+        {
+            logger.LogWarning(
+                "TV read contract rejected the current generation: {Reason}",
+                invalid.Code);
+            return await WriteTvFailureAsync(
+                httpContext,
+                StatusCodes.Status503ServiceUnavailable,
+                "tv_schema_v3_generation_required",
+                "A valid schema-v3 TV generation is required.",
+                cancellationToken);
+        }
+
         if (exception is TraktParseException)
         {
             return await WriteTvFailureAsync(httpContext, StatusCodes.Status502BadGateway,

@@ -35,6 +35,7 @@ public sealed class CombinedSyncService(
                 0,
                 0,
                 0,
+                0,
                 false,
                 [ToHealthReason(exception)]);
         }

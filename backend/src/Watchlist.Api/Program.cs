@@ -109,14 +109,6 @@ app.MapGet("/api/export/sonarr/tv", async (
     return Results.Ok(items);
 });
 
-app.MapGet("/api/export/tv/sync-state", async (
-    ITvExportService exportService,
-    CancellationToken cancellationToken) =>
-{
-    WorkerTvSnapshotDto? snapshot = await exportService.GetTvSyncSnapshotAsync(cancellationToken);
-    return snapshot is null ? Results.NotFound() : Results.Ok(snapshot);
-});
-
 app.MapGet("/api/images/tmdb/{size}/{fileName}", async (
     string size,
     string fileName,

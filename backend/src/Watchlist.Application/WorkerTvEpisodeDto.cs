@@ -1,7 +1,7 @@
 namespace Watchlist.Application;
 
 public sealed record WorkerTvEpisodeDto(
-    long TraktEpisodeId,
+    int TmdbEpisodeId,
     int SeasonNumber,
     int EpisodeNumber,
     int? TvdbId,

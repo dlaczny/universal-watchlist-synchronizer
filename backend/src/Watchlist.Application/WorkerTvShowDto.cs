@@ -1,17 +1,16 @@
 namespace Watchlist.Application;
 
 public sealed record WorkerTvShowDto(
-    long TraktId,
+    int TmdbId,
     int? TvdbId,
-    int? TmdbId,
     string? ImdbId,
     string Title,
     int? Year,
     string IdentityStatus,
-    bool InTraktWatchlist,
+    TvSourceMembershipDto SourceMembership,
     string LifecycleState,
     long LifecycleVersion,
-    string TraktStatus,
+    string SourceStatus,
     int Aired,
     int Completed,
     WorkerTvEpisodeDto? LastWatchedEpisode,
@@ -21,4 +20,5 @@ public sealed record WorkerTvShowDto(
     bool PlexWatchlistDesired,
     IReadOnlyList<WorkerTvSeasonDto> Seasons,
     TvProviderAvailabilityDto PolandAvailability,
+    string AnyRegularSeasonAvailability,
     IReadOnlyList<string> Blockers);

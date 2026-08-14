@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Watchlist.Application;
 
 public sealed record TvSyncResultDto(
@@ -6,8 +8,9 @@ public sealed record TvSyncResultDto(
     DateTimeOffset FinishedAt,
     string GenerationId,
     string Kind,
-    int WatchlistItemsFetched,
-    int ProgressItemsFetched,
+    int ScrobWatchlistItemsFetched,
+    int CompletedHistoryItemsFetched,
+    int NextUpItemsFetched,
     int ShowsPublished,
     int ProviderFailures,
     bool MutationCapable,
@@ -20,6 +23,12 @@ public sealed record TvSyncResultDto(
         get => _healthReasons;
         init => _healthReasons = Snapshot(value);
     }
+
+    [JsonIgnore]
+    public int WatchlistItemsFetched => ScrobWatchlistItemsFetched;
+
+    [JsonIgnore]
+    public int ProgressItemsFetched => CompletedHistoryItemsFetched;
 
     private static IReadOnlyList<string> Snapshot(IReadOnlyList<string> values)
     {

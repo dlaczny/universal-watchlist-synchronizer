@@ -52,7 +52,7 @@ public sealed class WatchlistApiTests
         using JsonDocument document = await ReadJsonDocumentAsync(response);
         JsonElement items = document.RootElement;
         items.GetArrayLength().Should().Be(1);
-        items[0].GetProperty("id").GetString().Should().Be("tv-trakt-12345");
+        items[0].GetProperty("id").GetString().Should().Be("tv-tmdb-456");
         items.EnumerateArray().Should().NotContain(item =>
             item.GetProperty("id").GetString() == "tv-andor"
             || item.GetProperty("id").GetString() == "tv-legacy");
@@ -70,7 +70,7 @@ public sealed class WatchlistApiTests
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using JsonDocument document = await ReadJsonDocumentAsync(response);
         document.RootElement.GetArrayLength().Should().Be(1);
-        document.RootElement[0].GetProperty("id").GetString().Should().Be("tv-trakt-12345");
+        document.RootElement[0].GetProperty("id").GetString().Should().Be("tv-tmdb-456");
     }
 
     [Fact]
