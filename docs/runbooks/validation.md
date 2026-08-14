@@ -7,7 +7,7 @@ tags:
   - tests
   - okf
 timestamp: 2026-08-14T00:00:00Z
-version: 0.6.0
+version: 0.6.1
 ---
 
 # OKF And Deployment Tooling
@@ -94,10 +94,16 @@ python -m pytest -q
 python -m compileall -q src continuous_sync.py sync_movies.py sync_tv.py reconcile_sync.py healthcheck.py
 ```
 
-Run the full worker suite rather than relying on a historical test count. It
-includes strict schema-v3 snapshot parsing with schema-v2 rejection, exact
-TVDB Sonarr and verified Plex identity checks, selected-season/provider
-planning, SQLite origin/action audit,
+Run the full worker suite rather than relying on a historical test count. In
+the intermediate Task 6 branch, the unchanged worker parser remains
+schema-v2-only until Task 7. It is incompatible with the backend's v3-only
+normal export, must remain mutation-disabled, and must not consume that export
+or drive a destination mutation. Its legacy parser tests are regression
+evidence only; they do not make schema v2 a supported public or worker export.
+
+Task 7 must replace it with strict schema-v3 parsing and schema-v2 rejection.
+That final parser suite must also cover exact TVDB Sonarr and verified Plex
+identity checks, selected-season/provider planning, SQLite origin/action audit,
 report-only and separately armed adoption/apply policy, independent workflow
 scheduling/health, and movie regression coverage.
 

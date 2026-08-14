@@ -47,7 +47,17 @@ def test_tv_contract_docs_describe_schema_v3_cutover_and_exact_identity() -> Non
             in normalized_document
         )
     assert "schema-v3 export serialization" in validation
-    assert "strict schema-v3 snapshot parsing" in validation
+    normalized_validation = normalized(validation)
+    assert "intermediate Task 6 branch" in normalized_validation
+    assert (
+        "worker parser remains schema-v2-only until Task 7"
+        in normalized_validation
+    )
+    assert "must remain mutation-disabled" in normalized_validation
+    assert (
+        "Task 7 must replace it with strict schema-v3 parsing and schema-v2 rejection"
+        in normalized_validation
+    )
 
 
 def test_system_boundary_separates_any_season_plex_from_selected_season_sonarr() -> None:
