@@ -2,13 +2,34 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 
 VOD_FILTER_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(VOD_FILTER_ROOT))
 
-from src.services.tv_sync_collector import TvSyncCollector
 from src.clients.sonarr_tv_client import SonarrSeries
+from src.services.tv_sync_collector import TvSyncCollector
+
+
+def snapshot():
+    return SimpleNamespace(
+        shows=(
+            SimpleNamespace(
+                tvdb_id=100,
+                identity_status="verified",
+                seasons=(
+                    SimpleNamespace(
+                        season_number=1,
+                        episodes=(
+                            SimpleNamespace(season_number=1, episode_number=2),
+                            SimpleNamespace(season_number=1, episode_number=1),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
 
 
 class Backend:
@@ -17,16 +38,17 @@ class Backend:
 
     def fetch_tv_sync_snapshot(self):
         self.calls += 1
-        return "snapshot"
+        return snapshot()
 
 
 class Sonarr:
     def get_all_series(self):
         return [SonarrSeries(1, 100, "Example", True, {1: True}, {"id": 1, "tvdbId": 100})]
 
-    def get_episode_ids_by_tvdb(self, series):
+    def get_episode_ids_by_tvdb(self, series, requested_positions):
         assert series.tvdb_id == 100
-        return {1001: 9001}
+        assert requested_positions == ((1, 1), (1, 2))
+        return {(1, 2): 9002, (1, 1): 9001}
 
 
 class Plex:
@@ -43,7 +65,7 @@ class State:
         return [{"destination": "sonarr", "tvdb_id": 100, "origin": "worker"}]
 
 
-def test_collector_reads_one_snapshot_and_all_destination_boundaries() -> None:
+def test_collector_uses_tvdb_and_positions_for_deterministic_sonarr_episode_mapping() -> None:
     backend = Backend()
     collected = TvSyncCollector(
         backend_client=backend,
@@ -54,19 +76,108 @@ def test_collector_reads_one_snapshot_and_all_destination_boundaries() -> None:
     ).collect()
 
     assert backend.calls == 1
-    assert collected.snapshot == "snapshot"
-    assert collected.sonarr_series[0].tvdb_id == 100
-    assert collected.sonarr_episode_ids_by_tvdb == ((100, 1001, 9001),)
-    assert collected.plex_watchlist == ("watchlist",)
-    assert collected.plex_library_identities == frozenset({"library"})
-    assert collected.ownership[0].origin == "worker"
+    assert collected.sonarr_episode_ids_by_tvdb == (
+        (100, 1, 1, 9001),
+        (100, 1, 2, 9002),
+    )
     assert collected.collection_errors == ()
 
 
-def test_collector_preserves_named_errors_from_every_failed_boundary() -> None:
+def test_collector_fails_closed_when_position_mapping_is_incomplete() -> None:
+    class IncompleteSonarr(Sonarr):
+        def get_episode_ids_by_tvdb(self, series, requested_positions):
+            return {(1, 1): 9001}
+
+    collected = TvSyncCollector(
+        backend_client=Backend(),
+        sonarr_client=IncompleteSonarr(),
+        plex_client=Plex(),
+        state_store=State(),
+        plex_library_name="TV",
+    ).collect()
+
+    assert collected.sonarr_episode_ids_by_tvdb == ()
+    assert collected.collection_errors == ("sonarr_episodes:100: invalid_mapping",)
+
+
+def test_collector_fails_closed_on_cross_series_internal_episode_id_reuse() -> None:
+    class DualBackend(Backend):
+        def fetch_tv_sync_snapshot(self):
+            return SimpleNamespace(
+                shows=(
+                    snapshot().shows[0],
+                    SimpleNamespace(
+                        tvdb_id=200,
+                        identity_status="verified",
+                        seasons=(
+                            SimpleNamespace(
+                                season_number=1,
+                                episodes=(
+                                    SimpleNamespace(season_number=1, episode_number=1),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+            )
+
+    class ReusedEpisodeIdSonarr(Sonarr):
+        def get_all_series(self):
+            return [
+                SonarrSeries(1, 100, "Example", True, {1: True}, {"id": 1, "tvdbId": 100}),
+                SonarrSeries(2, 200, "Other", True, {1: True}, {"id": 2, "tvdbId": 200}),
+            ]
+
+        def get_episode_ids_by_tvdb(self, series, requested_positions):
+            if series.tvdb_id == 100:
+                return {position: 9000 + position[1] for position in requested_positions}
+            return {position: 9001 for position in requested_positions}
+
+    collected = TvSyncCollector(
+        backend_client=DualBackend(),
+        sonarr_client=ReusedEpisodeIdSonarr(),
+        plex_client=Plex(),
+        state_store=State(),
+        plex_library_name="TV",
+    ).collect()
+
+    assert collected.sonarr_episode_ids_by_tvdb == ()
+    assert collected.collection_errors == ("sonarr_episodes:200: invalid_mapping",)
+
+
+def test_collector_does_not_invent_requested_coverage_for_show_without_episodes() -> None:
+    class EmptyBackend(Backend):
+        def fetch_tv_sync_snapshot(self):
+            return SimpleNamespace(
+                shows=(
+                    SimpleNamespace(
+                        tvdb_id=100,
+                        identity_status="verified",
+                        seasons=(),
+                    ),
+                )
+            )
+
+    class NoEpisodeReadSonarr(Sonarr):
+        def get_episode_ids_by_tvdb(self, series, requested_positions):
+            raise AssertionError("no episode coverage was requested")
+
+    collected = TvSyncCollector(
+        backend_client=EmptyBackend(),
+        sonarr_client=NoEpisodeReadSonarr(),
+        plex_client=Plex(),
+        state_store=State(),
+        plex_library_name="TV",
+    ).collect()
+
+    assert collected.sonarr_episode_ids_by_tvdb == ()
+    assert collected.collection_errors == ()
+
+
+def test_collector_redacts_boundary_exception_messages() -> None:
     class FailedSonarr(Sonarr):
         def get_all_series(self):
-            raise RuntimeError("unavailable")
+            raise RuntimeError("Private title secret-token raw-payload")
 
     collected = TvSyncCollector(
         backend_client=Backend(),
@@ -77,4 +188,6 @@ def test_collector_preserves_named_errors_from_every_failed_boundary() -> None:
     ).collect()
 
     assert collected.sonarr_series == ()
-    assert collected.collection_errors == ("sonarr: unavailable",)
+    assert collected.collection_errors == ("sonarr: RuntimeError",)
+    assert "Private title" not in repr(collected.collection_errors)
+    assert "secret-token" not in repr(collected.collection_errors)

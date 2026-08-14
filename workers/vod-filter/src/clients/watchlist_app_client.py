@@ -169,51 +169,83 @@ class WatchlistAppClient:
         }
 
     def fetch_tv_sync_snapshot(self) -> TvSnapshot:
-        """Fetch the read-only TV snapshot without accepting destination authority."""
+        """Fetch and fail-closed parse the exact source-neutral TV schema v3."""
         response = self.http_client.get(f"{self.base_url}/api/export/tv/sync-state")
         try:
             response.raise_for_status()
-        except httpx.HTTPStatusError as e:
+        except httpx.HTTPStatusError:
             raise WatchlistAppError(
                 f"watchlist-app TV sync snapshot failed: HTTP {response.status_code}"
-            ) from e
+            ) from None
 
         try:
             payload = response.json()
-        except ValueError as e:
+        except ValueError:
             raise WatchlistAppError(
                 "watchlist-app TV sync snapshot returned invalid JSON"
-            ) from e
+            ) from None
 
-        self._reject_credential_shaped_keys(payload)
         if not isinstance(payload, dict):
             raise WatchlistAppError("watchlist-app TV sync snapshot returned invalid shape")
-        if payload.get("schemaVersion") != "2":
+        self._require_exact_shape(
+            payload,
+            {
+                "schemaVersion",
+                "generationId",
+                "publishedAt",
+                "generatedAt",
+                "kind",
+                "scrobWatchlistCount",
+                "completedHistoryCount",
+                "nextUpCount",
+                "mutationCapable",
+                "destinationSync",
+                "healthReasons",
+                "plexHistory",
+                "shows",
+                "cleanupAuthorizations",
+            },
+        )
+        if payload["schemaVersion"] != "3":
             raise WatchlistAppError("watchlist-app TV sync snapshot has unsupported schemaVersion")
 
-        destination_sync = payload.get("destinationSync")
-        if not isinstance(destination_sync, dict) or destination_sync.get("capable") is not True:
+        destination_sync = payload["destinationSync"]
+        self._require_exact_shape(destination_sync, {"capable", "blockers"})
+        if destination_sync["capable"] is not True:
             raise WatchlistAppError("watchlist-app TV sync snapshot destinationSync incapable")
-        if not isinstance(destination_sync.get("blockers"), list) or not all(
-            isinstance(blocker, str) for blocker in destination_sync["blockers"]
-        ):
+        if destination_sync["blockers"] != []:
             raise WatchlistAppError("watchlist-app TV sync snapshot has invalid destinationSync")
-        if destination_sync["capable"] and destination_sync["blockers"]:
+
+        if payload["mutationCapable"] is not False:
+            raise WatchlistAppError("watchlist-app TV sync snapshot mutationCapable must be false")
+        if payload["healthReasons"] != [
+            "plex_history_phase_not_implemented",
+            "worker_tv_mutation_disabled",
+        ]:
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid healthReasons")
+        self._validate_plex_history(payload["plexHistory"])
+        if payload["cleanupAuthorizations"] != []:
             raise WatchlistAppError(
-                "watchlist-app TV sync snapshot destinationSync has blockers while capable"
+                "watchlist-app TV sync snapshot has invalid cleanupAuthorizations"
             )
 
-        if payload.get("mutationCapable") is not False:
-            raise WatchlistAppError("watchlist-app TV sync snapshot mutationCapable must be false")
-        shows = payload.get("shows")
+        source_counts = tuple(
+            self._nonnegative_int(payload[field], "source count")
+            for field in ("scrobWatchlistCount", "completedHistoryCount", "nextUpCount")
+        )
+        shows = payload["shows"]
         if not isinstance(shows, list):
             raise WatchlistAppError("watchlist-app TV sync snapshot has invalid shows")
 
-        mapped_shows = tuple(self._map_tv_show(show) for show in shows)
-        trakt_ids = [show.trakt_id for show in mapped_shows]
+        generated_at = self._parse_utc_datetime(payload["generatedAt"], "generatedAt")
+        published_at = self._parse_utc_datetime(payload["publishedAt"], "publishedAt")
+        if generated_at > published_at:
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid publication time")
+        mapped_shows = tuple(self._map_tv_show(show, generated_at) for show in shows)
+        tmdb_ids = [show.tmdb_id for show in mapped_shows]
         tvdb_ids = [show.tvdb_id for show in mapped_shows if show.tvdb_id is not None]
-        if len(trakt_ids) != len(set(trakt_ids)):
-            raise WatchlistAppError("watchlist-app TV sync snapshot has duplicate Trakt ID")
+        if len(tmdb_ids) != len(set(tmdb_ids)):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has duplicate TMDB ID")
         if len(tvdb_ids) != len(set(tvdb_ids)):
             raise WatchlistAppError("watchlist-app TV sync snapshot has duplicate TVDB ID")
         episodes = [
@@ -221,29 +253,40 @@ class WatchlistAppClient:
             for show in mapped_shows
             for season in show.seasons
             for episode in season.episodes
-        ] + [episode for show in mapped_shows for episode in show.specials]
-        episode_trakt_ids = [episode.trakt_episode_id for episode in episodes]
+        ]
+        episode_tmdb_ids = [episode.tmdb_episode_id for episode in episodes]
         episode_tvdb_ids = [episode.tvdb_id for episode in episodes if episode.tvdb_id is not None]
-        if len(episode_trakt_ids) != len(set(episode_trakt_ids)):
-            raise WatchlistAppError("watchlist-app TV sync snapshot has duplicate episode Trakt ID")
+        if len(episode_tmdb_ids) != len(set(episode_tmdb_ids)):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has duplicate episode TMDB ID")
         if len(episode_tvdb_ids) != len(set(episode_tvdb_ids)):
             raise WatchlistAppError("watchlist-app TV sync snapshot has duplicate episode TVDB ID")
+        if (
+            source_counts[0] != sum(show.scrob_watchlist for show in mapped_shows)
+            or source_counts[2] != sum(show.scrob_next_up for show in mapped_shows)
+        ):
+            raise WatchlistAppError(
+                "watchlist-app TV sync snapshot has invalid sourceMembership counts"
+            )
 
-        generation_id = payload.get("generationId")
-        kind = payload.get("kind")
+        generation_id = payload["generationId"]
+        kind = payload["kind"]
         if not isinstance(generation_id, str) or not generation_id.strip():
             raise WatchlistAppError("watchlist-app TV sync snapshot has invalid generationId")
-        if not isinstance(kind, str) or not kind.strip():
+        if kind not in {"scheduled_full", "activity_full"}:
             raise WatchlistAppError("watchlist-app TV sync snapshot has invalid kind")
 
         return TvSnapshot(
-            schema_version="2",
+            schema_version="3",
             generation_id=generation_id,
-            published_at=self._parse_utc_datetime(payload.get("publishedAt"), "publishedAt"),
-            generated_at=self._parse_utc_datetime(payload.get("generatedAt"), "generatedAt"),
+            published_at=published_at,
+            generated_at=generated_at,
             kind=kind,
-            mutation_capable=False,
+            destination_capable=True,
             shows=mapped_shows,
+            scrob_watchlist_count=source_counts[0],
+            completed_history_count=source_counts[1],
+            next_up_count=source_counts[2],
+            health_reasons=tuple(payload["healthReasons"]),
         )
 
     def _sync_movies(self) -> str:
@@ -311,10 +354,10 @@ class WatchlistAppClient:
             raise WatchlistAppError(f"watchlist-app TV sync snapshot has invalid {field}")
         try:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError as e:
+        except ValueError:
             raise WatchlistAppError(
                 f"watchlist-app TV sync snapshot has invalid {field}"
-            ) from e
+            ) from None
         if parsed.tzinfo is None or parsed.utcoffset() != timedelta(0):
             raise WatchlistAppError(
                 f"watchlist-app TV sync snapshot has non-UTC {field}"
@@ -322,152 +365,394 @@ class WatchlistAppClient:
         return parsed
 
     @classmethod
-    def _map_tv_show(cls, item: Any) -> TvShow:
-        if not isinstance(item, dict):
-            raise WatchlistAppError("watchlist-app TV sync snapshot show is not an object")
-        trakt_id = cls._positive_int(item.get("traktId"), "Trakt ID")
-        tvdb_id = item.get("tvdbId")
+    def _map_tv_show(cls, item: Any, generated_at: datetime) -> TvShow:
+        cls._require_exact_shape(
+            item,
+            {
+                "tmdbId", "tvdbId", "imdbId", "title", "year", "identityStatus",
+                "sourceMembership", "lifecycleState", "lifecycleVersion", "sourceStatus",
+                "aired", "completed", "lastWatchedEpisode", "nextEpisode", "sonarrDesired",
+                "sonarrMonitoredDesired", "plexWatchlistDesired", "seasons",
+                "polandAvailability", "anyRegularSeasonAvailability", "blockers",
+            },
+        )
+        tmdb_id = cls._positive_int(item["tmdbId"], "TMDB ID")
+        tvdb_id = item["tvdbId"]
         if tvdb_id is not None:
             tvdb_id = cls._positive_int(tvdb_id, "TVDB ID")
-        identity_status = item.get("identityStatus")
-        if identity_status not in {"verified", "missing", "conflict", "legacy_unresolved"}:
-            raise WatchlistAppError(
-                "watchlist-app TV sync snapshot has invalid identityStatus"
-            )
-        if identity_status == "verified" and tvdb_id is None:
-            raise WatchlistAppError("watchlist-app TV sync snapshot verified identity lacks TVDB ID")
-        in_trakt_watchlist = item.get("inTraktWatchlist")
-        if not isinstance(in_trakt_watchlist, bool):
-            raise WatchlistAppError(
-                "watchlist-app TV sync snapshot has invalid inTraktWatchlist"
-            )
-        lifecycle_state = item.get("lifecycleState")
-        if lifecycle_state not in {
-            "active",
-            "caught_up",
-            "source_removed",
-            "terminal_cleanup_pending",
-            "retired_terminal",
+        identity_status = item["identityStatus"]
+        if identity_status not in {"verified", "missing", "conflict"}:
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid identityStatus")
+
+        blockers = item["blockers"]
+        expected_blockers = {
+            "verified": [],
+            "missing": ["identity_missing_tvdb"],
+            "conflict": ["identity_conflict"],
+        }[identity_status]
+        identity_valid = (
+            identity_status == "verified" and tvdb_id is not None
+            or identity_status == "missing" and tvdb_id is None
+            or identity_status == "conflict" and tvdb_id is not None
+        )
+        if not identity_valid or blockers != expected_blockers:
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid identity contract")
+
+        membership = item["sourceMembership"]
+        cls._require_exact_shape(membership, {"scrobWatchlist", "scrobNextUp"})
+        if not all(isinstance(membership[field], bool) for field in membership):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid sourceMembership")
+        lifecycle_state = item["lifecycleState"]
+        if lifecycle_state not in {"active", "caught_up", "source_removed"}:
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid lifecycleState")
+        if membership["scrobWatchlist"] and lifecycle_state != "active":
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid lifecycleState")
+        source_status = item["sourceStatus"]
+        if source_status not in {
+            "returning_series", "planned", "in_production", "ended", "canceled", "pilot", "unknown",
         }:
-            raise WatchlistAppError(
-                "watchlist-app TV sync snapshot has invalid lifecycleState"
-            )
-        tmdb_id = item.get("tmdbId")
-        if tmdb_id is not None:
-            tmdb_id = cls._positive_int(tmdb_id, "TMDB ID")
-        imdb_id = item.get("imdbId")
-        if imdb_id is not None and not cls._is_imdb_id(imdb_id):
-            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid IMDb ID")
-        title = item.get("title")
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid sourceStatus")
+
+        title = item["title"]
         if not isinstance(title, str) or not title.strip():
             raise WatchlistAppError("watchlist-app TV sync snapshot show has invalid title")
-        seasons = item.get("seasons")
-        if not isinstance(seasons, list):
+        year = item["year"]
+        if year is not None:
+            cls._positive_int(year, "year")
+        imdb_id = item["imdbId"]
+        if imdb_id is not None and not cls._is_imdb_id(imdb_id):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid IMDb ID")
+
+        raw_seasons = item["seasons"]
+        if not isinstance(raw_seasons, list):
             raise WatchlistAppError("watchlist-app TV sync snapshot show has invalid seasons")
-        mapped_seasons = []
-        specials = []
-        for season in seasons:
-            if not isinstance(season, dict):
-                raise WatchlistAppError("watchlist-app TV sync snapshot season is not an object")
-            season_number = season.get("seasonNumber")
-            if isinstance(season_number, int) and not isinstance(season_number, bool) and season_number == 0:
-                specials.extend(cls._map_tv_specials(season))
-            else:
-                mapped_seasons.append(cls._map_tv_season(season))
-        season_numbers = [season.season_number for season in mapped_seasons]
+        seasons = tuple(cls._map_tv_season(season, generated_at) for season in raw_seasons)
+        season_numbers = [season.season_number for season in seasons]
         if len(season_numbers) != len(set(season_numbers)):
-            raise WatchlistAppError("watchlist-app TV sync snapshot show has duplicate season")
-        special_positions = [episode.episode_number for episode in specials]
-        if len(special_positions) != len(set(special_positions)):
-            raise WatchlistAppError("watchlist-app TV sync snapshot show has duplicate special")
+            raise WatchlistAppError("watchlist-app TV sync snapshot show has duplicate regular season")
+        positions = {
+            (episode.season_number, episode.episode_number): episode
+            for season in seasons
+            for episode in season.episodes
+        }
+        if len(positions) != sum(len(season.episodes) for season in seasons):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has duplicate episode position")
+        show_episode_tmdb_ids = [
+            episode.tmdb_episode_id for season in seasons for episode in season.episodes
+        ]
+        show_episode_tvdb_ids = [
+            episode.tvdb_id
+            for season in seasons
+            for episode in season.episodes
+            if episode.tvdb_id is not None
+        ]
+        if len(show_episode_tmdb_ids) != len(set(show_episode_tmdb_ids)):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has duplicate episode TMDB ID")
+        if len(show_episode_tvdb_ids) != len(set(show_episode_tvdb_ids)):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has duplicate episode TVDB ID")
+
+        aggregate = item["anyRegularSeasonAvailability"]
+        states = [season.availability.state for season in seasons]
+        expected_aggregate = (
+            "available"
+            if "available" in states
+            else "confirmed_unavailable"
+            if states and all(state == "confirmed_unavailable" for state in states)
+            else "uncertain"
+        )
+        if aggregate != expected_aggregate:
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid aggregate availability")
+
+        last_watched = cls._map_tv_episode_reference(
+            item["lastWatchedEpisode"], generated_at, positions
+        )
+        next_episode = cls._map_tv_episode_reference(item["nextEpisode"], generated_at, positions)
+        if membership["scrobNextUp"] != (next_episode is not None):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid sourceMembership")
+        if last_watched is not None and not last_watched.watched:
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid episode position coverage")
+        if next_episode is not None and next_episode.watched:
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid episode position coverage")
+
+        aired = cls._nonnegative_int(item["aired"], "aired count")
+        completed = cls._nonnegative_int(item["completed"], "completed count")
+        if completed > aired or aired != sum(
+            1 for season in seasons for episode in season.episodes
+            if episode.first_aired is not None and episode.first_aired <= generated_at
+        ) or completed != sum(
+            1 for season in seasons for episode in season.episodes if episode.watched
+        ):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid show episode counts")
+        membership_present = membership["scrobWatchlist"] or membership["scrobNextUp"]
+        if (
+            membership_present and lifecycle_state != "active"
+            or lifecycle_state == "caught_up"
+            and (aired <= 0 or completed != aired)
+            or lifecycle_state == "source_removed" and membership_present
+            or (completed > 0) != (last_watched is not None)
+            or next_episode is not None
+            and (
+                completed <= 0
+                or next_episode.first_aired is None
+                or next_episode.first_aired > generated_at
+            )
+        ):
+            raise WatchlistAppError(
+                "watchlist-app TV sync snapshot has invalid lifecycle summary"
+            )
+        lifecycle_version = cls._positive_int(item["lifecycleVersion"], "lifecycleVersion")
+        cls._map_tv_availability(item["polandAvailability"], generated_at)
+
+        expected_sonarr_desired = (
+            lifecycle_state in {"active", "caught_up"}
+            and identity_status == "verified"
+            and tvdb_id is not None
+        )
+        for field in ("sonarrDesired", "sonarrMonitoredDesired", "plexWatchlistDesired"):
+            if not isinstance(item[field], bool):
+                raise WatchlistAppError("watchlist-app TV sync snapshot has invalid destination hint")
+        expected_plex_desired = (
+            (membership["scrobWatchlist"] or membership["scrobNextUp"])
+            and aggregate == "available"
+        )
+        if (
+            item["sonarrDesired"] != expected_sonarr_desired
+            or item["sonarrMonitoredDesired"] != expected_sonarr_desired
+            or item["plexWatchlistDesired"] != expected_plex_desired
+        ):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid destination hint")
+
         return TvShow(
-            trakt_id,
-            tvdb_id,
-            title,
-            cls._map_tv_availability(item.get("polandAvailability")),
-            tuple(mapped_seasons),
-            tuple(specials),
-            cls._map_tv_next_episode_season(item.get("nextEpisode")),
-            tmdb_id,
-            imdb_id,
-            identity_status,
-            in_trakt_watchlist,
-            lifecycle_state,
+            tmdb_id=tmdb_id,
+            tvdb_id=tvdb_id,
+            title=title,
+            availability=cls._map_tv_availability(item["polandAvailability"], generated_at),
+            seasons=seasons,
+            next_episode_season=next_episode.season_number if next_episode is not None else None,
+            imdb_id=imdb_id,
+            identity_status=identity_status,
+            scrob_watchlist=membership["scrobWatchlist"],
+            scrob_next_up=membership["scrobNextUp"],
+            lifecycle_state=lifecycle_state,
+            source_status=source_status,
+            any_regular_season_availability=aggregate,
+            lifecycle_version=lifecycle_version,
+            aired=aired,
+            completed=completed,
+            blockers=tuple(blockers),
         )
 
     @classmethod
-    def _map_tv_next_episode_season(cls, item: Any) -> int | None:
+    def _map_tv_season(cls, item: Any, generated_at: datetime) -> TvSeason:
+        cls._require_exact_shape(
+            item,
+            {
+                "seasonNumber", "aired", "completed", "monitoredDesired",
+                "searchAiredUnwatchedEpisodes", "cleanupState", "polandAvailability", "episodes",
+            },
+        )
+        season_number = cls._positive_int(item["seasonNumber"], "regular season number")
+        if not isinstance(item["monitoredDesired"], bool) or item["cleanupState"] != "not_authorized":
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid season contract")
+        raw_episodes = item["episodes"]
+        if not isinstance(raw_episodes, list):
+            raise WatchlistAppError("watchlist-app TV sync snapshot season has invalid episodes")
+        episodes = tuple(
+            cls._map_tv_episode(episode, season_number, generated_at) for episode in raw_episodes
+        )
+        episode_numbers = [episode.episode_number for episode in episodes]
+        if len(episode_numbers) != len(set(episode_numbers)):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has duplicate episode position")
+        aired = cls._nonnegative_int(item["aired"], "season aired count")
+        completed = cls._nonnegative_int(item["completed"], "season completed count")
+        expected_aired = sum(
+            episode.first_aired is not None and episode.first_aired <= generated_at
+            for episode in episodes
+        )
+        expected_completed = sum(episode.watched for episode in episodes)
+        if aired != expected_aired or completed != expected_completed or completed > aired:
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid season episode counts")
+        search_positions = item["searchAiredUnwatchedEpisodes"]
+        if not isinstance(search_positions, list) or any(
+            isinstance(value, bool) or not isinstance(value, int) or value <= 0
+            for value in search_positions
+        ):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid episode position coverage")
+        expected_search = sorted(
+            episode.episode_number
+            for episode in episodes
+            if not episode.watched
+            and episode.first_aired is not None
+            and episode.first_aired <= generated_at
+        )
+        if search_positions != expected_search:
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid episode position coverage")
+        return TvSeason(
+            season_number=season_number,
+            availability=cls._map_tv_availability(item["polandAvailability"], generated_at),
+            episodes=episodes,
+            search_aired_unwatched_episode_numbers=tuple(search_positions),
+        )
+
+    @classmethod
+    def _map_tv_episode(
+        cls,
+        item: Any,
+        season_number: int,
+        generated_at: datetime,
+    ) -> TvEpisode:
+        cls._require_exact_shape(
+            item,
+            {
+                "tmdbEpisodeId", "seasonNumber", "episodeNumber", "tvdbId", "title",
+                "firstAired", "aired", "watched", "lastWatchedAt", "plexRatingKey",
+                "watchedByConfiguredPlexAccount", "plexLastViewedAt",
+            },
+        )
+        episode_season = cls._positive_int(item["seasonNumber"], "episode season number")
+        if episode_season != season_number:
+            raise WatchlistAppError("watchlist-app TV sync snapshot episode has mismatched season")
+        episode_number = cls._positive_int(item["episodeNumber"], "episode number")
+        tvdb_id = item["tvdbId"]
+        if tvdb_id is not None:
+            tvdb_id = cls._positive_int(tvdb_id, "episode TVDB ID")
+        title = item["title"]
+        if title is not None and (not isinstance(title, str) or not title.strip()):
+            raise WatchlistAppError("watchlist-app TV sync snapshot episode has invalid title")
+        first_aired = cls._parse_utc_datetime(item["firstAired"], "firstAired", nullable=True)
+        last_watched_at = cls._parse_utc_datetime(
+            item["lastWatchedAt"], "lastWatchedAt", nullable=True
+        )
+        aired = item["aired"]
+        watched = item["watched"]
+        if not isinstance(aired, bool) or not isinstance(watched, bool):
+            raise WatchlistAppError("watchlist-app TV sync snapshot episode has invalid status")
+        if aired != (first_aired is not None and first_aired <= generated_at):
+            raise WatchlistAppError("watchlist-app TV sync snapshot episode has invalid aired status")
+        if watched and not aired or not watched and last_watched_at is not None:
+            raise WatchlistAppError("watchlist-app TV sync snapshot episode has invalid watched status")
+        if last_watched_at is not None and last_watched_at > generated_at:
+            raise WatchlistAppError("watchlist-app TV sync snapshot episode has invalid watched time")
+        if item["plexRatingKey"] is not None and not isinstance(item["plexRatingKey"], str):
+            raise WatchlistAppError("watchlist-app TV sync snapshot episode has invalid Plex evidence")
+        if item["watchedByConfiguredPlexAccount"] is not None and not isinstance(
+            item["watchedByConfiguredPlexAccount"], bool
+        ):
+            raise WatchlistAppError("watchlist-app TV sync snapshot episode has invalid Plex evidence")
+        cls._parse_utc_datetime(item["plexLastViewedAt"], "plexLastViewedAt", nullable=True)
+        return TvEpisode(
+            tmdb_episode_id=cls._positive_int(item["tmdbEpisodeId"], "episode TMDB ID"),
+            season_number=episode_season,
+            episode_number=episode_number,
+            tvdb_id=tvdb_id,
+            first_aired=first_aired,
+            watched=watched,
+            last_watched_at=last_watched_at,
+        )
+
+    @classmethod
+    def _map_tv_episode_reference(
+        cls,
+        item: Any,
+        generated_at: datetime,
+        positions: dict[tuple[int, int], TvEpisode],
+    ) -> TvEpisode | None:
         if item is None:
             return None
         if not isinstance(item, dict):
-            raise WatchlistAppError("watchlist-app TV sync snapshot nextEpisode is invalid")
-        return cls._positive_int(item.get("seasonNumber"), "next episode season number")
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid episode position coverage")
+        season_number = item.get("seasonNumber")
+        episode_number = item.get("episodeNumber")
+        if not isinstance(season_number, int) or not isinstance(episode_number, int):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid episode position coverage")
+        mapped = cls._map_tv_episode(item, season_number, generated_at)
+        if positions.get((season_number, episode_number)) != mapped:
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid episode position coverage")
+        return mapped
 
     @classmethod
-    def _map_tv_season(cls, item: Any) -> TvSeason:
-        if not isinstance(item, dict):
-            raise WatchlistAppError("watchlist-app TV sync snapshot season is not an object")
-        season_number = cls._positive_int(item.get("seasonNumber"), "season number")
-        episodes = item.get("episodes")
-        if not isinstance(episodes, list):
-            raise WatchlistAppError("watchlist-app TV sync snapshot season has invalid episodes")
-        mapped_episodes = tuple(cls._map_tv_episode(episode, season_number) for episode in episodes)
-        episode_numbers = [episode.episode_number for episode in mapped_episodes]
-        if len(episode_numbers) != len(set(episode_numbers)):
-            raise WatchlistAppError("watchlist-app TV sync snapshot season has duplicate episode")
-        return TvSeason(season_number, cls._map_tv_availability(item.get("polandAvailability")), mapped_episodes)
-
-    @classmethod
-    def _map_tv_specials(cls, item: dict[str, Any]) -> tuple[TvEpisode, ...]:
-        episodes = item.get("episodes")
-        if not isinstance(episodes, list):
-            raise WatchlistAppError("watchlist-app TV sync snapshot special season has invalid episodes")
-        return tuple(cls._map_tv_episode(episode, 0) for episode in episodes)
-
-    @classmethod
-    def _map_tv_episode(cls, item: Any, season_number: int) -> TvEpisode:
-        if not isinstance(item, dict):
-            raise WatchlistAppError("watchlist-app TV sync snapshot episode is not an object")
-        raw_episode_season = item.get("seasonNumber")
-        if (
-            season_number == 0
-            and isinstance(raw_episode_season, int)
-            and not isinstance(raw_episode_season, bool)
-            and raw_episode_season == 0
-        ):
-            episode_season = 0
-        else:
-            episode_season = cls._positive_int(raw_episode_season, "episode season number")
-        if episode_season != season_number:
-            raise WatchlistAppError("watchlist-app TV sync snapshot episode has mismatched season")
-        tvdb_id = item.get("tvdbId")
-        if tvdb_id is not None:
-            tvdb_id = cls._positive_int(tvdb_id, "episode TVDB ID")
-        return TvEpisode(
-            trakt_episode_id=cls._positive_int(item.get("traktEpisodeId"), "episode Trakt ID"),
-            season_number=episode_season,
-            episode_number=cls._positive_int(item.get("episodeNumber"), "episode number"),
-            tvdb_id=tvdb_id,
-            first_aired=cls._parse_utc_datetime(item.get("firstAired"), "firstAired", nullable=True),
-            last_watched_at=cls._parse_utc_datetime(item.get("lastWatchedAt"), "lastWatchedAt", nullable=True),
-        )
-
-    @classmethod
-    def _map_tv_availability(cls, item: Any) -> TvAvailability:
-        if not isinstance(item, dict):
-            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid polandAvailability")
-        state = item.get("state")
-        region = item.get("region")
+    def _map_tv_availability(cls, item: Any, generated_at: datetime) -> TvAvailability:
+        cls._require_exact_shape(item, {"state", "region", "fetchedAt", "link", "offers"})
+        state = item["state"]
         if state not in {"available", "confirmed_unavailable", "stale", "unknown"}:
             raise WatchlistAppError("watchlist-app TV sync snapshot has invalid availability state")
-        if region != "PL":
+        if item["region"] != "PL":
             raise WatchlistAppError("watchlist-app TV sync snapshot has invalid availability region")
         fetched_at = cls._parse_utc_datetime(
-            item.get("fetchedAt"),
-            "availability fetchedAt",
-            nullable=state == "unknown",
+            item["fetchedAt"], "availability fetchedAt", nullable=state == "unknown"
         )
-        return TvAvailability(state=state, region=region, fetched_at=fetched_at)
+        if fetched_at is not None and fetched_at > generated_at:
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid availability time")
+        link = item["link"]
+        if link is not None and (not isinstance(link, str) or not link.strip()):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid availability link")
+        offers = item["offers"]
+        if not isinstance(offers, list):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid availability offers")
+        seen_offers: set[tuple[int, str]] = set()
+        categories: list[str] = []
+        for offer in offers:
+            cls._require_exact_shape(
+                offer, {"providerId", "providerName", "category", "logoUrl"}
+            )
+            provider_id = cls._positive_int(offer["providerId"], "provider ID")
+            provider_name = offer["providerName"]
+            category = offer["category"]
+            logo_url = offer["logoUrl"]
+            if not isinstance(provider_name, str) or not provider_name.strip():
+                raise WatchlistAppError("watchlist-app TV sync snapshot has invalid provider offer")
+            if category not in {"flatrate", "free", "ads", "rent", "buy"}:
+                raise WatchlistAppError("watchlist-app TV sync snapshot has invalid provider offer")
+            if logo_url is not None and (not isinstance(logo_url, str) or not logo_url.strip()):
+                raise WatchlistAppError("watchlist-app TV sync snapshot has invalid provider offer")
+            if (provider_id, category) in seen_offers:
+                raise WatchlistAppError("watchlist-app TV sync snapshot has invalid provider offer")
+            seen_offers.add((provider_id, category))
+            categories.append(category)
+        if (
+            state == "available" and (
+                fetched_at is None or not any(value in {"flatrate", "free", "ads"} for value in categories)
+            )
+            or state == "confirmed_unavailable" and (
+                fetched_at is None or any(value not in {"rent", "buy"} for value in categories)
+            )
+            or state == "unknown" and offers
+            or state == "stale" and fetched_at is None
+        ):
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid availability contract")
+        return TvAvailability(state=state, region="PL", fetched_at=fetched_at)
+
+    @classmethod
+    def _validate_plex_history(cls, item: Any) -> None:
+        cls._require_exact_shape(
+            item,
+            {
+                "capable", "bootstrapComplete", "machineIdentifier", "accountId",
+                "librarySectionId", "librarySectionTitle", "collectedAt", "watermark",
+            },
+        )
+        if item != {
+            "capable": False,
+            "bootstrapComplete": False,
+            "machineIdentifier": None,
+            "accountId": None,
+            "librarySectionId": None,
+            "librarySectionTitle": None,
+            "collectedAt": None,
+            "watermark": None,
+        }:
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid plexHistory")
+
+    @staticmethod
+    def _require_exact_shape(item: Any, fields: set[str]) -> None:
+        if not isinstance(item, dict) or set(item) != fields:
+            raise WatchlistAppError("watchlist-app TV sync snapshot has invalid contract shape")
+
+    @staticmethod
+    def _nonnegative_int(value: Any, label: str) -> int:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise WatchlistAppError(f"watchlist-app TV sync snapshot has invalid {label}")
+        return value
 
     @staticmethod
     def _positive_int(value: Any, label: str) -> int:

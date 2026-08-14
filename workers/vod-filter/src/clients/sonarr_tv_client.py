@@ -70,19 +70,28 @@ class SonarrTvClient:
         if not isinstance(payload, list):
             raise SonarrTvError("Sonarr series list returned a non-list payload")
         result: list[SonarrSeries] = []
-        seen: set[int] = set()
+        seen_tvdb_ids: set[int] = set()
+        seen_series_ids: set[int] = set()
         for row in payload:
             if not isinstance(row, dict):
                 raise SonarrTvError("Sonarr series row is invalid")
             tvdb_id = self._positive_id(row.get("tvdbId"), "Sonarr TVDB ID")
-            if tvdb_id in seen:
+            if tvdb_id in seen_tvdb_ids:
                 raise SonarrTvError(f"Sonarr returned multiple series for TVDB {tvdb_id}")
-            seen.add(tvdb_id)
-            result.append(self._series_from_resource(row, expected_tvdb_id=tvdb_id))
-        return result
+            series = self._series_from_resource(row, expected_tvdb_id=tvdb_id)
+            if series.series_id in seen_series_ids:
+                raise SonarrTvError("Sonarr returned duplicate internal series ID")
+            seen_tvdb_ids.add(tvdb_id)
+            seen_series_ids.add(series.series_id)
+            result.append(series)
+        return sorted(result, key=lambda series: (series.tvdb_id, series.series_id))
 
-    def get_episode_ids_by_tvdb(self, series: SonarrSeries) -> dict[int, int]:
-        """Map one exact Sonarr series' external episode TVDB IDs to internal IDs."""
+    def get_episode_ids_by_tvdb(
+        self,
+        series: SonarrSeries,
+        requested_positions: tuple[tuple[int, int], ...],
+    ) -> dict[tuple[int, int], int]:
+        """Map requested regular positions to internal IDs for one exact-TVDB series."""
         if not isinstance(series, SonarrSeries):
             raise SonarrTvError("Sonarr episode lookup requires a series resource")
         series_id = self._positive_id(series.series_id, "Sonarr series ID")
@@ -90,21 +99,42 @@ class SonarrTvClient:
         resource = self._verified_resource(series.resource, tvdb_id)
         if self._positive_id(resource.get("id"), "Sonarr series ID") != series_id:
             raise SonarrTvError("Sonarr series resource ID mismatch")
-        payload = self._request("GET", "/api/v3/episode", params={"seriesId": series_id})
-        if not isinstance(payload, list):
-            raise SonarrTvError("Sonarr episode list returned a non-list payload")
-        result: dict[int, int] = {}
-        for episode in payload:
-            if not isinstance(episode, dict):
-                raise SonarrTvError("Sonarr episode row is invalid")
-            if self._positive_id(episode.get("seriesId"), "Sonarr episode series ID") != series_id:
-                raise SonarrTvError("Sonarr episode series identity mismatch")
-            episode_tvdb_id = self._positive_id(episode.get("tvdbId"), "Sonarr episode TVDB ID")
-            episode_id = self._positive_id(episode.get("id"), "Sonarr episode ID")
-            if episode_tvdb_id in result:
-                raise SonarrTvError(f"Sonarr has duplicate episode TVDB {episode_tvdb_id}")
-            result[episode_tvdb_id] = episode_id
-        return result
+        positions = self._requested_positions(requested_positions)
+        all_rows: dict[tuple[int, int], int] = {}
+        internal_ids: set[int] = set()
+        for season_number in sorted({position[0] for position in positions}):
+            payload = self._request(
+                "GET",
+                "/api/v3/episode",
+                params={"seriesId": series_id, "seasonNumber": season_number},
+            )
+            if not isinstance(payload, list):
+                raise SonarrTvError("Sonarr episode list returned a non-list payload")
+            for episode in payload:
+                if not isinstance(episode, dict):
+                    raise SonarrTvError("Sonarr episode row is invalid")
+                if self._positive_id(
+                    episode.get("seriesId"), "Sonarr episode series ID"
+                ) != series_id:
+                    raise SonarrTvError("Sonarr episode series identity mismatch")
+                actual_season = self._positive_season_number(episode.get("seasonNumber"))
+                if actual_season != season_number:
+                    raise SonarrTvError("Sonarr episode regular season mismatch")
+                episode_number = self._positive_id(
+                    episode.get("episodeNumber"), "Sonarr episode number"
+                )
+                episode_id = self._positive_id(episode.get("id"), "Sonarr episode ID")
+                position = (actual_season, episode_number)
+                if position in all_rows:
+                    raise SonarrTvError("Sonarr has duplicate position")
+                if episode_id in internal_ids:
+                    raise SonarrTvError("Sonarr has duplicate internal episode ID")
+                all_rows[position] = episode_id
+                internal_ids.add(episode_id)
+        missing = positions.difference(all_rows)
+        if missing:
+            raise SonarrTvError("Sonarr episode position coverage is incomplete")
+        return {position: all_rows[position] for position in sorted(positions)}
 
     def lookup_by_tvdb(self, tvdb_id: int) -> SonarrSeriesLookup:
         """Look up a single addable series using Sonarr's exact TVDB term."""
@@ -214,11 +244,11 @@ class SonarrTvClient:
         except httpx.HTTPError as error:
             status = getattr(getattr(error, "response", None), "status_code", None)
             detail = f" HTTP {status}" if status is not None else ""
-            raise SonarrTvError(f"Sonarr {method} {path} failed:{detail}") from error
+            raise SonarrTvError(f"Sonarr {method} {path} failed:{detail}") from None
         try:
             return response.json()
-        except ValueError as error:
-            raise SonarrTvError(f"Sonarr {method} {path} returned invalid JSON") from error
+        except ValueError:
+            raise SonarrTvError(f"Sonarr {method} {path} returned invalid JSON") from None
 
     @classmethod
     def _series_from_resource(cls, resource: Any, *, expected_tvdb_id: int) -> SonarrSeries:
@@ -278,4 +308,39 @@ class SonarrTvClient:
     def _season_number(value: Any) -> int:
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
             raise SonarrTvError("Sonarr season number must be a non-negative integer")
+        return value
+
+    @classmethod
+    def _requested_positions(
+        cls,
+        values: Any,
+    ) -> set[tuple[int, int]]:
+        if not isinstance(values, tuple) or not values:
+            raise SonarrTvError("Sonarr requested episode positions are invalid")
+        positions: set[tuple[int, int]] = set()
+        for value in values:
+            if (
+                not isinstance(value, tuple)
+                or len(value) != 2
+                or not isinstance(value[0], int)
+                or isinstance(value[0], bool)
+                or value[0] <= 0
+                or not isinstance(value[1], int)
+                or isinstance(value[1], bool)
+                or value[1] <= 0
+            ):
+                raise SonarrTvError("Sonarr requested episode positions are invalid")
+            position = (
+                cls._positive_season_number(value[0]),
+                cls._positive_id(value[1], "Sonarr requested episode number"),
+            )
+            if position in positions:
+                raise SonarrTvError("Sonarr requested episode positions are invalid")
+            positions.add(position)
+        return positions
+
+    @staticmethod
+    def _positive_season_number(value: Any) -> int:
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            raise SonarrTvError("Sonarr episode regular season must be a positive integer")
         return value

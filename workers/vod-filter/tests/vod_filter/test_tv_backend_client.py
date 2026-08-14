@@ -15,46 +15,89 @@ from src.clients.watchlist_app_client import WatchlistAppClient, WatchlistAppErr
 from src.models.tv_sync import TvAvailability, TvEpisode, TvSeason, TvShow, TvSnapshot
 
 
-def valid_snapshot() -> dict:
+def availability(state: str = "available") -> dict:
+    offers = (
+        [{"providerId": 8, "providerName": "Provider", "category": "flatrate", "logoUrl": None}]
+        if state == "available"
+        else []
+    )
     return {
-        "schemaVersion": "2",
+        "state": state,
+        "region": "PL",
+        "fetchedAt": None if state == "unknown" else "2026-08-05T09:50:00Z",
+        "link": None,
+        "offers": offers,
+    }
+
+
+def episode(
+    tmdb_episode_id: int,
+    season_number: int,
+    episode_number: int,
+    *,
+    tvdb_id: int | None,
+    watched: bool,
+) -> dict:
+    return {
+        "tmdbEpisodeId": tmdb_episode_id,
+        "seasonNumber": season_number,
+        "episodeNumber": episode_number,
+        "tvdbId": tvdb_id,
+        "title": f"Private episode {episode_number}",
+        "firstAired": f"2026-07-0{episode_number}T00:00:00Z",
+        "aired": True,
+        "watched": watched,
+        "lastWatchedAt": "2026-07-03T00:00:00Z" if watched else None,
+        "plexRatingKey": None,
+        "watchedByConfiguredPlexAccount": None,
+        "plexLastViewedAt": None,
+    }
+
+
+def valid_snapshot() -> dict:
+    watched = episode(1001, 1, 1, tvdb_id=4001, watched=True)
+    next_up = episode(1002, 1, 2, tvdb_id=4002, watched=False)
+    return {
+        "schemaVersion": "3",
         "generationId": "tv-generation-42",
-        "publishedAt": "2026-07-24T10:00:00Z",
-        "generatedAt": "2026-07-24T09:55:00Z",
+        "publishedAt": "2026-08-05T10:00:00Z",
+        "generatedAt": "2026-08-05T09:55:00Z",
         "kind": "scheduled_full",
+        "scrobWatchlistCount": 1,
+        "completedHistoryCount": 1,
+        "nextUpCount": 1,
         "mutationCapable": False,
         "destinationSync": {"capable": True, "blockers": []},
-        "healthReasons": ["plex_history_phase_not_implemented"],
-        "plexHistory": {"capable": False, "bootstrapComplete": False},
-        "cleanupAuthorizations": [],
+        "healthReasons": ["plex_history_phase_not_implemented", "worker_tv_mutation_disabled"],
+        "plexHistory": {
+            "capable": False,
+            "bootstrapComplete": False,
+            "machineIdentifier": None,
+            "accountId": None,
+            "librarySectionId": None,
+            "librarySectionTitle": None,
+            "collectedAt": None,
+            "watermark": None,
+        },
         "shows": [
             {
-                "traktId": 101,
-                "tvdbId": 202,
                 "tmdbId": 303,
+                "tvdbId": 202,
                 "imdbId": "tt1234567",
-                "title": "A Regular Show",
+                "title": "Private show title",
                 "year": 2025,
                 "identityStatus": "verified",
-                "inTraktWatchlist": True,
+                "sourceMembership": {"scrobWatchlist": True, "scrobNextUp": True},
                 "lifecycleState": "active",
                 "lifecycleVersion": 1,
-                "traktStatus": "returning series",
+                "sourceStatus": "returning_series",
                 "aired": 2,
                 "completed": 1,
-                "lastWatchedEpisode": None,
-                "nextEpisode": None,
+                "lastWatchedEpisode": copy.deepcopy(watched),
+                "nextEpisode": copy.deepcopy(next_up),
                 "sonarrDesired": True,
                 "sonarrMonitoredDesired": True,
                 "plexWatchlistDesired": True,
-                "polandAvailability": {
-                    "state": "available",
-                    "region": "PL",
-                    "fetchedAt": "2026-07-24T09:50:00Z",
-                    "link": None,
-                    "offers": [],
-                },
-                "blockers": ["phase_1_read_only"],
                 "seasons": [
                     {
                         "seasonNumber": 1,
@@ -63,266 +106,153 @@ def valid_snapshot() -> dict:
                         "monitoredDesired": True,
                         "searchAiredUnwatchedEpisodes": [2],
                         "cleanupState": "not_authorized",
-                        "polandAvailability": {
-                            "state": "available",
-                            "region": "PL",
-                            "fetchedAt": "2026-07-24T09:50:00Z",
-                            "link": None,
-                            "offers": [],
-                        },
-                        "episodes": [
-                            {
-                                "traktEpisodeId": 1001,
-                                "seasonNumber": 1,
-                                "episodeNumber": 1,
-                                "tvdbId": 4001,
-                                "title": "Pilot",
-                                "firstAired": "2026-07-01T00:00:00Z",
-                                "aired": True,
-                                "watched": True,
-                                "lastWatchedAt": "2026-07-02T00:00:00Z",
-                                "plexRatingKey": None,
-                                "watchedByConfiguredPlexAccount": None,
-                                "plexLastViewedAt": None,
-                            }
-                        ],
+                        "polandAvailability": availability(),
+                        "episodes": [watched, next_up],
                     }
                 ],
+                "polandAvailability": availability(),
+                "anyRegularSeasonAvailability": "available",
+                "blockers": [],
             }
         ],
+        "cleanupAuthorizations": [],
     }
 
 
-def response_client(payload: object, requests: list[tuple[str, str]] | None = None) -> WatchlistAppClient:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if requests is not None:
-            requests.append((request.method, request.url.path))
-        return httpx.Response(200, json=payload)
-
+def response_client(payload: object) -> WatchlistAppClient:
     return WatchlistAppClient(
         base_url="http://watchlist.local/",
-        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
-    )
-
-
-def test_fetch_tv_sync_snapshot_returns_frozen_typed_regular_snapshot() -> None:
-    requests: list[tuple[str, str]] = []
-
-    snapshot = response_client(valid_snapshot(), requests).fetch_tv_sync_snapshot()
-
-    assert isinstance(snapshot, TvSnapshot)
-    assert snapshot.generation_id == "tv-generation-42"
-    assert snapshot.published_at.isoformat() == "2026-07-24T10:00:00+00:00"
-    assert snapshot.shows[0].tmdb_id == 303
-    assert snapshot.shows[0].imdb_id == "tt1234567"
-    assert snapshot.shows[0].identity_status == "verified"
-    assert snapshot.shows[0].in_trakt_watchlist is True
-    assert snapshot.shows[0].lifecycle_state == "active"
-    assert snapshot.shows == (
-        TvShow(
-            trakt_id=101,
-            tvdb_id=202,
-            title="A Regular Show",
-            availability=TvAvailability(
-                state="available",
-                region="PL",
-                fetched_at=snapshot.shows[0].availability.fetched_at,
-            ),
-            seasons=(
-                TvSeason(
-                    season_number=1,
-                    availability=TvAvailability(
-                        state="available",
-                        region="PL",
-                        fetched_at=snapshot.shows[0].seasons[0].availability.fetched_at,
-                    ),
-                    episodes=(
-                        TvEpisode(
-                            trakt_episode_id=1001,
-                            season_number=1,
-                            episode_number=1,
-                            tvdb_id=4001,
-                            first_aired=snapshot.shows[0].seasons[0].episodes[0].first_aired,
-                            last_watched_at=snapshot.shows[0].seasons[0].episodes[0].last_watched_at,
-                        ),
-                    ),
-                ),
-            ),
-            specials=(),
-            tmdb_id=303,
-            imdb_id="tt1234567",
-            identity_status="verified",
-            in_trakt_watchlist=True,
-            lifecycle_state="active",
+        http_client=httpx.Client(
+            transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=payload))
         ),
     )
+
+
+def test_fetch_tv_sync_snapshot_returns_frozen_source_neutral_schema_v3() -> None:
+    snapshot = response_client(valid_snapshot()).fetch_tv_sync_snapshot()
+
+    assert snapshot == TvSnapshot(
+        schema_version="3",
+        generation_id="tv-generation-42",
+        published_at=snapshot.published_at,
+        generated_at=snapshot.generated_at,
+        kind="scheduled_full",
+        destination_capable=True,
+        shows=(
+            TvShow(
+                tmdb_id=303,
+                tvdb_id=202,
+                title="Private show title",
+                availability=TvAvailability("available", "PL", snapshot.generated_at.replace(minute=50)),
+                seasons=(
+                    TvSeason(
+                        season_number=1,
+                        availability=TvAvailability("available", "PL", snapshot.generated_at.replace(minute=50)),
+                        episodes=(
+                            TvEpisode(
+                                tmdb_episode_id=1001,
+                                season_number=1,
+                                episode_number=1,
+                                tvdb_id=4001,
+                                first_aired=snapshot.shows[0].seasons[0].episodes[0].first_aired,
+                                watched=True,
+                                last_watched_at=snapshot.shows[0].seasons[0].episodes[0].last_watched_at,
+                            ),
+                            TvEpisode(
+                                tmdb_episode_id=1002,
+                                season_number=1,
+                                episode_number=2,
+                                tvdb_id=4002,
+                                first_aired=snapshot.shows[0].seasons[0].episodes[1].first_aired,
+                                watched=False,
+                                last_watched_at=None,
+                            ),
+                        ),
+                        search_aired_unwatched_episode_numbers=(2,),
+                    ),
+                ),
+                next_episode_season=1,
+                imdb_id="tt1234567",
+                identity_status="verified",
+                scrob_watchlist=True,
+                scrob_next_up=True,
+                lifecycle_state="active",
+                source_status="returning_series",
+                any_regular_season_availability="available",
+                aired=2,
+                completed=1,
+            ),
+        ),
+        scrob_watchlist_count=1,
+        completed_history_count=1,
+        next_up_count=1,
+        health_reasons=("plex_history_phase_not_implemented", "worker_tv_mutation_disabled"),
+    )
+    assert not hasattr(snapshot.shows[0], "trakt_id")
+    assert not hasattr(snapshot.shows[0], "in_trakt_watchlist")
+    assert not hasattr(snapshot.shows[0].seasons[0].episodes[0], "trakt_episode_id")
     with pytest.raises((AttributeError, TypeError)):
         snapshot.generation_id = "changed"  # type: ignore[misc]
-    assert requests == [("GET", "/api/export/tv/sync-state")]
 
 
-def test_fetch_tv_sync_snapshot_rejects_invalid_json() -> None:
+def test_fetch_tv_sync_snapshot_rejects_invalid_json_without_payload_echo() -> None:
     client = WatchlistAppClient(
         base_url="http://watchlist.local",
         http_client=httpx.Client(
             transport=httpx.MockTransport(
-                lambda request: httpx.Response(200, content=b"not-json")
+                lambda _request: httpx.Response(200, content=b"private-title secret-token")
             )
         ),
     )
 
-    with pytest.raises(WatchlistAppError, match="TV sync snapshot returned invalid JSON"):
+    with pytest.raises(WatchlistAppError) as raised:
         client.fetch_tv_sync_snapshot()
+
+    assert "private-title" not in str(raised.value)
+    assert "secret-token" not in str(raised.value)
+    assert raised.value.__cause__ is None
+
+
+def test_fetch_tv_sync_snapshot_does_not_retain_invalid_timestamp_value() -> None:
+    payload = valid_snapshot()
+    payload["generatedAt"] = "private-title secret-token"
+
+    with pytest.raises(WatchlistAppError) as raised:
+        response_client(payload).fetch_tv_sync_snapshot()
+
+    assert "private-title" not in str(raised.value)
+    assert "secret-token" not in str(raised.value)
+    assert raised.value.__cause__ is None
+
+
+@pytest.mark.parametrize("schema_version", ["2", 3, None, "03", "4"])
+def test_fetch_tv_sync_snapshot_accepts_only_exact_string_schema_version_3(schema_version) -> None:
+    payload = valid_snapshot()
+    payload["schemaVersion"] = schema_version
+
+    with pytest.raises(WatchlistAppError, match="schemaVersion"):
+        response_client(payload).fetch_tv_sync_snapshot()
 
 
 @pytest.mark.parametrize(
-    ("mutate", "reason"),
+    ("path", "key"),
     [
-        (lambda snapshot: snapshot.__setitem__("schemaVersion", "1"), "schemaVersion"),
-        (
-            lambda snapshot: snapshot.__setitem__(
-                "destinationSync", {"capable": False, "blockers": ["blocked"]}
-            ),
-            "destinationSync incapable",
-        ),
-        (
-            lambda snapshot: snapshot["shows"].append(copy.deepcopy(snapshot["shows"][0])),
-            "duplicate Trakt ID",
-        ),
-        (
-            lambda snapshot: snapshot["shows"].append(
-                {**copy.deepcopy(snapshot["shows"][0]), "traktId": 102}
-            ),
-            "duplicate TVDB ID",
-        ),
-        (lambda snapshot: snapshot.__setitem__("publishedAt", "not-a-timestamp"), "publishedAt"),
-        (lambda snapshot: snapshot.__setitem__("generatedAt", "2026-07-24T09:55:00"), "UTC"),
-        (lambda snapshot: snapshot["shows"][0].__setitem__("tvdbId", 0), "TVDB ID"),
-        (lambda snapshot: snapshot["shows"][0].__setitem__("identityStatus", "unsupported"), "identityStatus"),
+        ((), "generatedAt"),
+        (("destinationSync",), "blockers"),
+        (("plexHistory",), "watermark"),
+        (("shows", 0), "sourceMembership"),
+        (("shows", 0, "sourceMembership"), "scrobNextUp"),
+        (("shows", 0, "polandAvailability"), "offers"),
+        (("shows", 0, "seasons", 0), "cleanupState"),
+        (("shows", 0, "seasons", 0, "episodes", 0), "tmdbEpisodeId"),
+        (("shows", 0, "seasons", 0, "polandAvailability", "offers", 0), "category"),
     ],
 )
-def test_fetch_tv_sync_snapshot_rejects_unsafe_contracts(mutate, reason: str) -> None:
+def test_fetch_tv_sync_snapshot_rejects_missing_contract_fields(path, key: str) -> None:
     payload = valid_snapshot()
-    mutate(payload)
+    del nested(payload, path)[key]
 
-    with pytest.raises(WatchlistAppError, match=reason):
-        response_client(payload).fetch_tv_sync_snapshot()
-
-
-@pytest.mark.parametrize("status", ["missing", "conflict", "legacy_unresolved"])
-def test_fetch_tv_sync_snapshot_preserves_nonverified_identity_statuses(status: str) -> None:
-    payload = valid_snapshot()
-    payload["shows"][0]["identityStatus"] = status
-    payload["shows"][0]["tvdbId"] = None
-
-    snapshot = response_client(payload).fetch_tv_sync_snapshot()
-
-    assert snapshot.shows[0].identity_status == status
-    assert snapshot.shows[0].tvdb_id is None
-
-
-def test_fetch_tv_sync_snapshot_rejects_capable_destination_sync_with_blockers() -> None:
-    payload = valid_snapshot()
-    payload["destinationSync"] = {
-        "capable": True,
-        "blockers": ["tv_generation_validation_failed"],
-    }
-
-    with pytest.raises(WatchlistAppError, match="destinationSync has blockers"):
-        response_client(payload).fetch_tv_sync_snapshot()
-
-
-def test_fetch_tv_sync_snapshot_preserves_specials_outside_regular_season_candidates() -> None:
-    payload = valid_snapshot()
-    special_season = copy.deepcopy(payload["shows"][0]["seasons"][0])
-    special_season["seasonNumber"] = 0
-    special_season["episodes"][0]["seasonNumber"] = 0
-    special_season["episodes"][0]["traktEpisodeId"] = 1000
-    special_season["episodes"][0]["tvdbId"] = 4000
-    payload["shows"][0]["seasons"].insert(0, special_season)
-
-    snapshot = response_client(payload).fetch_tv_sync_snapshot()
-
-    assert [season.season_number for season in snapshot.shows[0].seasons] == [1]
-    assert snapshot.shows[0].specials == (
-        TvEpisode(
-            trakt_episode_id=1000,
-            season_number=0,
-            episode_number=1,
-            tvdb_id=4000,
-            first_aired=snapshot.shows[0].specials[0].first_aired,
-            last_watched_at=snapshot.shows[0].specials[0].last_watched_at,
-        ),
-    )
-
-
-def test_fetch_tv_sync_snapshot_preserves_unknown_availability_without_evidence() -> None:
-    payload = valid_snapshot()
-    payload["shows"][0]["polandAvailability"] = {
-        "state": "unknown",
-        "region": "PL",
-        "fetchedAt": None,
-        "link": None,
-        "offers": [],
-    }
-
-    snapshot = response_client(payload).fetch_tv_sync_snapshot()
-
-    assert snapshot.shows[0].seasons[0].availability.state == "available"
-    assert snapshot.shows[0].availability == TvAvailability(
-        state="unknown",
-        region="PL",
-        fetched_at=None,
-    )
-
-
-def test_fetch_tv_sync_snapshot_requires_evidence_timestamp_for_known_availability() -> None:
-    payload = valid_snapshot()
-    payload["shows"][0]["polandAvailability"]["fetchedAt"] = None
-
-    with pytest.raises(WatchlistAppError, match="availability fetchedAt"):
-        response_client(payload).fetch_tv_sync_snapshot()
-
-
-def test_fetch_tv_sync_snapshot_rejects_unsupported_availability_state() -> None:
-    payload = valid_snapshot()
-    payload["shows"][0]["polandAvailability"]["state"] = "unsupported"
-
-    with pytest.raises(WatchlistAppError, match="availability state"):
-        response_client(payload).fetch_tv_sync_snapshot()
-
-
-def test_fetch_tv_sync_snapshot_rejects_duplicate_episode_trakt_id_across_regular_seasons() -> None:
-    payload = valid_snapshot()
-    second_season = copy.deepcopy(payload["shows"][0]["seasons"][0])
-    second_season["seasonNumber"] = 2
-    second_season["episodes"][0]["seasonNumber"] = 2
-    payload["shows"][0]["seasons"].append(second_season)
-
-    with pytest.raises(WatchlistAppError, match="duplicate episode Trakt ID"):
-        response_client(payload).fetch_tv_sync_snapshot()
-
-
-def test_fetch_tv_sync_snapshot_rejects_duplicate_episode_trakt_id_across_shows() -> None:
-    payload = valid_snapshot()
-    second_show = copy.deepcopy(payload["shows"][0])
-    second_show["traktId"] = 102
-    second_show["tvdbId"] = 203
-    payload["shows"].append(second_show)
-
-    with pytest.raises(WatchlistAppError, match="duplicate episode Trakt ID"):
-        response_client(payload).fetch_tv_sync_snapshot()
-
-
-def test_fetch_tv_sync_snapshot_rejects_duplicate_episode_tvdb_id_across_specials() -> None:
-    payload = valid_snapshot()
-    special_season = copy.deepcopy(payload["shows"][0]["seasons"][0])
-    special_season["seasonNumber"] = 0
-    special_season["episodes"][0]["seasonNumber"] = 0
-    special_season["episodes"][0]["traktEpisodeId"] = 1000
-    payload["shows"][0]["seasons"].append(special_season)
-
-    with pytest.raises(WatchlistAppError, match="duplicate episode TVDB ID"):
+    with pytest.raises(WatchlistAppError, match="invalid contract shape"):
         response_client(payload).fetch_tv_sync_snapshot()
 
 
@@ -333,18 +263,235 @@ def test_fetch_tv_sync_snapshot_rejects_duplicate_episode_tvdb_id_across_special
         ("destinationSync",),
         ("plexHistory",),
         ("shows", 0),
+        ("shows", 0, "sourceMembership"),
         ("shows", 0, "polandAvailability"),
         ("shows", 0, "seasons", 0),
         ("shows", 0, "seasons", 0, "episodes", 0),
-        ("shows", 0, "seasons", 0, "polandAvailability"),
+        ("shows", 0, "seasons", 0, "polandAvailability", "offers", 0),
     ],
 )
-def test_fetch_tv_sync_snapshot_rejects_credential_shaped_keys_at_every_object_depth(path) -> None:
+def test_fetch_tv_sync_snapshot_rejects_unknown_contract_fields_without_values(path) -> None:
     payload = valid_snapshot()
-    target = payload
-    for part in path:
-        target = target[part]
-    target["accessToken"] = "must-not-cross-the-boundary"
+    nested(payload, path)["unexpectedCredential"] = "private-title secret-token"
 
-    with pytest.raises(WatchlistAppError, match="credential-shaped key"):
+    with pytest.raises(WatchlistAppError) as raised:
         response_client(payload).fetch_tv_sync_snapshot()
+
+    assert "invalid contract shape" in str(raised.value)
+    assert "private-title" not in str(raised.value)
+    assert "secret-token" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("path", "legacy_field", "value"),
+    [
+        (("shows", 0), "traktId", 101),
+        (("shows", 0), "traktStatus", "ended"),
+        (("shows", 0), "inTraktWatchlist", True),
+        (("shows", 0, "seasons", 0, "episodes", 0), "traktEpisodeId", 1001),
+    ],
+)
+def test_fetch_tv_sync_snapshot_rejects_legacy_trakt_shaped_fields(path, legacy_field, value) -> None:
+    payload = valid_snapshot()
+    nested(payload, path)[legacy_field] = value
+
+    with pytest.raises(WatchlistAppError, match="invalid contract shape"):
+        response_client(payload).fetch_tv_sync_snapshot()
+
+
+@pytest.mark.parametrize(
+    ("mutate", "reason"),
+    [
+        (lambda value: value.__setitem__("destinationSync", {"capable": False, "blockers": ["tv_generation_not_valid"]}), "destinationSync incapable"),
+        (lambda value: value["healthReasons"].reverse(), "healthReasons"),
+        (lambda value: value.__setitem__("mutationCapable", True), "mutationCapable"),
+        (lambda value: value.__setitem__("cleanupAuthorizations", [{}]), "cleanupAuthorizations"),
+        (lambda value: value.__setitem__("publishedAt", "not-a-timestamp"), "publishedAt"),
+        (lambda value: value.__setitem__("generatedAt", "2026-08-05T09:55:00"), "UTC"),
+        (lambda value: value.__setitem__("kind", "unknown"), "kind"),
+        (lambda value: value.__setitem__("scrobWatchlistCount", -1), "source count"),
+    ],
+)
+def test_fetch_tv_sync_snapshot_rejects_invalid_envelope_contracts(mutate, reason: str) -> None:
+    payload = valid_snapshot()
+    mutate(payload)
+
+    with pytest.raises(WatchlistAppError, match=reason):
+        response_client(payload).fetch_tv_sync_snapshot()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("scrobWatchlistCount", 0), ("nextUpCount", 0)],
+)
+def test_fetch_tv_sync_snapshot_rejects_source_count_membership_mismatch(
+    field: str, value: int
+) -> None:
+    payload = valid_snapshot()
+    payload[field] = value
+
+    with pytest.raises(WatchlistAppError, match="sourceMembership counts"):
+        response_client(payload).fetch_tv_sync_snapshot()
+
+
+@pytest.mark.parametrize(
+    ("identity_status", "tvdb_id", "blockers"),
+    [
+        ("verified", None, []),
+        ("missing", 202, ["identity_missing_tvdb"]),
+        ("missing", None, []),
+        ("conflict", None, ["identity_conflict"]),
+        ("conflict", 202, []),
+        ("legacy_unresolved", None, []),
+    ],
+)
+def test_fetch_tv_sync_snapshot_rejects_invalid_identity_and_blocker_combinations(
+    identity_status: str, tvdb_id: int | None, blockers: list[str]
+) -> None:
+    payload = valid_snapshot()
+    show = payload["shows"][0]
+    show["identityStatus"] = identity_status
+    show["tvdbId"] = tvdb_id
+    show["blockers"] = blockers
+
+    with pytest.raises(WatchlistAppError, match="identity"):
+        response_client(payload).fetch_tv_sync_snapshot()
+
+
+def test_fetch_tv_sync_snapshot_preserves_valid_missing_and_conflict_identities() -> None:
+    payload = valid_snapshot()
+    missing = changed_show(payload["shows"][0], tmdb_id=304, episode_offset=10)
+    missing.update({"tvdbId": None, "identityStatus": "missing", "blockers": ["identity_missing_tvdb"]})
+    missing.update({"sonarrDesired": False, "sonarrMonitoredDesired": False})
+    for item in missing["seasons"][0]["episodes"]:
+        item["tvdbId"] = None
+    missing["lastWatchedEpisode"] = copy.deepcopy(missing["seasons"][0]["episodes"][0])
+    missing["nextEpisode"] = copy.deepcopy(missing["seasons"][0]["episodes"][1])
+    conflict = changed_show(missing, tmdb_id=305, episode_offset=10)
+    conflict.update({"tvdbId": 205, "identityStatus": "conflict", "blockers": ["identity_conflict"]})
+    conflict.update({"sonarrDesired": False, "sonarrMonitoredDesired": False})
+    payload["shows"] = [missing, conflict]
+    payload["scrobWatchlistCount"] = 2
+    payload["completedHistoryCount"] = 2
+    payload["nextUpCount"] = 2
+
+    snapshot = response_client(payload).fetch_tv_sync_snapshot()
+
+    assert [(show.identity_status, show.tvdb_id) for show in snapshot.shows] == [
+        ("missing", None),
+        ("conflict", 205),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mutate", "reason"),
+    [
+        (lambda value: value["shows"].append(copy.deepcopy(value["shows"][0])), "duplicate TMDB ID"),
+        (lambda value: value["shows"].append(changed_show(value["shows"][0], tmdb_id=304, episode_offset=10)), "duplicate TVDB ID"),
+        (lambda value: value["shows"][0].__setitem__("tmdbId", 0), "TMDB ID"),
+        (lambda value: value["shows"][0].__setitem__("sourceMembership", {"scrobWatchlist": 1, "scrobNextUp": True}), "sourceMembership"),
+        (lambda value: value["shows"][0]["sourceMembership"].__setitem__("scrobNextUp", False), "sourceMembership"),
+        (lambda value: value["shows"][0].__setitem__("lifecycleState", "reactivated"), "lifecycleState"),
+        (lambda value: value["shows"][0].__setitem__("lifecycleState", "terminal_cleanup_pending"), "lifecycleState"),
+        (lambda value: value["shows"][0].__setitem__("lifecycleState", "caught_up"), "lifecycleState"),
+        (lambda value: value["shows"][0].__setitem__("sourceStatus", "returning series"), "sourceStatus"),
+    ],
+)
+def test_fetch_tv_sync_snapshot_rejects_invalid_show_contracts(mutate, reason: str) -> None:
+    payload = valid_snapshot()
+    mutate(payload)
+
+    with pytest.raises(WatchlistAppError, match=reason):
+        response_client(payload).fetch_tv_sync_snapshot()
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda value: value["shows"][0].__setitem__("lastWatchedEpisode", None),
+        lambda value: make_future_next_episode(value["shows"][0]),
+        lambda value: make_next_up_without_completed_history(value["shows"][0]),
+        lambda value: make_caught_up_with_next_up(value["shows"][0]),
+        lambda value: make_source_removed_with_next_up(value["shows"][0]),
+    ],
+)
+def test_fetch_tv_sync_snapshot_rejects_impossible_lifecycle_summaries(mutate) -> None:
+    payload = valid_snapshot()
+    mutate(payload)
+
+    with pytest.raises(WatchlistAppError, match="lifecycle summary"):
+        response_client(payload).fetch_tv_sync_snapshot()
+
+
+@pytest.mark.parametrize(
+    ("mutate", "reason"),
+    [
+        (lambda value: value["shows"][0]["seasons"][0].__setitem__("seasonNumber", 0), "regular season"),
+        (lambda value: value["shows"][0]["seasons"][0]["episodes"][0].__setitem__("seasonNumber", 0), "episode season"),
+        (lambda value: value["shows"][0]["seasons"][0]["episodes"][0].__setitem__("episodeNumber", 0), "episode number"),
+        (lambda value: value["shows"][0]["seasons"][0]["episodes"][1].__setitem__("tmdbEpisodeId", 1001), "duplicate episode TMDB ID"),
+        (lambda value: value["shows"][0]["seasons"][0]["episodes"][1].__setitem__("tvdbId", 4001), "duplicate episode TVDB ID"),
+        (lambda value: value["shows"][0]["seasons"][0]["episodes"][1].__setitem__("episodeNumber", 1), "duplicate episode position"),
+        (lambda value: value["shows"][0].__setitem__("anyRegularSeasonAvailability", "confirmed_unavailable"), "aggregate availability"),
+        (lambda value: value["shows"][0]["seasons"][0]["polandAvailability"].__setitem__("state", "unsupported"), "availability state"),
+        (lambda value: value["shows"][0]["seasons"][0].__setitem__("searchAiredUnwatchedEpisodes", [3]), "episode position coverage"),
+        (lambda value: value["shows"][0].__setitem__("nextEpisode", episode(9999, 2, 1, tvdb_id=9998, watched=False)), "episode position coverage"),
+    ],
+)
+def test_fetch_tv_sync_snapshot_rejects_invalid_episode_and_availability_contracts(mutate, reason: str) -> None:
+    payload = valid_snapshot()
+    mutate(payload)
+
+    with pytest.raises(WatchlistAppError, match=reason):
+        response_client(payload).fetch_tv_sync_snapshot()
+
+
+def nested(value, path):
+    result = value
+    for component in path:
+        result = result[component]
+    return result
+
+
+def changed_show(source: dict, *, tmdb_id: int, episode_offset: int) -> dict:
+    result = copy.deepcopy(source)
+    result["tmdbId"] = tmdb_id
+    for item in result["seasons"][0]["episodes"]:
+        item["tmdbEpisodeId"] += episode_offset
+        if item["tvdbId"] is not None:
+            item["tvdbId"] += episode_offset
+    result["lastWatchedEpisode"] = copy.deepcopy(result["seasons"][0]["episodes"][0])
+    result["nextEpisode"] = copy.deepcopy(result["seasons"][0]["episodes"][1])
+    return result
+
+
+def make_future_next_episode(show: dict) -> None:
+    next_episode = show["seasons"][0]["episodes"][1]
+    next_episode["firstAired"] = "2026-09-01T00:00:00Z"
+    next_episode["aired"] = False
+    show["seasons"][0]["aired"] = 1
+    show["seasons"][0]["searchAiredUnwatchedEpisodes"] = []
+    show["aired"] = 1
+    show["nextEpisode"] = copy.deepcopy(next_episode)
+
+
+def make_next_up_without_completed_history(show: dict) -> None:
+    watched = show["seasons"][0]["episodes"][0]
+    watched["watched"] = False
+    watched["lastWatchedAt"] = None
+    show["seasons"][0]["completed"] = 0
+    show["seasons"][0]["searchAiredUnwatchedEpisodes"] = [1, 2]
+    show["completed"] = 0
+    show["lastWatchedEpisode"] = None
+
+
+def make_caught_up_with_next_up(show: dict) -> None:
+    show["sourceMembership"]["scrobWatchlist"] = False
+    show["lifecycleState"] = "caught_up"
+
+
+def make_source_removed_with_next_up(show: dict) -> None:
+    show["sourceMembership"]["scrobWatchlist"] = False
+    show["lifecycleState"] = "source_removed"
+    show["sonarrDesired"] = False
+    show["sonarrMonitoredDesired"] = False

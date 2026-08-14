@@ -15,11 +15,12 @@ class TvAvailability:
 
 @dataclass(frozen=True)
 class TvEpisode:
-    trakt_episode_id: int
+    tmdb_episode_id: int
     season_number: int
     episode_number: int
     tvdb_id: int | None
     first_aired: datetime | None
+    watched: bool
     last_watched_at: datetime | None
 
 
@@ -28,22 +29,28 @@ class TvSeason:
     season_number: int
     availability: TvAvailability
     episodes: tuple[TvEpisode, ...]
+    search_aired_unwatched_episode_numbers: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
 class TvShow:
-    trakt_id: int
+    tmdb_id: int
     tvdb_id: int | None
     title: str
     availability: TvAvailability
     seasons: tuple[TvSeason, ...]
-    specials: tuple[TvEpisode, ...] = ()
     next_episode_season: int | None = None
-    tmdb_id: int | None = None
     imdb_id: str | None = None
     identity_status: str = "verified"
-    in_trakt_watchlist: bool = True
+    scrob_watchlist: bool = True
+    scrob_next_up: bool = False
     lifecycle_state: str = "active"
+    source_status: str = "unknown"
+    any_regular_season_availability: str = "uncertain"
+    lifecycle_version: int = 1
+    aired: int = 0
+    completed: int = 0
+    blockers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -53,5 +60,9 @@ class TvSnapshot:
     published_at: datetime
     generated_at: datetime
     kind: str
-    mutation_capable: bool
+    destination_capable: bool
     shows: tuple[TvShow, ...]
+    scrob_watchlist_count: int = 0
+    completed_history_count: int = 0
+    next_up_count: int = 0
+    health_reasons: tuple[str, ...] = ()

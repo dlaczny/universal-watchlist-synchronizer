@@ -15,7 +15,7 @@ NOW = datetime(2026, 7, 26, 12, tzinfo=timezone.utc)
 class FakeCollector:
     def collect(self):
         return TvCollectedState(
-            TvSnapshot("2", "generation-1", NOW, NOW, "scheduled_full", True, ()),
+            TvSnapshot("3", "generation-1", NOW, NOW, "scheduled_full", True, ()),
             (), (), (), frozenset(), (), (),
         )
 

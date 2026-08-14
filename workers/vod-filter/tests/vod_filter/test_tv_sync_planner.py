@@ -29,11 +29,12 @@ def episode(
     tvdb_id: int | None = None,
 ) -> TvEpisode:
     return TvEpisode(
-        trakt_episode_id=season_number * 100 + episode_number,
+        tmdb_episode_id=season_number * 100 + episode_number,
         season_number=season_number,
         episode_number=episode_number,
         tvdb_id=tvdb_id if tvdb_id is not None else season_number * 1000 + episode_number,
         first_aired=first_aired,
+        watched=watched,
         last_watched_at=NOW if watched else None,
     )
 
@@ -56,23 +57,22 @@ def show(
     *,
     seasons: tuple[TvSeason, ...],
     next_episode_season: int | None = None,
-    tmdb_id: int | None = 303,
+    tmdb_id: int = 303,
     imdb_id: str | None = "tt1234567",
-    in_trakt_watchlist: bool = True,
+    scrob_watchlist: bool = True,
     lifecycle_state: str = "active",
     tvdb_id: int | None = 100,
     identity_status: str = "verified",
 ) -> TvShow:
     return TvShow(
-        trakt_id=10,
+        tmdb_id=tmdb_id,
         tvdb_id=tvdb_id,
         title="Example",
         availability=TvAvailability("unknown", "PL", None),
         seasons=seasons,
         next_episode_season=next_episode_season,
-        tmdb_id=tmdb_id,
         imdb_id=imdb_id,
-        in_trakt_watchlist=in_trakt_watchlist,
+        scrob_watchlist=scrob_watchlist,
         lifecycle_state=lifecycle_state,
         identity_status=identity_status,
     )
@@ -82,14 +82,14 @@ def collected(
     show_value: TvShow,
     *,
     sonarr_series: tuple[SonarrSeries, ...] = (),
-    sonarr_episode_ids_by_tvdb: tuple[tuple[int, int, int], ...] = (),
+    sonarr_episode_ids_by_tvdb: tuple[tuple[int, int, int, int], ...] = (),
     plex_watchlist: tuple[PlexTvShow, ...] = (),
     ownership: tuple[TvOwnership, ...] = (),
     errors: tuple[str, ...] = (),
     extra_shows: tuple[TvShow, ...] = (),
 ) -> TvCollectedState:
     return TvCollectedState(
-        snapshot=TvSnapshot("2", "generation-1", NOW, NOW, "scheduled_full", False, (show_value, *extra_shows)),
+        snapshot=TvSnapshot("3", "generation-1", NOW, NOW, "scheduled_full", False, (show_value, *extra_shows)),
         sonarr_series=sonarr_series,
         sonarr_episode_ids_by_tvdb=sonarr_episode_ids_by_tvdb,
         plex_watchlist=plex_watchlist,
@@ -110,7 +110,7 @@ def test_unstarted_unavailable_show_selects_season_one_and_sonarr_add() -> None:
     ]
 
 
-def test_completed_first_season_selects_trakt_next_episode_season_only() -> None:
+def test_completed_first_season_selects_scrob_next_episode_season_only() -> None:
     plan = build_tv_plan(
         collected(
             show(
@@ -258,7 +258,7 @@ def test_selected_unavailable_season_searches_sonarr_internal_ids_not_tvdb_ids()
         collected(
             show(seasons=(selected,)),
             sonarr_series=(existing,),
-            sonarr_episode_ids_by_tvdb=((100, 1001, 9001), (100, 1002, 9002)),
+            sonarr_episode_ids_by_tvdb=((100, 1, 1, 9001), (100, 1, 2, 9002)),
             ownership=(TvOwnership("sonarr", 100, "worker"),),
         )
     )
@@ -292,7 +292,7 @@ def test_source_removed_show_emits_explicit_no_mutation_skips_for_both_destinati
         collected(
             show(
                 seasons=(season(1, "confirmed_unavailable"),),
-                in_trakt_watchlist=False,
+                scrob_watchlist=False,
                 lifecycle_state="source_removed",
             ),
             plex_watchlist=(existing_plex,),
@@ -306,12 +306,12 @@ def test_source_removed_show_emits_explicit_no_mutation_skips_for_both_destinati
     ]
 
 
-def test_non_active_trakt_member_cannot_plan_destination_mutations() -> None:
+def test_non_active_scrob_member_cannot_plan_destination_mutations() -> None:
     plan = build_tv_plan(
         collected(
             show(
                 seasons=(season(1, "available"),),
-                in_trakt_watchlist=True,
+                scrob_watchlist=True,
                 lifecycle_state="caught_up",
             )
         )
@@ -319,7 +319,7 @@ def test_non_active_trakt_member_cannot_plan_destination_mutations() -> None:
 
     assert {decision.action for decision in plan.decisions} == {"skip"}
     assert {decision.reason for decision in plan.decisions} == {
-        "inactive_or_not_in_trakt_watchlist_no_destination_mutation"
+        "inactive_or_not_in_source_watchlist_no_destination_mutation"
     }
 
 
@@ -375,7 +375,7 @@ def test_no_snapshot_plan_has_an_immutable_empty_selected_season_mapping() -> No
 def test_nonverified_missing_tvdb_shows_have_distinct_stable_skip_action_ids() -> None:
     first = show(seasons=(season(1, "unknown"),), tvdb_id=None, identity_status="missing")
     second = TvShow(
-        trakt_id=11,
+        tmdb_id=11,
         tvdb_id=None,
         title="Other",
         availability=TvAvailability("unknown", "PL", None),

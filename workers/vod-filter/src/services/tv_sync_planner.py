@@ -31,7 +31,6 @@ def build_tv_plan(collected: TvCollectedState) -> TvPlan:
             reason = {
                 "missing": "identity_missing_tvdb_no_destination_mutation",
                 "conflict": "identity_conflict_no_destination_mutation",
-                "legacy_unresolved": "identity_legacy_unresolved_no_destination_mutation",
             }.get(show.identity_status, "identity_unverified_no_destination_mutation")
             for destination in ("sonarr", "plex_watchlist"):
                 decisions.append(
@@ -45,15 +44,15 @@ def build_tv_plan(collected: TvCollectedState) -> TvPlan:
                         tmdb_id=show.tmdb_id,
                         imdb_id=show.imdb_id,
                         title=show.title,
-                        identity_key=f"trakt-{show.trakt_id}",
+                        identity_key=f"tmdb-{show.tmdb_id}",
                     )
                 )
             continue
-        if not (show.in_trakt_watchlist and show.lifecycle_state == "active"):
+        if not (show.scrob_watchlist and show.lifecycle_state == "active"):
             reason = (
                 "source_removed_no_destination_mutation"
                 if show.lifecycle_state == "source_removed"
-                else "inactive_or_not_in_trakt_watchlist_no_destination_mutation"
+                else "inactive_or_not_in_source_watchlist_no_destination_mutation"
             )
             for destination in ("sonarr", "plex_watchlist"):
                 decisions.append(
@@ -84,7 +83,9 @@ def build_tv_plan(collected: TvCollectedState) -> TvPlan:
         elif season.availability.state in {"unknown", "stale"}:
             decisions.append(_decision(collected.snapshot.generation_id, "sonarr", show.tvdb_id, season.season_number, "uncertain", f"sonarr_provider_availability_{season.availability.state}"))
         elif season.availability.state == "confirmed_unavailable":
-            aired_unwatched_episode_tvdb_ids = _aired_unwatched_episode_ids(season, collected.snapshot.generated_at)
+            aired_unwatched_positions = _aired_unwatched_episode_positions(
+                season, collected.snapshot.generated_at
+            )
             if existing is None:
                 decisions.extend((
                     _decision(collected.snapshot.generation_id, "sonarr", show.tvdb_id, season.season_number, "sonarr_add", "selected_season_confirmed_unavailable"),
@@ -95,11 +96,11 @@ def build_tv_plan(collected: TvCollectedState) -> TvPlan:
                     decisions.append(_decision(collected.snapshot.generation_id, "sonarr", show.tvdb_id, season.season_number, "sonarr_monitor_series", "selected_season_confirmed_unavailable"))
                 if not existing.seasons.get(season.season_number, False):
                     decisions.append(_decision(collected.snapshot.generation_id, "sonarr", show.tvdb_id, season.season_number, "sonarr_monitor_season", "selected_season_confirmed_unavailable"))
-            if aired_unwatched_episode_tvdb_ids:
+            if aired_unwatched_positions:
                 sonarr_episode_ids = _sonarr_episode_ids(
                     collected.sonarr_episode_ids_by_tvdb,
                     show.tvdb_id,
-                    aired_unwatched_episode_tvdb_ids,
+                    aired_unwatched_positions,
                 )
                 if sonarr_episode_ids is not None:
                     decisions.append(_decision(collected.snapshot.generation_id, "sonarr", show.tvdb_id, season.season_number, "sonarr_search_episodes", "selected_season_aired_unwatched_episodes", sonarr_episode_ids))
@@ -193,11 +194,15 @@ def _selected_season(show: TvShow, generated_at) -> TvSeason | None:
     regular = sorted(show.seasons, key=lambda item: item.season_number)
     if not regular:
         return None
-    if not any(episode.last_watched_at is not None for season in regular for episode in season.episodes):
+    if not any(episode.watched for season in regular for episode in season.episodes):
         return next((season for season in regular if season.season_number == 1), None)
     if show.next_episode_season is not None:
         return next((season for season in regular if season.season_number == show.next_episode_season), None)
-    completed = [season.season_number for season in regular if season.episodes and all(episode.last_watched_at is not None for episode in season.episodes)]
+    completed = [
+        season.season_number
+        for season in regular
+        if season.episodes and all(episode.watched for episode in season.episodes)
+    ]
     next_season_number = max(completed, default=0) + 1
     next_season = next(
         (season for season in regular if season.season_number == next_season_number),
@@ -208,14 +213,16 @@ def _selected_season(show: TvShow, generated_at) -> TvSeason | None:
     return None
 
 
-def _aired_unwatched_episode_ids(season: TvSeason, generated_at) -> tuple[int, ...]:
+def _aired_unwatched_episode_positions(
+    season: TvSeason,
+    generated_at,
+) -> tuple[tuple[int, int], ...]:
     return tuple(
         sorted(
             {
-                episode.tvdb_id
+                (episode.season_number, episode.episode_number)
                 for episode in season.episodes
-                if episode.tvdb_id is not None
-                and episode.last_watched_at is None
+                if not episode.watched
                 and _is_aired(episode, generated_at)
             }
         )
@@ -223,18 +230,18 @@ def _aired_unwatched_episode_ids(season: TvSeason, generated_at) -> tuple[int, .
 
 
 def _sonarr_episode_ids(
-    mappings: tuple[tuple[int, int, int], ...],
+    mappings: tuple[tuple[int, int, int, int], ...],
     show_tvdb_id: int,
-    episode_tvdb_ids: tuple[int, ...],
+    episode_positions: tuple[tuple[int, int], ...],
 ) -> tuple[int, ...] | None:
     mapping = {
-        episode_tvdb_id: sonarr_episode_id
-        for mapped_show_tvdb_id, episode_tvdb_id, sonarr_episode_id in mappings
+        (season_number, episode_number): sonarr_episode_id
+        for mapped_show_tvdb_id, season_number, episode_number, sonarr_episode_id in mappings
         if mapped_show_tvdb_id == show_tvdb_id
     }
-    if not all(episode_tvdb_id in mapping for episode_tvdb_id in episode_tvdb_ids):
+    if not all(position in mapping for position in episode_positions):
         return None
-    return tuple(sorted(mapping[episode_tvdb_id] for episode_tvdb_id in episode_tvdb_ids))
+    return tuple(sorted(mapping[position] for position in episode_positions))
 
 
 def _is_aired(episode, generated_at) -> bool:

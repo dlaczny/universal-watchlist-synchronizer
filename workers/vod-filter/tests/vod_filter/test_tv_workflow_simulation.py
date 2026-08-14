@@ -84,20 +84,29 @@ def show(*, first: str, second: str | None = None, season_one_watched: bool = Fa
         return TvSeason(
             number,
             TvAvailability(availability, "PL", NOW),
-            (TvEpisode(number * 100, number, 1, number * 1000, NOW, NOW if watched else None),),
+            (
+                TvEpisode(
+                    number * 100,
+                    number,
+                    1,
+                    number * 1000,
+                    NOW,
+                    watched,
+                    NOW if watched else None,
+                ),
+            ),
         )
 
     seasons = [season(1, first, season_one_watched)]
     if second:
         seasons.append(season(2, second, False))
     return TvShow(
-        1,
+        9001,
         TVDB_ID,
         "Example",
         TvAvailability("unknown", "PL", NOW),
         tuple(seasons),
         next_episode_season=2 if second and season_one_watched else None,
-        tmdb_id=9001,
         imdb_id="tt0009001",
     )
 
@@ -109,11 +118,11 @@ def collected(
     plex_existing: bool = False,
     library: bool = False,
     ownership: tuple[TvOwnership, ...] = (),
-    episode_mappings: tuple[tuple[int, int, int], ...] = (),
+    episode_mappings: tuple[tuple[int, int, int, int], ...] = (),
 ) -> TvCollectedState:
     identity = VerifiedTvIdentity(TVDB_ID, 9001, "tt0009001")
     return TvCollectedState(
-        TvSnapshot("2", "generation-1", NOW, NOW, "scheduled_full", True, (show_value,)),
+        TvSnapshot("3", "generation-1", NOW, NOW, "scheduled_full", True, (show_value,)),
         (sonarr,) if sonarr else (),
         episode_mappings,
         (PlexTvShow("plex-7101", identity),) if plex_existing else (),
@@ -124,7 +133,7 @@ def collected(
 
 
 def apply(plan, state: StateStore, sonarr: Sonarr, plex: Plex, *, adopt: bool = False):
-    snapshot = TvSnapshot("2", "generation-1", NOW, NOW, "scheduled_full", True, ())
+    snapshot = TvSnapshot("3", "generation-1", NOW, NOW, "scheduled_full", True, ())
     blockers = evaluate_tv_plan(
         plan,
         TvSyncPolicy(enabled=True, apply_enabled=True, adoption_enabled=adopt),
@@ -144,7 +153,7 @@ def test_unavailable_season_adds_monitors_and_library_presence_adds_plex_watchli
         collected(
             show(first="confirmed_unavailable"),
             library=True,
-            episode_mappings=((TVDB_ID, 1000, 97001),),
+            episode_mappings=((TVDB_ID, 1, 1, 97001),),
         )
     )
 

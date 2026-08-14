@@ -129,7 +129,7 @@ def test_invalid_sonarr_identity_blocks_a_valid_plex_action_before_any_execution
         decision("sonarr_monitor_series", tvdb_id=0, destination="sonarr"),
     )
     snapshot = TvSnapshot(
-        "2",
+        "3",
         "generation-1",
         datetime(2026, 7, 26, 12, tzinfo=timezone.utc),
         datetime(2026, 7, 26, 12, tzinfo=timezone.utc),

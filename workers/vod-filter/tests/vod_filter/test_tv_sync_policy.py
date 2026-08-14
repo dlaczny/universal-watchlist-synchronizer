@@ -12,7 +12,7 @@ NOW = datetime(2026, 7, 26, 12, tzinfo=timezone.utc)
 
 
 def snapshot(*, capable: bool = True, published_at: datetime = NOW) -> TvSnapshot:
-    return TvSnapshot("2", "generation-1", published_at, NOW, "scheduled_full", capable, ())
+    return TvSnapshot("3", "generation-1", published_at, NOW, "scheduled_full", capable, ())
 
 
 def decision(action: str = "plex_add", *, tvdb_id: int | None = 100, action_id: str = "one") -> TvDecision:
