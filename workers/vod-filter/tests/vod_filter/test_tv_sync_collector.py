@@ -21,6 +21,7 @@ def snapshot():
                 seasons=(
                     SimpleNamespace(
                         season_number=1,
+                        search_aired_unwatched_episode_numbers=(1, 2),
                         episodes=(
                             SimpleNamespace(season_number=1, episode_number=2),
                             SimpleNamespace(season_number=1, episode_number=1),
@@ -100,6 +101,62 @@ def test_collector_fails_closed_when_position_mapping_is_incomplete() -> None:
     assert collected.collection_errors == ("sonarr_episodes:100: invalid_mapping",)
 
 
+def test_collector_requests_only_exported_search_positions() -> None:
+    class SearchOnlyBackend(Backend):
+        def fetch_tv_sync_snapshot(self):
+            return SimpleNamespace(
+                shows=(
+                    SimpleNamespace(
+                        tvdb_id=100,
+                        identity_status="verified",
+                        seasons=(
+                            SimpleNamespace(
+                                season_number=1,
+                                search_aired_unwatched_episode_numbers=(2,),
+                                episodes=(
+                                    SimpleNamespace(season_number=1, episode_number=1),
+                                    SimpleNamespace(season_number=1, episode_number=2),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+            )
+
+    class SearchOnlySonarr(Sonarr):
+        def get_episode_ids_by_tvdb(self, series, requested_positions):
+            assert requested_positions == ((1, 2),)
+            return {(1, 2): 9002}
+
+    collected = TvSyncCollector(
+        backend_client=SearchOnlyBackend(),
+        sonarr_client=SearchOnlySonarr(),
+        plex_client=Plex(),
+        state_store=State(),
+        plex_library_name="TV",
+    ).collect()
+
+    assert collected.sonarr_episode_ids_by_tvdb == ((100, 1, 2, 9002),)
+    assert collected.collection_errors == ()
+
+
+def test_collector_records_one_error_when_sonarr_episode_read_throws() -> None:
+    class ThrowingSonarr(Sonarr):
+        def get_episode_ids_by_tvdb(self, series, requested_positions):
+            raise RuntimeError("Private title secret-token raw-payload")
+
+    collected = TvSyncCollector(
+        backend_client=Backend(),
+        sonarr_client=ThrowingSonarr(),
+        plex_client=Plex(),
+        state_store=State(),
+        plex_library_name="TV",
+    ).collect()
+
+    assert collected.sonarr_episode_ids_by_tvdb == ()
+    assert collected.collection_errors == ("sonarr_episodes:100: RuntimeError",)
+
+
 def test_collector_fails_closed_on_cross_series_internal_episode_id_reuse() -> None:
     class DualBackend(Backend):
         def fetch_tv_sync_snapshot(self):
@@ -112,6 +169,7 @@ def test_collector_fails_closed_on_cross_series_internal_episode_id_reuse() -> N
                         seasons=(
                             SimpleNamespace(
                                 season_number=1,
+                                search_aired_unwatched_episode_numbers=(1,),
                                 episodes=(
                                     SimpleNamespace(season_number=1, episode_number=1),
                                 ),

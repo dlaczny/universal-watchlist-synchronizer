@@ -93,13 +93,14 @@ def test_episode_lookup_maps_requested_positions_after_exact_parent_tvdb_proof()
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request.url.params)
-        season = int(request.url.params["seasonNumber"])
-        if season == 1:
-            return httpx.Response(
-                200,
-                json=[episode_payload(9001, 1, 1), episode_payload(9002, 1, 2)],
-            )
-        return httpx.Response(200, json=[episode_payload(9003, 2, 1)])
+        return httpx.Response(
+            200,
+            json=[
+                episode_payload(9001, 1, 1),
+                episode_payload(9002, 1, 2),
+                episode_payload(9003, 2, 1),
+            ],
+        )
 
     result = sonarr_client(handler).get_episode_ids_by_tvdb(
         series,
@@ -107,10 +108,37 @@ def test_episode_lookup_maps_requested_positions_after_exact_parent_tvdb_proof()
     )
 
     assert result == {(1, 1): 9001, (1, 2): 9002, (2, 1): 9003}
-    assert requests == [
-        httpx.QueryParams({"seriesId": "44", "seasonNumber": "1"}),
-        httpx.QueryParams({"seriesId": "44", "seasonNumber": "2"}),
-    ]
+    assert requests == [httpx.QueryParams({"seriesId": "44"})]
+
+
+def test_episode_lookup_uses_one_bounded_request_for_many_seasons() -> None:
+    series = SonarrSeries(44, 123, "Exact Show", True, {1: True}, series_payload())
+    requested = tuple((season, 1) for season in range(1, 51))
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert request.url.params == httpx.QueryParams({"seriesId": "44"})
+        assert set(request.extensions["timeout"].values()) == {7.0}
+        return httpx.Response(
+            200,
+            json=[episode_payload(9000 + season, season, 1) for season in range(1, 51)],
+        )
+
+    client = SonarrTvClient(
+        "http://sonarr.local",
+        "test-key",
+        timeout_seconds=7,
+        http_client=httpx.Client(
+            timeout=99,
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+
+    result = client.get_episode_ids_by_tvdb(series, requested)
+
+    assert len(result) == 50
+    assert len(requests) == 1
 
 
 @pytest.mark.parametrize(
@@ -120,7 +148,6 @@ def test_episode_lookup_maps_requested_positions_after_exact_parent_tvdb_proof()
         (((1, 1),), [episode_payload(9001, 1, 1), episode_payload(9002, 1, 1)], "duplicate position"),
         (((1, 1),), [episode_payload(9001, 1, 1, series_id=45)], "series identity mismatch"),
         (((1, 1),), [{"id": 9001, "seasonNumber": 1, "episodeNumber": 1}], "series ID"),
-        (((1, 1),), [episode_payload(9001, 0, 1)], "regular season"),
         (((1, 1),), [episode_payload(0, 1, 1)], "episode ID"),
         (((1, 1),), [None], "episode row"),
     ],
@@ -137,6 +164,17 @@ def test_episode_lookup_rejects_ambiguous_or_incomplete_position_mapping(
         )
 
 
+def test_episode_lookup_ignores_valid_unrequested_specials() -> None:
+    series = SonarrSeries(44, 123, "Exact Show", True, {1: True}, series_payload())
+    payload = [episode_payload(8000, 0, 1), episode_payload(9001, 1, 1)]
+
+    result = sonarr_client(
+        lambda _request: httpx.Response(200, json=payload)
+    ).get_episode_ids_by_tvdb(series, ((1, 1),))
+
+    assert result == {(1, 1): 9001}
+
+
 @pytest.mark.parametrize("requested", [(), ((0, 1),), ((1, 0),), ((1, 1), (1, 1))])
 def test_episode_lookup_rejects_invalid_requested_position_contract(requested) -> None:
     series = SonarrSeries(44, 123, "Exact Show", True, {1: True}, series_payload())
@@ -146,6 +184,47 @@ def test_episode_lookup_rejects_invalid_requested_position_contract(requested) -
             series,
             requested,
         )
+
+
+def test_episode_lookup_rejects_excessive_requested_positions_before_http() -> None:
+    series = SonarrSeries(44, 123, "Exact Show", True, {1: True}, series_payload())
+    requested = tuple((1, episode) for episode in range(1, 10_002))
+
+    with pytest.raises(SonarrTvError, match="requested episode position limit"):
+        sonarr_client(lambda _request: pytest.fail("must not call Sonarr")).get_episode_ids_by_tvdb(
+            series,
+            requested,
+        )
+
+
+def test_episode_lookup_rejects_excessive_response_entries() -> None:
+    series = SonarrSeries(44, 123, "Exact Show", True, {1: True}, series_payload())
+    payload = [
+        episode_payload(100_000 + episode, 1, episode)
+        for episode in range(1, 20_002)
+    ]
+
+    with pytest.raises(SonarrTvError, match="episode response limit"):
+        sonarr_client(
+            lambda _request: httpx.Response(200, json=payload)
+        ).get_episode_ids_by_tvdb(series, ((1, 1),))
+
+
+def test_episode_lookup_rejects_excessive_response_bytes() -> None:
+    series = SonarrSeries(44, 123, "Exact Show", True, {1: True}, series_payload())
+    body = json.dumps(
+        [
+            {
+                **episode_payload(9001, 1, 1),
+                "ignored": "x" * (16 * 1024 * 1024),
+            }
+        ]
+    ).encode("utf-8")
+
+    with pytest.raises(SonarrTvError, match="episode response limit"):
+        sonarr_client(
+            lambda _request: httpx.Response(200, content=body)
+        ).get_episode_ids_by_tvdb(series, ((1, 1),))
 
 
 def test_episode_lookup_rejects_parent_series_resource_without_exact_positive_tvdb() -> None:

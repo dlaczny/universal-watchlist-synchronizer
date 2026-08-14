@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -12,9 +13,22 @@ from src.models.tv_sync import TvAvailability, TvEpisode, TvSeason, TvShow, TvSn
 
 logger = structlog.get_logger(__name__)
 
+# The TV generation is a bounded machine contract, not a general-purpose JSON feed.
+# These limits accommodate expected growth while preventing a compressed or deeply
+# nested response from consuming unbounded worker memory or parser recursion.
+TV_SNAPSHOT_MAX_BYTES = 32 * 1024 * 1024
+TV_SNAPSHOT_MAX_DEPTH = 32
+TV_SNAPSHOT_MAX_NODES = 1_000_000
+TV_SNAPSHOT_READ_CHUNK_BYTES = 64 * 1024
+TV_SOURCE_STATUS_MAX_CHARS = 128
+
 
 class WatchlistAppError(Exception):
     """Raised when watchlist-app API data cannot be consumed safely."""
+
+
+class _StrictJsonError(ValueError):
+    """Internal marker for redacted strict-decoding failures."""
 
 
 class WatchlistAppClient:
@@ -170,20 +184,28 @@ class WatchlistAppClient:
 
     def fetch_tv_sync_snapshot(self) -> TvSnapshot:
         """Fetch and fail-closed parse the exact source-neutral TV schema v3."""
-        response = self.http_client.get(f"{self.base_url}/api/export/tv/sync-state")
         try:
-            response.raise_for_status()
+            with self.http_client.stream(
+                "GET", f"{self.base_url}/api/export/tv/sync-state"
+            ) as response:
+                response.raise_for_status()
+                chunks: list[bytes] = []
+                byte_count = 0
+                for chunk in response.iter_bytes(TV_SNAPSHOT_READ_CHUNK_BYTES):
+                    byte_count += len(chunk)
+                    if byte_count > TV_SNAPSHOT_MAX_BYTES:
+                        raise WatchlistAppError(
+                            "watchlist-app TV sync snapshot exceeds response limits"
+                        )
+                    chunks.append(chunk)
         except httpx.HTTPStatusError:
             raise WatchlistAppError(
                 f"watchlist-app TV sync snapshot failed: HTTP {response.status_code}"
             ) from None
+        except httpx.HTTPError:
+            raise WatchlistAppError("watchlist-app TV sync snapshot request failed") from None
 
-        try:
-            payload = response.json()
-        except ValueError:
-            raise WatchlistAppError(
-                "watchlist-app TV sync snapshot returned invalid JSON"
-            ) from None
+        payload = self._decode_tv_snapshot(b"".join(chunks))
 
         if not isinstance(payload, dict):
             raise WatchlistAppError("watchlist-app TV sync snapshot returned invalid shape")
@@ -411,9 +433,12 @@ class WatchlistAppClient:
         if membership["scrobWatchlist"] and lifecycle_state != "active":
             raise WatchlistAppError("watchlist-app TV sync snapshot has invalid lifecycleState")
         source_status = item["sourceStatus"]
-        if source_status not in {
-            "returning_series", "planned", "in_production", "ended", "canceled", "pilot", "unknown",
-        }:
+        if (
+            not isinstance(source_status, str)
+            or not source_status
+            or len(source_status) > TV_SOURCE_STATUS_MAX_CHARS
+            or source_status != source_status.strip().lower().replace(" ", "_")
+        ):
             raise WatchlistAppError("watchlist-app TV sync snapshot has invalid sourceStatus")
 
         title = item["title"]
@@ -639,17 +664,19 @@ class WatchlistAppClient:
             raise WatchlistAppError("watchlist-app TV sync snapshot episode has invalid status")
         if aired != (first_aired is not None and first_aired <= generated_at):
             raise WatchlistAppError("watchlist-app TV sync snapshot episode has invalid aired status")
-        if watched and not aired or not watched and last_watched_at is not None:
+        if not watched and last_watched_at is not None:
             raise WatchlistAppError("watchlist-app TV sync snapshot episode has invalid watched status")
         if last_watched_at is not None and last_watched_at > generated_at:
             raise WatchlistAppError("watchlist-app TV sync snapshot episode has invalid watched time")
-        if item["plexRatingKey"] is not None and not isinstance(item["plexRatingKey"], str):
-            raise WatchlistAppError("watchlist-app TV sync snapshot episode has invalid Plex evidence")
-        if item["watchedByConfiguredPlexAccount"] is not None and not isinstance(
-            item["watchedByConfiguredPlexAccount"], bool
+        if any(
+            item[field] is not None
+            for field in (
+                "plexRatingKey",
+                "watchedByConfiguredPlexAccount",
+                "plexLastViewedAt",
+            )
         ):
             raise WatchlistAppError("watchlist-app TV sync snapshot episode has invalid Plex evidence")
-        cls._parse_utc_datetime(item["plexLastViewedAt"], "plexLastViewedAt", nullable=True)
         return TvEpisode(
             tmdb_episode_id=cls._positive_int(item["tmdbEpisodeId"], "episode TMDB ID"),
             season_number=episode_season,
@@ -762,6 +789,77 @@ class WatchlistAppClient:
     def _require_exact_shape(item: Any, fields: set[str]) -> None:
         if not isinstance(item, dict) or set(item) != fields:
             raise WatchlistAppError("watchlist-app TV sync snapshot has invalid contract shape")
+
+    @classmethod
+    def _decode_tv_snapshot(cls, body: bytes) -> Any:
+        try:
+            text = body.decode("utf-8", errors="strict")
+            cls._validate_json_lexical_depth(text)
+            payload = json.loads(
+                text,
+                object_pairs_hook=cls._strict_json_object,
+                parse_constant=cls._reject_json_constant,
+            )
+            cls._validate_json_tree_limits(payload)
+            return payload
+        except (UnicodeDecodeError, json.JSONDecodeError, _StrictJsonError, RecursionError):
+            raise WatchlistAppError(
+                "watchlist-app TV sync snapshot returned invalid JSON"
+            ) from None
+
+    @staticmethod
+    def _strict_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise _StrictJsonError("duplicate JSON member")
+            result[key] = value
+        return result
+
+    @staticmethod
+    def _reject_json_constant(_value: str) -> Any:
+        raise _StrictJsonError("nonstandard JSON constant")
+
+    @staticmethod
+    def _validate_json_lexical_depth(text: str) -> None:
+        depth = 0
+        in_string = False
+        escaped = False
+        for character in text:
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif character == "\\":
+                    escaped = True
+                elif character == '"':
+                    in_string = False
+                continue
+            if character == '"':
+                in_string = True
+            elif character in "[{":
+                depth += 1
+                if depth > TV_SNAPSHOT_MAX_DEPTH:
+                    raise _StrictJsonError("JSON nesting limit")
+            elif character in "]}":
+                depth -= 1
+                if depth < 0:
+                    raise _StrictJsonError("unbalanced JSON container")
+        if in_string or depth != 0:
+            raise _StrictJsonError("incomplete JSON value")
+
+    @staticmethod
+    def _validate_json_tree_limits(payload: Any) -> None:
+        nodes = 0
+        stack: list[tuple[Any, int]] = [(payload, 1)]
+        while stack:
+            value, depth = stack.pop()
+            nodes += 1
+            if nodes > TV_SNAPSHOT_MAX_NODES or depth > TV_SNAPSHOT_MAX_DEPTH:
+                raise _StrictJsonError("JSON tree limit")
+            if isinstance(value, dict):
+                stack.extend((nested, depth + 1) for nested in value.values())
+            elif isinstance(value, list):
+                stack.extend((nested, depth + 1) for nested in value)
 
     @staticmethod
     def _nonnegative_int(value: Any, label: str) -> int:

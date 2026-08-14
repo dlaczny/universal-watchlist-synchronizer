@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
+
+# One series inventory request is bounded independently from Sonarr's wider API.
+MAX_REQUESTED_EPISODE_POSITIONS = 10_000
+MAX_EPISODE_RESPONSE_ROWS = 20_000
+MAX_EPISODE_RESPONSE_BYTES = 16 * 1024 * 1024
+EPISODE_RESPONSE_READ_CHUNK_BYTES = 64 * 1024
 
 
 class SonarrTvError(RuntimeError):
@@ -49,6 +56,7 @@ class SonarrTvClient:
             headers={"X-Api-Key": api_key},
             timeout=timeout_seconds,
         )
+        self.timeout_seconds = timeout_seconds
 
     def get_series_by_tvdb(self, tvdb_id: int) -> SonarrSeries | None:
         """Return the one exact-TVDB series from Sonarr's live series list."""
@@ -102,35 +110,36 @@ class SonarrTvClient:
         positions = self._requested_positions(requested_positions)
         all_rows: dict[tuple[int, int], int] = {}
         internal_ids: set[int] = set()
-        for season_number in sorted({position[0] for position in positions}):
-            payload = self._request(
-                "GET",
-                "/api/v3/episode",
-                params={"seriesId": series_id, "seasonNumber": season_number},
+        payload = self._request(
+            "GET",
+            "/api/v3/episode",
+            params={"seriesId": series_id},
+            timeout=self.timeout_seconds,
+            response_byte_limit=MAX_EPISODE_RESPONSE_BYTES,
+        )
+        if not isinstance(payload, list):
+            raise SonarrTvError("Sonarr episode list returned a non-list payload")
+        if len(payload) > MAX_EPISODE_RESPONSE_ROWS:
+            raise SonarrTvError("Sonarr episode response limit exceeded")
+        for episode in payload:
+            if not isinstance(episode, dict):
+                raise SonarrTvError("Sonarr episode row is invalid")
+            if self._positive_id(
+                episode.get("seriesId"), "Sonarr episode series ID"
+            ) != series_id:
+                raise SonarrTvError("Sonarr episode series identity mismatch")
+            actual_season = self._season_number(episode.get("seasonNumber"))
+            episode_number = self._positive_id(
+                episode.get("episodeNumber"), "Sonarr episode number"
             )
-            if not isinstance(payload, list):
-                raise SonarrTvError("Sonarr episode list returned a non-list payload")
-            for episode in payload:
-                if not isinstance(episode, dict):
-                    raise SonarrTvError("Sonarr episode row is invalid")
-                if self._positive_id(
-                    episode.get("seriesId"), "Sonarr episode series ID"
-                ) != series_id:
-                    raise SonarrTvError("Sonarr episode series identity mismatch")
-                actual_season = self._positive_season_number(episode.get("seasonNumber"))
-                if actual_season != season_number:
-                    raise SonarrTvError("Sonarr episode regular season mismatch")
-                episode_number = self._positive_id(
-                    episode.get("episodeNumber"), "Sonarr episode number"
-                )
-                episode_id = self._positive_id(episode.get("id"), "Sonarr episode ID")
-                position = (actual_season, episode_number)
-                if position in all_rows:
-                    raise SonarrTvError("Sonarr has duplicate position")
-                if episode_id in internal_ids:
-                    raise SonarrTvError("Sonarr has duplicate internal episode ID")
-                all_rows[position] = episode_id
-                internal_ids.add(episode_id)
+            episode_id = self._positive_id(episode.get("id"), "Sonarr episode ID")
+            position = (actual_season, episode_number)
+            if position in all_rows:
+                raise SonarrTvError("Sonarr has duplicate position")
+            if episode_id in internal_ids:
+                raise SonarrTvError("Sonarr has duplicate internal episode ID")
+            all_rows[position] = episode_id
+            internal_ids.add(episode_id)
         missing = positions.difference(all_rows)
         if missing:
             raise SonarrTvError("Sonarr episode position coverage is incomplete")
@@ -237,16 +246,39 @@ class SonarrTvClient:
             json={"name": "EpisodeSearch", "episodeIds": exact_ids},
         )
 
-    def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        response_byte_limit: int | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        body: bytearray | None = None
         try:
-            response = self.http_client.request(method, f"{self.base_url}{path}", **kwargs)
-            response.raise_for_status()
+            if response_byte_limit is None:
+                response = self.http_client.request(
+                    method, f"{self.base_url}{path}", **kwargs
+                )
+                response.raise_for_status()
+            else:
+                with self.http_client.stream(
+                    method, f"{self.base_url}{path}", **kwargs
+                ) as response:
+                    response.raise_for_status()
+                    body = bytearray()
+                    for chunk in response.iter_bytes(EPISODE_RESPONSE_READ_CHUNK_BYTES):
+                        if len(body) + len(chunk) > response_byte_limit:
+                            raise SonarrTvError(
+                                "Sonarr episode response limit exceeded"
+                            )
+                        body.extend(chunk)
         except httpx.HTTPError as error:
             status = getattr(getattr(error, "response", None), "status_code", None)
             detail = f" HTTP {status}" if status is not None else ""
             raise SonarrTvError(f"Sonarr {method} {path} failed:{detail}") from None
         try:
-            return response.json()
+            return json.loads(body) if body is not None else response.json()
         except ValueError:
             raise SonarrTvError(f"Sonarr {method} {path} returned invalid JSON") from None
 
@@ -317,6 +349,8 @@ class SonarrTvClient:
     ) -> set[tuple[int, int]]:
         if not isinstance(values, tuple) or not values:
             raise SonarrTvError("Sonarr requested episode positions are invalid")
+        if len(values) > MAX_REQUESTED_EPISODE_POSITIONS:
+            raise SonarrTvError("Sonarr requested episode position limit exceeded")
         positions: set[tuple[int, int]] = set()
         for value in values:
             if (

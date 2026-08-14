@@ -73,14 +73,13 @@ class TvSyncCollector:
             requested_positions = requested_by_tvdb.get(tvdb_id)
             if not requested_positions:
                 continue
-            episode_ids = self._read(
-                f"sonarr_episodes:{tvdb_id}",
-                lambda: self.sonarr_client.get_episode_ids_by_tvdb(
+            try:
+                episode_ids = self.sonarr_client.get_episode_ids_by_tvdb(
                     series, requested_positions
-                ),
-                errors,
-                {},
-            )
+                )
+            except Exception as error:
+                errors.append(self._safe_error(f"sonarr_episodes:{tvdb_id}", error))
+                return ()
             try:
                 if not isinstance(episode_ids, dict) or set(episode_ids) != set(
                     requested_positions
@@ -126,6 +125,7 @@ class TvSyncCollector:
         if snapshot is None:
             return {}
         result: dict[int, tuple[tuple[int, int], ...]] = {}
+        seen_tvdb_ids: set[int] = set()
         for show in snapshot.shows:
             if show.identity_status != "verified":
                 continue
@@ -134,20 +134,55 @@ class TvSyncCollector:
                 continue
             if not isinstance(tvdb_id, int) or isinstance(tvdb_id, bool) or tvdb_id <= 0:
                 raise ValueError("invalid TVDB identity")
-            positions = tuple(
-                sorted(
-                    (episode.season_number, episode.episode_number)
-                    for season in show.seasons
-                    for episode in season.episodes
-                )
-            )
-            if len(positions) != len(set(positions)):
-                raise ValueError("invalid episode positions")
-            if not positions:
-                continue
-            if tvdb_id in result:
+            if tvdb_id in seen_tvdb_ids:
                 raise ValueError("duplicate TVDB identity")
-            result[tvdb_id] = positions
+            seen_tvdb_ids.add(tvdb_id)
+            positions: list[tuple[int, int]] = []
+            seen_seasons: set[int] = set()
+            for season in show.seasons:
+                season_number = season.season_number
+                if (
+                    not isinstance(season_number, int)
+                    or isinstance(season_number, bool)
+                    or season_number <= 0
+                    or season_number in seen_seasons
+                ):
+                    raise ValueError("invalid episode positions")
+                seen_seasons.add(season_number)
+                episode_numbers: set[int] = set()
+                for episode in season.episodes:
+                    if (
+                        episode.season_number != season_number
+                        or not isinstance(episode.episode_number, int)
+                        or isinstance(episode.episode_number, bool)
+                        or episode.episode_number <= 0
+                        or episode.episode_number in episode_numbers
+                    ):
+                        raise ValueError("invalid episode positions")
+                    episode_numbers.add(episode.episode_number)
+                search_numbers = season.search_aired_unwatched_episode_numbers
+                if (
+                    not isinstance(search_numbers, tuple)
+                    or any(
+                        not isinstance(value, int)
+                        or isinstance(value, bool)
+                        or value <= 0
+                        for value in search_numbers
+                    )
+                    or tuple(sorted(set(search_numbers))) != search_numbers
+                    or not set(search_numbers).issubset(episode_numbers)
+                ):
+                    raise ValueError("invalid episode positions")
+                positions.extend(
+                    (season_number, episode_number)
+                    for episode_number in search_numbers
+                )
+            exact_positions = tuple(sorted(positions))
+            if len(exact_positions) != len(set(exact_positions)):
+                raise ValueError("invalid episode positions")
+            if not exact_positions:
+                continue
+            result[tvdb_id] = exact_positions
         return result
 
     @staticmethod

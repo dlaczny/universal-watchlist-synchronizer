@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import copy
+import gzip
+import json
 import sys
 from pathlib import Path
 
@@ -128,6 +130,21 @@ def response_client(payload: object) -> WatchlistAppClient:
     )
 
 
+def raw_response_client(content: bytes, *, headers: dict[str, str] | None = None) -> WatchlistAppClient:
+    return WatchlistAppClient(
+        base_url="http://watchlist.local/",
+        http_client=httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _request: httpx.Response(200, content=content, headers=headers)
+            )
+        ),
+    )
+
+
+def compact_snapshot_json() -> str:
+    return json.dumps(valid_snapshot(), separators=(",", ":"))
+
+
 def test_fetch_tv_sync_snapshot_returns_frozen_source_neutral_schema_v3() -> None:
     snapshot = response_client(valid_snapshot()).fetch_tv_sync_snapshot()
 
@@ -211,6 +228,113 @@ def test_fetch_tv_sync_snapshot_rejects_invalid_json_without_payload_echo() -> N
     assert "private-title" not in str(raised.value)
     assert "secret-token" not in str(raised.value)
     assert raised.value.__cause__ is None
+
+
+@pytest.mark.parametrize(
+    "raw_json",
+    [
+        lambda value: '{"schemaVersion":"2",' + value[1:],
+        lambda value: value[:-1] + ',"schemaVersion":"2"}',
+    ],
+)
+def test_fetch_tv_sync_snapshot_rejects_duplicate_root_member_in_both_orders(raw_json) -> None:
+    body = raw_json(compact_snapshot_json()).encode("utf-8")
+
+    with pytest.raises(WatchlistAppError, match="invalid JSON") as raised:
+        raw_response_client(body).fetch_tv_sync_snapshot()
+
+    assert raised.value.__cause__ is None
+
+
+def test_fetch_tv_sync_snapshot_rejects_duplicate_nested_member() -> None:
+    body = compact_snapshot_json().replace(
+        '"destinationSync":{"capable":true,"blockers":[]}',
+        '"destinationSync":{"capable":false,"capable":true,"blockers":[]}',
+    )
+
+    with pytest.raises(WatchlistAppError, match="invalid JSON") as raised:
+        raw_response_client(body.encode("utf-8")).fetch_tv_sync_snapshot()
+
+    assert raised.value.__cause__ is None
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_fetch_tv_sync_snapshot_rejects_nonstandard_json_constants(constant: str) -> None:
+    body = compact_snapshot_json().replace('"year":2025', f'"year":{constant}')
+
+    with pytest.raises(WatchlistAppError, match="invalid JSON") as raised:
+        raw_response_client(body.encode("utf-8")).fetch_tv_sync_snapshot()
+
+    assert raised.value.__cause__ is None
+
+
+def test_fetch_tv_sync_snapshot_rejects_invalid_utf8_without_body_echo() -> None:
+    body = b'{"schemaVersion":"private-title secret-token \xff"}'
+
+    with pytest.raises(WatchlistAppError, match="invalid JSON") as raised:
+        raw_response_client(body).fetch_tv_sync_snapshot()
+
+    assert "private-title" not in str(raised.value)
+    assert "secret-token" not in str(raised.value)
+    assert raised.value.__cause__ is None
+
+
+def test_fetch_tv_sync_snapshot_rejects_excessive_decompressed_bytes() -> None:
+    payload = valid_snapshot()
+    payload["shows"][0]["title"] = "x" * (32 * 1024 * 1024)
+    compressed = gzip.compress(json.dumps(payload).encode("utf-8"))
+
+    with pytest.raises(WatchlistAppError, match="response limits") as raised:
+        raw_response_client(
+            compressed, headers={"Content-Encoding": "gzip"}
+        ).fetch_tv_sync_snapshot()
+
+    assert raised.value.__cause__ is None
+
+
+def test_fetch_tv_sync_snapshot_rejects_excessive_json_depth() -> None:
+    body = ("[" * 33 + "0" + "]" * 33).encode("utf-8")
+
+    with pytest.raises(WatchlistAppError, match="invalid JSON"):
+        raw_response_client(body).fetch_tv_sync_snapshot()
+
+
+def test_fetch_tv_sync_snapshot_rejects_excessive_aggregate_json_nodes() -> None:
+    body = b"[" + b"0," * 1_000_000 + b"0]"
+
+    with pytest.raises(WatchlistAppError, match="invalid JSON"):
+        raw_response_client(body).fetch_tv_sync_snapshot()
+
+
+def test_fetch_tv_sync_snapshot_depth_scan_ignores_brackets_inside_strings() -> None:
+    payload = valid_snapshot()
+    payload["shows"][0]["title"] = ('[{\\"}]' * 100) + " title"
+
+    snapshot = raw_response_client(
+        json.dumps(payload).encode("utf-8")
+    ).fetch_tv_sync_snapshot()
+
+    assert snapshot.shows[0].tmdb_id == 303
+
+
+def test_fetch_tv_sync_snapshot_accepts_valid_largeish_generation() -> None:
+    payload = valid_snapshot()
+    source = payload["shows"][0]
+    shows = []
+    for index in range(150):
+        show = changed_show(source, tmdb_id=1000 + index, episode_offset=(index + 1) * 10)
+        show["tvdbId"] = 2000 + index
+        show["imdbId"] = f"tt{3000 + index}"
+        shows.append(show)
+    payload["shows"] = shows
+    payload["scrobWatchlistCount"] = len(shows)
+    payload["completedHistoryCount"] = len(shows)
+    payload["nextUpCount"] = len(shows)
+    body = json.dumps(payload).encode("utf-8")
+
+    snapshot = raw_response_client(body).fetch_tv_sync_snapshot()
+
+    assert len(snapshot.shows) == 150
 
 
 def test_fetch_tv_sync_snapshot_does_not_retain_invalid_timestamp_value() -> None:
@@ -437,6 +561,23 @@ def test_fetch_tv_sync_snapshot_rejects_invalid_show_contracts(mutate, reason: s
         response_client(payload).fetch_tv_sync_snapshot()
 
 
+def test_fetch_tv_sync_snapshot_accepts_future_normalized_source_status() -> None:
+    payload = valid_snapshot()
+    payload["shows"][0]["sourceStatus"] = "post_production"
+
+    snapshot = response_client(payload).fetch_tv_sync_snapshot()
+
+    assert snapshot.shows[0].source_status == "post_production"
+
+
+def test_fetch_tv_sync_snapshot_rejects_excessive_source_status() -> None:
+    payload = valid_snapshot()
+    payload["shows"][0]["sourceStatus"] = "x" * 129
+
+    with pytest.raises(WatchlistAppError, match="sourceStatus"):
+        response_client(payload).fetch_tv_sync_snapshot()
+
+
 @pytest.mark.parametrize(
     "mutate",
     [
@@ -478,14 +619,62 @@ def test_fetch_tv_sync_snapshot_rejects_invalid_episode_and_availability_contrac
         response_client(payload).fetch_tv_sync_snapshot()
 
 
+@pytest.mark.parametrize("first_aired", [None, "2026-09-01T00:00:00Z"])
+def test_fetch_tv_sync_snapshot_accepts_watched_fact_without_aired_schedule(
+    first_aired: str | None,
+) -> None:
+    payload = valid_snapshot()
+    show = payload["shows"][0]
+    watched = show["seasons"][0]["episodes"][0]
+    watched["firstAired"] = first_aired
+    watched["aired"] = False
+    show["seasons"][0]["aired"] = 1
+    show["aired"] = 1
+    show["lastWatchedEpisode"] = copy.deepcopy(watched)
+
+    snapshot = response_client(payload).fetch_tv_sync_snapshot()
+
+    assert snapshot.shows[0].seasons[0].episodes[0].watched is True
+
+
+def test_fetch_tv_sync_snapshot_rejects_completed_count_above_aired_aggregate() -> None:
+    payload = valid_snapshot()
+    show = payload["shows"][0]
+    watched, next_episode = show["seasons"][0]["episodes"]
+    watched["firstAired"] = None
+    watched["aired"] = False
+    next_episode["firstAired"] = "2026-09-01T00:00:00Z"
+    next_episode["aired"] = False
+    show["seasons"][0]["aired"] = 0
+    show["seasons"][0]["searchAiredUnwatchedEpisodes"] = []
+    show["aired"] = 0
+    show["lastWatchedEpisode"] = copy.deepcopy(watched)
+    show["nextEpisode"] = None
+    show["sourceMembership"]["scrobNextUp"] = False
+    payload["nextUpCount"] = 0
+
+    with pytest.raises(WatchlistAppError, match="season episode counts"):
+        response_client(payload).fetch_tv_sync_snapshot()
+
+
+def test_fetch_tv_sync_snapshot_rejects_show_aired_aggregate_mismatch() -> None:
+    payload = valid_snapshot()
+    show = payload["shows"][0]
+    watched = show["seasons"][0]["episodes"][0]
+    watched["firstAired"] = None
+    watched["aired"] = False
+    show["seasons"][0]["aired"] = 1
+    show["lastWatchedEpisode"] = copy.deepcopy(watched)
+
+    with pytest.raises(WatchlistAppError, match="show episode counts"):
+        response_client(payload).fetch_tv_sync_snapshot()
+
+
 @pytest.mark.parametrize("reference", ["lastWatchedEpisode", "nextEpisode"])
 @pytest.mark.parametrize(
     ("field", "value"),
     [
         ("title", "Private title mismatch"),
-        ("plexRatingKey", "private-rating-key"),
-        ("watchedByConfiguredPlexAccount", True),
-        ("plexLastViewedAt", "2026-07-03T00:00:00Z"),
     ],
 )
 def test_fetch_tv_sync_snapshot_rejects_lossy_episode_reference_mismatch(
@@ -501,27 +690,36 @@ def test_fetch_tv_sync_snapshot_rejects_lossy_episode_reference_mismatch(
     assert "private-rating-key" not in str(raised.value)
 
 
-def test_fetch_tv_sync_snapshot_accepts_exact_episode_references_with_plex_evidence() -> None:
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("plexRatingKey", "private-rating-key"),
+        ("watchedByConfiguredPlexAccount", False),
+        ("plexLastViewedAt", "2026-07-03T00:00:00Z"),
+    ],
+)
+def test_fetch_tv_sync_snapshot_rejects_locked_plex_episode_evidence(
+    field: str, value
+) -> None:
     payload = valid_snapshot()
     show = payload["shows"][0]
     watched = show["seasons"][0]["episodes"][0]
-    watched.update(
-        {
-            "title": "Private watched title",
-            "plexRatingKey": "episode-1",
-            "watchedByConfiguredPlexAccount": True,
-            "plexLastViewedAt": "2026-07-03T00:00:00Z",
-        }
-    )
+    watched[field] = value
+    show["lastWatchedEpisode"] = copy.deepcopy(watched)
+
+    with pytest.raises(WatchlistAppError, match="Plex evidence") as raised:
+        response_client(payload).fetch_tv_sync_snapshot()
+
+    assert "private-rating-key" not in str(raised.value)
+
+
+def test_fetch_tv_sync_snapshot_accepts_exact_episode_references_with_null_plex_evidence() -> None:
+    payload = valid_snapshot()
+    show = payload["shows"][0]
+    watched = show["seasons"][0]["episodes"][0]
+    watched["title"] = "Private watched title"
     next_episode = show["seasons"][0]["episodes"][1]
-    next_episode.update(
-        {
-            "title": "Private next title",
-            "plexRatingKey": "episode-2",
-            "watchedByConfiguredPlexAccount": False,
-            "plexLastViewedAt": None,
-        }
-    )
+    next_episode["title"] = "Private next title"
     show["lastWatchedEpisode"] = copy.deepcopy(watched)
     show["nextEpisode"] = copy.deepcopy(next_episode)
 
