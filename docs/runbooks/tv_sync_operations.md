@@ -9,7 +9,7 @@ tags:
   - plex
   - operations
 timestamp: 2026-08-15T00:00:00Z
-version: 1.7.0
+version: 1.9.0
 ---
 
 # Safety Boundary
@@ -273,6 +273,22 @@ destination recollection before another batch. Apply mode is never final
 convergence: after the last batch, disable per-run apply and require a final
 report-only run whose decisions contain only `keep`, `skip`, and `preserve`.
 
+Every report-only, adoption, and apply run holds one 20-minute renewable SQLite
+run lease across collection, planning, policy, execution, reporting, and run
+state. SQLite atomically acquires, renews, reclaims only an expired row, and
+releases only the exact per-run owner plus cryptographic token. Boundary clients
+are constructed only after acquisition. Renewal happens after collection,
+before execution, immediately before every external mutation, and before every
+state effect. The action audit and any ownership addition or removal are one
+guarded atomic audit-and-ownership transaction that first re-verifies the exact
+unexpired owner and token. A concurrent invocation exits blocked with
+`tv_run_lease_unavailable`; it emits only the redacted controlled report and
+does not construct boundary clients, collect sources, call destinations, or
+create normal run/action state. If a running process loses its lease, it stops
+all remaining work without persisting success, closes only the run associated
+with its owner and token, emits `tv_run_lease_lost`, and requires a complete
+recollection before any later apply.
+
 # Reversible destination rollout (Historical)
 
 The prior reversible-destination stages remain historical evidence. Do not
@@ -325,8 +341,9 @@ uncertain plan is not eligible for the next stage.
 
 ## 3. Supervised Adoption
 
-This stage records origin only; it must not change Sonarr monitoring or create
-a destination row. After approving the report-only plan, set both
+This stage records origin only and executes no Sonarr or Plex mutation; every
+normal add, monitor, search, or Watchlist action is skipped. After approving the
+report-only plan, set both
 `TV_SYNC_APPLY=true` and `TV_SYNC_ADOPT_EXISTING_DESTINATIONS=true` in the
 protected `worker.env`, recreate the worker, then make one supervised request:
 

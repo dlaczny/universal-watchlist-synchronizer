@@ -8,7 +8,7 @@ tags:
   - mongodb
   - read-model
 timestamp: 2026-08-15T00:00:00Z
-version: 1.6.0
+version: 1.8.0
 ---
 
 # Source And Publication Boundary
@@ -189,10 +189,30 @@ destination recollection before another batch. Apply mode cannot be the
 convergence certificate; a final report-only run must contain only `keep`,
 `skip`, and `preserve` decisions.
 
+Every report-only, adoption, and apply run holds one 20-minute renewable SQLite
+run lease across collection, planning, policy, execution, reporting, and run
+state. Acquisition, renewal, expiry reclaim, and release are transactional
+compare-and-set operations bound to the exact per-run owner and cryptographic
+token. An unexpired lease is never stolen; an expired lease cannot be renewed,
+and its prior owner cannot release a later lease. Boundary clients are
+constructed only after acquisition. The worker renews after collection, before
+execution, immediately before every external mutation, and again before every
+state effect. Each completed or failed audit and its ownership addition or
+removal use one guarded atomic audit-and-ownership transaction that re-verifies
+the exact unexpired owner and token. A concurrent run returns the stable
+`tv_run_lease_unavailable` blocker without collecting sources, constructing
+boundary clients, touching destinations, or creating normal run/action state.
+If the lease is lost after a run row is created, execution stops without
+claiming further action success, the cryptographically associated run alone is
+closed as failed, and a redacted controlled report returns
+`tv_run_lease_lost`. The next run must recollect every boundary.
+
 An existing exact-TVDB Sonarr row is an adoption candidate, not automatically
 worker-owned. After a report review, a separately armed adoption run records
 `manual` origin without changing monitoring. Worker-created rows have
 `worker` origin. Neither origin authorizes Sonarr removal in this release.
+While the adoption gate is armed, all ordinary Sonarr and Plex mutations are
+skipped; the run can only record reviewed adoption candidates and their audit.
 
 # Reader And Worker Contract
 

@@ -36,6 +36,7 @@ def write_tv_sync_reports(
         raise ValueError("TV report mode is invalid")
     if run_state not in {
         "blocked",
+        "lease_lost",
         "partial_failure",
         "recollection_required",
         "final_report_required",

@@ -25,6 +25,21 @@ class StateStore:
         self.actions: list[tuple[str, str]] = []
         self.ownership: list[TvOwnership] = []
         self.runs: list[tuple[int, str]] = []
+        self.lease = None
+
+    def acquire_lease(self, owner: str, token: str):
+        assert self.lease is None
+        self.lease = (owner, token)
+        return self.lease
+
+    def renew_lease(self, lease):
+        assert lease == self.lease
+        return lease
+
+    def release_lease(self, lease) -> bool:
+        assert lease == self.lease
+        self.lease = None
+        return True
 
     def record_action(self, action_id: str, action: str, status: str) -> None:
         self.actions.append((action, status))
@@ -39,13 +54,35 @@ class StateStore:
             if (item.destination, item.tvdb_id) != (destination, tvdb_id)
         ]
 
-    def start_run(self, generation_id: str) -> int:
+    def record_action_effect(
+        self,
+        lease,
+        action_id: str,
+        action: str,
+        status: str,
+        *,
+        ownership: tuple[str, int, str] | None = None,
+        remove_ownership: tuple[str, int] | None = None,
+    ) -> None:
+        if ownership is not None:
+            self.record_ownership(*ownership)
+        if remove_ownership is not None:
+            self.remove_ownership(*remove_ownership)
+        self.record_action(action_id, action, status)
+
+    def start_run(self, generation_id: str, lease) -> int:
+        assert lease == self.lease
         run_id = len(self.runs) + 1
         self.runs.append((run_id, "running"))
         return run_id
 
-    def finish_run(self, run_id: int, status: str) -> None:
+    def finish_run(self, run_id: int, status: str, lease) -> None:
+        assert lease == self.lease
         self.runs[run_id - 1] = (run_id, status)
+
+    def mark_run_lease_lost(self, run_id: int, lease) -> bool:
+        self.runs[run_id - 1] = (run_id, "failed")
+        return True
 
 
 class Sonarr:
@@ -210,7 +247,9 @@ def test_provider_available_skips_sonarr_and_completion_advances_to_unavailable_
 def test_no_provider_or_library_removes_exact_plex_row_and_adopts_manual_sonarr_only_when_requested() -> None:
     existing = SonarrSeries(17, TVDB_ID, "Example", True, {1: True}, {"id": 17, "tvdbId": TVDB_ID})
     removal_plan = build_tv_plan(collected(show(first="confirmed_unavailable"), plex_existing=True))
-    adoption_plan = build_tv_plan(collected(show(first="confirmed_unavailable"), sonarr=existing))
+    adoption_plan = build_tv_plan(
+        collected(show(first="confirmed_unavailable"), sonarr=existing, library=True)
+    )
     state, sonarr, plex = StateStore(), Sonarr(existing), Plex()
     plex.watchlist.add(TVDB_ID)
 
@@ -224,6 +263,7 @@ def test_no_provider_or_library_removes_exact_plex_row_and_adopts_manual_sonarr_
     assert adoption_blockers == []
     assert TvOwnership("sonarr", TVDB_ID, "manual") in state.ownership
     assert sonarr.calls == []
+    assert plex.calls == ["remove"]
 
 
 def test_unknown_provider_is_quarantined_and_second_apply_converges_to_keep_or_skip() -> None:

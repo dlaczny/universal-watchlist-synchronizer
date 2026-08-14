@@ -4,6 +4,7 @@ from types import MappingProxyType
 
 from src.models.tv_destination import TvDecision, TvPlan
 from src.services.tv_destination_executor import TvDestinationExecutor
+from src.services.tv_state_store import TvRunLeaseUnavailable
 from src.services.tv_sync_policy import TvSyncPolicy, evaluate_tv_plan
 from src.models.tv_sync import TvSnapshot
 from datetime import datetime, timezone
@@ -30,6 +31,26 @@ class FakeStateStore:
         self.removed_ownership.append((destination, tvdb_id))
         if self.events is not None:
             self.events.append(("ownership_removed", (destination, tvdb_id)))
+
+    def record_action_effect(
+        self,
+        lease,
+        action_id: str,
+        action: str,
+        status: str,
+        *,
+        ownership: tuple[str, int, str] | None = None,
+        remove_ownership: tuple[str, int] | None = None,
+    ) -> None:
+        if ownership is not None:
+            self.ownership.append(ownership)
+        if remove_ownership is not None:
+            self.removed_ownership.append(remove_ownership)
+        self.actions.append((action, status))
+        if self.events is not None:
+            self.events.append(
+                ("atomic_state", (action, status, ownership, remove_ownership))
+            )
 
 
 class FakeSonarr:
@@ -134,6 +155,137 @@ def test_executor_adoption_only_records_manual_ownership_without_monitoring() ->
     assert result.errors == ()
     assert state.ownership == [("sonarr", 100, "manual")]
     assert sonarr.calls == []
+
+
+def test_adoption_mode_records_only_candidates_from_a_mixed_plan() -> None:
+    events: list[tuple[str, object]] = []
+    state = FakeStateStore(events)
+    sonarr = FakeSonarr()
+    plex = FakePlex(events=events)
+    sync_plan = plan_with(
+        decision("sonarr_adoption_candidate", tvdb_id=100, destination="sonarr"),
+        decision("sonarr_add", tvdb_id=101, destination="sonarr"),
+        decision("sonarr_monitor_series", tvdb_id=102, destination="sonarr"),
+        decision("sonarr_monitor_season", tvdb_id=103, destination="sonarr"),
+        decision("sonarr_search_episodes", tvdb_id=104, destination="sonarr"),
+        decision("plex_add", tvdb_id=105),
+        decision("plex_remove", tvdb_id=106),
+    )
+
+    result = TvDestinationExecutor(
+        state,
+        sonarr,
+        plex,
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    ).execute(
+        sync_plan,
+        blockers=(),
+        apply=True,
+        adopt=True,
+        lease_guard=lambda: events.append(("lease", "renewed")) or object(),
+    )
+
+    assert state.ownership == [("sonarr", 100, "manual")]
+    assert state.actions == [("sonarr_adoption_candidate", "completed")]
+    assert sonarr.calls == []
+    assert plex.calls == []
+    assert result.statuses == (
+        "completed",
+        "skipped_adoption_only",
+        "skipped_adoption_only",
+        "skipped_adoption_only",
+        "skipped_adoption_only",
+        "skipped_adoption_only",
+        "skipped_adoption_only",
+    )
+    assert events == [
+        ("lease", "renewed"),
+        (
+            "atomic_state",
+            (
+                "sonarr_adoption_candidate",
+                "completed",
+                ("sonarr", 100, "manual"),
+                None,
+            ),
+        ),
+    ]
+
+
+def test_executor_renews_before_remote_mutation_and_atomic_state_effect() -> None:
+    events: list[tuple[str, object]] = []
+    state = FakeStateStore(events)
+    plex = FakePlex(events=events)
+
+    result = TvDestinationExecutor(
+        state,
+        FakeSonarr(),
+        plex,
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    ).execute(
+        plan_with(decision("plex_add", tvdb_id=101)),
+        blockers=(),
+        apply=True,
+        adopt=False,
+        lease_guard=lambda: events.append(("lease", "renewed")) or object(),
+    )
+
+    assert result.statuses == ("completed",)
+    assert events == [
+        ("lease", "renewed"),
+        ("remote", ("add", 101)),
+        ("lease", "renewed"),
+        (
+            "atomic_state",
+            (
+                "plex_add",
+                "completed",
+                ("plex_watchlist", 101, "worker"),
+                None,
+            ),
+        ),
+    ]
+
+
+def test_executor_aborts_remaining_actions_when_exact_lease_renewal_fails() -> None:
+    state = FakeStateStore()
+    plex = FakePlex()
+    renewals = 0
+
+    def lease_guard() -> None:
+        nonlocal renewals
+        renewals += 1
+        if renewals == 2:
+            raise TvRunLeaseUnavailable("lost")
+
+    result = TvDestinationExecutor(
+        state,
+        FakeSonarr(),
+        plex,
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    ).execute(
+        plan_with(
+            decision("plex_add", tvdb_id=101),
+            decision("plex_add", tvdb_id=102),
+            decision("plex_add", tvdb_id=103),
+        ),
+        blockers=(),
+        apply=True,
+        adopt=False,
+        lease_guard=lease_guard,
+    )
+
+    assert plex.calls == [("add", 101)]
+    assert state.actions == []
+    assert result.statuses == (
+        "blocked_lease_lost",
+        "blocked_lease_lost",
+        "blocked_lease_lost",
+    )
+    assert result.errors == ("plex_add: lease_lost",)
 
 
 def test_executor_blocks_all_mutation_and_records_no_audit_when_policy_blocks() -> None:
@@ -257,11 +409,15 @@ def test_executor_persists_each_success_before_the_next_remote_action() -> None:
 
     assert events == [
         ("remote", ("add", 101)),
-        ("ownership", ("plex_watchlist", 101, "worker")),
-        ("audit", ("plex_add", "completed")),
+        (
+            "atomic_state",
+            ("plex_add", "completed", ("plex_watchlist", 101, "worker"), None),
+        ),
         ("remote", ("add", 102)),
-        ("ownership", ("plex_watchlist", 102, "worker")),
-        ("audit", ("plex_add", "completed")),
+        (
+            "atomic_state",
+            ("plex_add", "completed", ("plex_watchlist", 102, "worker"), None),
+        ),
     ]
 
 

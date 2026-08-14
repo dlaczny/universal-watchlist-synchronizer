@@ -127,7 +127,12 @@ def test_tv_operations_document_the_approved_scrob_destination_contract() -> Non
         assert "25 removals" in contract
         assert "exit code `4`" in contract
         assert "final report-only run" in contract
+        assert "20-minute renewable SQLite run lease" in contract
+        assert "`tv_run_lease_unavailable`" in contract
+        assert "`tv_run_lease_lost`" in contract
+        assert "atomic audit-and-ownership transaction" in contract
     assert "Require `converged=true`" in normalized(runbook)
+    assert "executes no Sonarr or Plex mutation" in normalized(runbook)
 
 
 def test_current_scrob_hold_disables_apply_and_preserves_writer_isolation() -> None:
