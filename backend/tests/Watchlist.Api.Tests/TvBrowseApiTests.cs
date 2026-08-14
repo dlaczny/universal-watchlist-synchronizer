@@ -118,6 +118,24 @@ public sealed class TvBrowseApiTests
         AssertNoLegacyTraktFields(json);
     }
 
+    [Theory]
+    [InlineData("/api/watchlist/tv-tmdb-")]
+    [InlineData("/api/watchlist/tv-tmdb-garbage")]
+    [InlineData("/api/watchlist/tv-tmdb-0")]
+    [InlineData("/api/watchlist/tv-tmdb--1")]
+    [InlineData("/api/watchlist/tv-tmdb-01")]
+    [InlineData("/api/watchlist/tv-tmdb-2147483648")]
+    public async Task TvDetail_NoncanonicalId_ReturnsNotFoundBeforeSchemaV2GenerationLoad(
+        string path)
+    {
+        using SeededApiFactory factory = new(serveLegacyTvGeneration: true);
+        using HttpClient client = factory.CreateClient();
+
+        HttpResponseMessage response = await client.GetAsync(path);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
     private static void AssertNoLegacyTraktFields(string json)
     {
         string[] forbidden = ["traktId", "traktEpisodeId", "traktStatus", "inTraktWatchlist"];

@@ -585,6 +585,7 @@ public sealed class TvSnapshotValidator
                 || show.SpecialEpisodeIdentities.Count != 0
                 || !string.Equals(show.GenerationId, draft.GenerationId, StringComparison.Ordinal)
                 || !Enum.IsDefined(show.IdentityStatus)
+                || !HasConsistentV3TvdbIdentity(show)
                 || !IsCanonicalRequired(show.Title)
                 || show.Year is <= 0)
             {
@@ -607,6 +608,17 @@ public sealed class TvSnapshotValidator
         }
 
         return showsByTmdbId;
+    }
+
+    private static bool HasConsistentV3TvdbIdentity(TvShow show)
+    {
+        return show.IdentityStatus switch
+        {
+            TvIdentityStatus.Verified => show.TvdbId is > 0,
+            TvIdentityStatus.Missing => show.TvdbId is null,
+            TvIdentityStatus.Conflict => show.TvdbId is > 0,
+            _ => false
+        };
     }
 
     private static void ValidateV3LifecycleEvents(

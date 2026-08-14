@@ -80,6 +80,30 @@ public sealed class WatchlistQueryServiceTests
         result.Tv.Seasons.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData("tv-tmdb-")]
+    [InlineData("tv-tmdb-garbage")]
+    [InlineData("tv-tmdb-0")]
+    [InlineData("tv-tmdb--1")]
+    [InlineData("tv-tmdb-01")]
+    [InlineData("tv-tmdb-2147483648")]
+    public async Task GetItemDetailsAsync_WhenTvIdIsNoncanonical_ReturnsMissingWithoutTvLoad(
+        string id)
+    {
+        StubTvShowReadRepository tvRepository = new(
+            [CreateTvShow("tv-tmdb-12345", TvLifecycleState.Active)]);
+        WatchlistQueryService service = new(
+            new StubWatchlistReadRepository(
+                [CreateItem(id, MediaType.Movie, "Reserved Synthetic Item")]),
+            tvRepository);
+
+        WatchlistItemDetailsDto? result = await service
+            .GetItemDetailsAsync(id, CancellationToken.None);
+
+        result.Should().BeNull();
+        tvRepository.GetPublishedCallCount.Should().Be(0);
+    }
+
     [Fact]
     public async Task GetItemAsync_WhenLegacyTvIdExistsOnlyInMovieRepository_ReturnsNull()
     {
@@ -507,8 +531,11 @@ public sealed class WatchlistQueryServiceTests
             },
             shows);
 
+        public int GetPublishedCallCount { get; private set; }
+
         public Task<PublishedTvGeneration?> GetPublishedAsync(CancellationToken cancellationToken)
         {
+            GetPublishedCallCount++;
             return Task.FromResult<PublishedTvGeneration?>(generation);
         }
 

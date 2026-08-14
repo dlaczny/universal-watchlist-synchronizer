@@ -6,8 +6,8 @@ tags:
   - api
   - worker
   - radarr
-timestamp: 2026-08-13T00:00:00Z
-version: 0.5.0
+timestamp: 2026-08-14T00:00:00Z
+version: 0.5.1
 ---
 
 # Complete Movie Sync State
@@ -115,6 +115,9 @@ authorize a destination.
 
 TVDB is mandatory for a Sonarr action. Missing, nonpositive, or conflicting
 TVDB identity is a per-show blocker and title/year fallback is prohibited.
+`sonarrDesired` and `sonarrMonitoredDesired` can be true only for a
+`verified` identity with a positive TVDB ID. Every other identity state is
+blocked, including retained conflict evidence and any malformed export input.
 Selected-season `unknown` or `stale` evidence blocks new Sonarr work. Plex
 library media is never altered, and neither manual nor worker origin permits a
 Sonarr file, season, or series removal.

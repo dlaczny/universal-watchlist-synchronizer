@@ -468,6 +468,68 @@ public sealed class TvSchemaV3PersistenceTests
     }
 
     [Theory]
+    [InlineData(TvIdentityStatus.Verified, null)]
+    [InlineData(TvIdentityStatus.Verified, 0)]
+    [InlineData(TvIdentityStatus.Missing, 100123)]
+    [InlineData(TvIdentityStatus.LegacyUnresolved, 100123)]
+    public void Validate_V3Draft_WhenIdentityStateAndTvdbIdAreInconsistent_Rejects(
+        TvIdentityStatus identityStatus,
+        int? tvdbId)
+    {
+        TvGenerationDraft source = TvMongoGenerationTestData.CreateV3Draft(
+            "generation-v3-identity-invalid",
+            123,
+            "Synthetic",
+            Now);
+        TvGenerationDraft draft = source with
+        {
+            Shows =
+            [
+                source.Shows[0] with
+                {
+                    IdentityStatus = identityStatus,
+                    TvdbId = tvdbId
+                }
+            ]
+        };
+
+        Action action = () => new TvSnapshotValidator().Validate(draft);
+
+        action.Should().Throw<TvSourceSnapshotRejectedException>()
+            .WithMessage("tv_snapshot_show_identity_invalid");
+    }
+
+    [Theory]
+    [InlineData(TvIdentityStatus.Verified, 100123)]
+    [InlineData(TvIdentityStatus.Missing, null)]
+    [InlineData(TvIdentityStatus.Conflict, 100123)]
+    public void Validate_V3Draft_WhenIdentityStateAndTvdbIdAreConsistent_Succeeds(
+        TvIdentityStatus identityStatus,
+        int? tvdbId)
+    {
+        TvGenerationDraft source = TvMongoGenerationTestData.CreateV3Draft(
+            "generation-v3-identity-valid",
+            123,
+            "Synthetic",
+            Now);
+        TvGenerationDraft draft = source with
+        {
+            Shows =
+            [
+                source.Shows[0] with
+                {
+                    IdentityStatus = identityStatus,
+                    TvdbId = tvdbId
+                }
+            ]
+        };
+
+        Action action = () => new TvSnapshotValidator().Validate(draft);
+
+        action.Should().NotThrow();
+    }
+
+    [Theory]
     [InlineData(TvProviderCategory.Flatrate)]
     [InlineData(TvProviderCategory.Free)]
     [InlineData(TvProviderCategory.Ads)]

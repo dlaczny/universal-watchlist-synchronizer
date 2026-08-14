@@ -1,3 +1,4 @@
+using System.Globalization;
 using Watchlist.Domain;
 
 namespace Watchlist.Application;
@@ -91,7 +92,7 @@ public sealed class WatchlistQueryService(
     /// </summary>
     public async Task<WatchlistItemDto?> GetItemAsync(string id, CancellationToken cancellationToken)
     {
-        if (IsPublishedTvId(id))
+        if (TryParsePublishedTvId(id))
         {
             PublishedTvGeneration? generation = await tvRepository
                 .GetPublishedAsync(cancellationToken);
@@ -99,6 +100,11 @@ public sealed class WatchlistQueryService(
             TvShow? tvShow = generation?.Shows.SingleOrDefault(
                 show => string.Equals(show.Id, id, StringComparison.Ordinal));
             return tvShow is null ? null : ToTvDto(tvShow);
+        }
+
+        if (HasPublishedTvIdPrefix(id))
+        {
+            return null;
         }
 
         IReadOnlyList<WatchlistItem> items = await repository.GetItemsAsync(cancellationToken);
@@ -126,7 +132,7 @@ public sealed class WatchlistQueryService(
         string id,
         CancellationToken cancellationToken)
     {
-        if (IsPublishedTvId(id))
+        if (TryParsePublishedTvId(id))
         {
             PublishedTvGeneration? generation = await tvRepository
                 .GetPublishedAsync(cancellationToken);
@@ -134,6 +140,11 @@ public sealed class WatchlistQueryService(
             TvShow? tvShow = generation?.Shows.SingleOrDefault(
                 show => string.Equals(show.Id, id, StringComparison.Ordinal));
             return tvShow is null ? null : ToTvDetailsDto(tvShow);
+        }
+
+        if (HasPublishedTvIdPrefix(id))
+        {
+            return null;
         }
 
         IReadOnlyList<WatchlistItem> items = await repository.GetItemsAsync(cancellationToken);
@@ -617,7 +628,28 @@ public sealed class WatchlistQueryService(
         };
     }
 
-    private static bool IsPublishedTvId(string id)
+    private static bool TryParsePublishedTvId(string id)
+    {
+        const string prefix = "tv-tmdb-";
+        if (!id.StartsWith(prefix, StringComparison.Ordinal)
+            || !int.TryParse(
+                id.AsSpan(prefix.Length),
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out int parsedTmdbId)
+            || parsedTmdbId <= 0
+            || !string.Equals(
+                id,
+                string.Concat(prefix, parsedTmdbId.ToString(CultureInfo.InvariantCulture)),
+                StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool HasPublishedTvIdPrefix(string id)
     {
         return id.StartsWith("tv-tmdb-", StringComparison.Ordinal);
     }

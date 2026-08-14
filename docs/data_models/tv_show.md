@@ -6,8 +6,8 @@ tags:
   - tv
   - data-model
   - lifecycle
-timestamp: 2026-08-13T00:00:00Z
-version: 1.1.0
+timestamp: 2026-08-14T00:00:00Z
+version: 1.2.0
 ---
 
 # Identity And Membership
@@ -15,8 +15,11 @@ version: 1.1.0
 The public TV item ID is `tv-tmdb-{tmdbId}`. A positive TMDB show ID is the
 required schema-v3 source identity; TVDB and IMDb are supporting exact
 identities. TVDB remains required for a Sonarr mutation. `identityStatus` is
-`verified`, `missing`, `conflict`, or `legacy_unresolved`; title/year matching
-is never mutation authority.
+`verified`, `missing`, or `conflict`. `verified` requires a positive TVDB ID;
+`missing` requires no TVDB ID. `conflict` retains the positive source TVDB ID
+as audit evidence but is never mutation authority. `legacy_unresolved` is
+schema-v2-only and invalid in a schema-v3 generation. Title/year matching is
+never mutation authority.
 
 Each schema-v3 show has source-neutral `lifecycleState`, `sourceStatus`, and:
 

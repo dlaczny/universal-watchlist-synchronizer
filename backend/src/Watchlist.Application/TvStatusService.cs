@@ -56,7 +56,7 @@ public sealed class TvStatusService(
             published.Shows.Count(show => show.LifecycleState == TvLifecycleState.Active),
             published.Shows.Count(show => show.LifecycleState == TvLifecycleState.CaughtUp),
             published.Shows.Count(show => show.LifecycleState == TvLifecycleState.SourceRemoved),
-            manifest.EnrichmentErrors.Count,
+            manifest.EnrichmentErrors.Count(TvEnrichmentErrorClassifier.IsProviderFailure),
             manifest.MutationCapable,
             manifest.HealthReasons);
     }

@@ -232,7 +232,7 @@ public sealed class TvSyncService(
             source.Fingerprint.HistoryTotalCount,
             source.NextUp.Count,
             orderedShows.Length,
-            enrichmentErrors.Count(IsProviderFailure),
+            enrichmentErrors.Count(TvEnrichmentErrorClassifier.IsProviderFailure),
             manifest.MutationCapable,
             manifest.HealthReasons);
     }
@@ -382,7 +382,7 @@ public sealed class TvSyncService(
             .PruneBestEffortAsync(cancellationToken)
             .ConfigureAwait(false);
         DateTimeOffset finishedAt = UtcNow();
-        int providerFailures = orderedErrors.Count(IsProviderFailure);
+        int providerFailures = orderedErrors.Count(TvEnrichmentErrorClassifier.IsProviderFailure);
         return new TvSyncResultDto(
             CompletedStatus,
             startedAt,
@@ -413,7 +413,8 @@ public sealed class TvSyncService(
             source.Fingerprint.HistoryTotalCount,
             source.NextUp.Count,
             previous.Shows.Count,
-            previous.Manifest.EnrichmentErrors.Count(IsProviderFailure),
+            previous.Manifest.EnrichmentErrors.Count(
+                TvEnrichmentErrorClassifier.IsProviderFailure),
             previous.Manifest.MutationCapable,
             previous.Manifest.HealthReasons);
     }
@@ -1284,11 +1285,6 @@ public sealed class TvSyncService(
         {
             throw Rejected("tv_source_pagination_mismatch");
         }
-    }
-
-    private static bool IsProviderFailure(string error)
-    {
-        return error.Contains("_providers;", StringComparison.Ordinal);
     }
 
     private static DateTimeOffset? ResolveLastScheduledFullAt(

@@ -6,8 +6,8 @@ tags:
   - api
   - backend
   - worker
-timestamp: 2026-08-13T00:00:00Z
-version: 0.7.0
+timestamp: 2026-08-14T00:00:00Z
+version: 0.7.1
 ---
 
 # Boundary
@@ -46,6 +46,10 @@ These objects expose no credential, authorization, mutation, or apply field.
 
 The public TV contract is source-neutral schema v3. Common TV rows use
 `id=tv-tmdb-{tmdbId}`, `source=scrob`, and the positive TMDB ID as `sourceId`.
+Detail routing accepts only the canonical decimal form
+`tv-tmdb-{positive-int32}`. Empty, zero, negative, overflowing, leading-zero,
+or otherwise noncanonical reserved TV IDs return the normal missing-item `404`
+without loading the published TV generation.
 The exact v3 TV field names are:
 
 ```text
@@ -253,6 +257,8 @@ persisted backend sync status. Its optional TV object uses exact names:
 
 `sourceStatus` is `ready` when a valid current schema-v3 generation is readable
 and `lastSourcePoll` is that generation's completed coherent collection time.
+`providerErrorCount` counts only canonical show/season provider-stage failures;
+identity failures and malformed enrichment diagnostics do not contribute.
 The protected `GET /api/integrations/trakt/status` is different: it reports
 only the Trakt connection state and must not be used as a substitute for this
 public operational status.

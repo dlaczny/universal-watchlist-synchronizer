@@ -79,6 +79,49 @@ public sealed class TvExportServiceTests
         exception.Code.Should().Be(expectedCode);
     }
 
+    [Theory]
+    [InlineData(TvIdentityStatus.Verified, null, false, "identity_missing_tvdb")]
+    [InlineData(TvIdentityStatus.Verified, 0, false, "identity_missing_tvdb")]
+    [InlineData(TvIdentityStatus.Missing, 71, false, "identity_missing_tvdb")]
+    [InlineData(TvIdentityStatus.Conflict, 71, false, "identity_conflict")]
+    [InlineData(TvIdentityStatus.LegacyUnresolved, 71, false, "identity_missing_tvdb")]
+    [InlineData(TvIdentityStatus.Verified, 71, true, null)]
+    public async Task Export_SonarrDesireRequiresVerifiedPositiveTvdbIdentity(
+        TvIdentityStatus identityStatus,
+        int? tvdbId,
+        bool expectedDesired,
+        string? expectedBlocker)
+    {
+        PublishedTvGeneration source = CreatePublishedGeneration();
+        PublishedTvGeneration published = source with
+        {
+            Shows =
+            [
+                source.Shows[0] with
+                {
+                    IdentityStatus = identityStatus,
+                    TvdbId = tvdbId
+                }
+            ]
+        };
+        TvExportService service = new(new FakeRepository(published));
+
+        WorkerTvSnapshotDto? snapshot = await service
+            .GetTvSyncSnapshotAsync(CancellationToken.None);
+
+        WorkerTvShowDto show = snapshot!.Shows.Should().ContainSingle().Which;
+        show.SonarrDesired.Should().Be(expectedDesired);
+        show.SonarrMonitoredDesired.Should().Be(expectedDesired);
+        if (expectedBlocker is null)
+        {
+            show.Blockers.Should().BeEmpty();
+        }
+        else
+        {
+            show.Blockers.Should().ContainSingle().Which.Should().Be(expectedBlocker);
+        }
+    }
+
     private static PublishedTvGeneration CreatePublishedGeneration(
         string schemaVersion = "3",
         string validationStatus = "valid")

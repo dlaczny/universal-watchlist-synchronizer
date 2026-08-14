@@ -52,6 +52,33 @@ public sealed class TvStatusServiceTests
         exception.Code.Should().Be("tv_status_schema_v3_required");
     }
 
+    [Fact]
+    public async Task Status_ProviderErrorCount_UsesOnlyCanonicalProviderFailures()
+    {
+        DateTimeOffset now = DateTimeOffset.Parse("2026-08-05T13:00:00Z");
+        PublishedTvGeneration source = CreatePublishedGeneration(now.AddHours(-1));
+        PublishedTvGeneration published = source with
+        {
+            Manifest = source.Manifest with
+            {
+                EnrichmentErrors =
+                [
+                    "tmdb_id=1;stage=show_providers;code=tmdb_unavailable",
+                    "tmdb_id=1;stage=season_1_providers;code=tmdb_parse_error",
+                    "tmdb_id=1;stage=identity;code=tvdb_missing",
+                    "malformed"
+                ]
+            }
+        };
+        TvStatusService service = new(
+            new FakeRepository(published),
+            new FixedTimeProvider(now));
+
+        TvSyncStatusDto status = await service.GetStatusAsync(CancellationToken.None);
+
+        status.ProviderErrorCount.Should().Be(2);
+    }
+
     private static PublishedTvGeneration CreatePublishedGeneration(DateTimeOffset time)
     {
         TvProviderAvailability availability = TvProviderAvailability.Unknown("PL");
@@ -73,7 +100,8 @@ public sealed class TvStatusServiceTests
             "tv-status", null, TvGenerationKind.ScheduledFull, time.AddMinutes(-1), time, time,
             null, null, 2, null, 3, "scrob-v1", new Dictionary<string, string>(),
             "membership", "progress", null, null, null, "valid", [], [], [], false,
-            ["worker_tv_mutation_disabled"], ["tmdb_parse_error"])
+            ["worker_tv_mutation_disabled"],
+            ["tmdb_id=1;stage=show_providers;code=tmdb_unavailable"])
         {
             SchemaVersion = "3",
             SourceFingerprintBefore = fingerprint,

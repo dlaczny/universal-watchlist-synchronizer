@@ -72,14 +72,16 @@ public sealed class TvExportService(ITvGenerationRepository generationRepository
 
         bool activeOrCaughtUp = show.LifecycleState is
             TvLifecycleState.Active or TvLifecycleState.CaughtUp;
+        bool hasVerifiedTvdbIdentity = show.IdentityStatus == TvIdentityStatus.Verified
+            && show.TvdbId is > 0;
         List<string> blockers = [];
-        if (show.IdentityStatus == TvIdentityStatus.Missing)
-        {
-            blockers.Add(TvBlockerCodes.IdentityMissingTvdb);
-        }
-        else if (show.IdentityStatus == TvIdentityStatus.Conflict)
+        if (!hasVerifiedTvdbIdentity && show.IdentityStatus == TvIdentityStatus.Conflict)
         {
             blockers.Add(TvBlockerCodes.IdentityConflict);
+        }
+        else if (!hasVerifiedTvdbIdentity)
+        {
+            blockers.Add(TvBlockerCodes.IdentityMissingTvdb);
         }
 
         string aggregateAvailability = AggregateRegularSeasonAvailability(show.Seasons);
@@ -98,8 +100,8 @@ public sealed class TvExportService(ITvGenerationRepository generationRepository
             show.CompletedEpisodes,
             ToNullableEpisode(show.LastWatchedEpisode, generatedAt),
             ToNullableEpisode(show.NextEpisode, generatedAt),
-            activeOrCaughtUp,
-            activeOrCaughtUp,
+            activeOrCaughtUp && hasVerifiedTvdbIdentity,
+            activeOrCaughtUp && hasVerifiedTvdbIdentity,
             membership.IsPresent && string.Equals(
                 aggregateAvailability,
                 "available",
