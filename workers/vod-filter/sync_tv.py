@@ -115,7 +115,10 @@ def execute_tv_sync(
         effective_blockers = tuple(blockers) if apply_requested else report_only_blockers(blockers)
         final_actions = {"keep", "skip", "preserve"}
         final_report_required = apply and not effective_blockers
-        if execution.errors:
+        if execution.uncertain_effect:
+            run_state = "recollection_required"
+            exit_code = 4
+        elif execution.errors:
             run_state = "partial_failure"
             exit_code = 2
         elif effective_blockers:
@@ -247,6 +250,8 @@ def _lease_lost_result(
             tuple("blocked_lease_lost" for _ in plan.decisions),
             (),
         )
+    uncertain_effect = execution.uncertain_effect
+    run_state = "recollection_required" if uncertain_effect else "lease_lost"
     paths = write_tv_sync_reports(
         execution,
         blockers=(blocker,),
@@ -254,16 +259,17 @@ def _lease_lost_result(
         run_id=run_id,
         mode="apply" if apply_requested else "report_only",
         written_at=written_at,
-        run_state="lease_lost",
+        run_state=run_state,
+        final_report_required=uncertain_effect,
     )
     return TvSyncRunResult(
-        3,
+        4 if uncertain_effect else 3,
         (blocker,),
         paths.json_path,
         paths.markdown_path,
-        "lease_lost",
-        False,
-        False,
+        run_state,
+        uncertain_effect,
+        uncertain_effect,
         False,
     )
 
@@ -355,12 +361,13 @@ def main(argv=None) -> int:
         3: "blocked",
         4: "reconciliation",
     }.get(result.exit_code, "failed")
-    write_heartbeat(
-        config.database_path.parent / "last-run.json",
-        status=heartbeat_status,
-        exit_code=result.exit_code,
-        workflow="tv_sync",
-    )
+    if "tv_run_lease_unavailable" not in result.blockers:
+        write_heartbeat(
+            config.database_path.parent / "last-run.json",
+            status=heartbeat_status,
+            exit_code=result.exit_code,
+            workflow="tv_sync",
+        )
     if not args.quiet:
         print(f"TV sync JSON report: {result.json_path}")
         print(f"TV sync Markdown report: {result.markdown_path}")

@@ -239,7 +239,10 @@ def test_provider_available_skips_sonarr_and_completion_advances_to_unavailable_
     available = build_tv_plan(collected(show(first="available")))
     advanced = build_tv_plan(collected(show(first="available", second="confirmed_unavailable", season_one_watched=True)))
 
-    assert available.decisions_for("sonarr") == ()
+    assert [
+        (decision.action, decision.reason)
+        for decision in available.decisions_for("sonarr")
+    ] == [("skip", "selected_season_available_no_sonarr_mutation")]
     assert advanced.selected_season_by_tvdb == {TVDB_ID: 2}
     assert {item.action for item in advanced.decisions_for("sonarr")} == {"sonarr_add", "sonarr_monitor_season", "skip"}
 
@@ -356,3 +359,82 @@ def test_apply_stops_after_one_batch_and_final_convergence_recollects_report_onl
     assert payload["mode"] == "report_only"
     assert payload["converged"] is True
     assert {item["action"] for item in payload["actions"]} <= {"keep", "skip", "preserve"}
+
+
+def test_uncertain_effect_stops_apply_and_next_run_recollects_live_state(
+    tmp_path: Path,
+) -> None:
+    class FailFirstCompletedEffectState(StateStore):
+        def __init__(self) -> None:
+            super().__init__()
+            self.fail_next_completed_effect = True
+
+        def record_action_effect(
+            self,
+            lease,
+            action_id: str,
+            action: str,
+            status: str,
+            *,
+            ownership: tuple[str, int, str] | None = None,
+            remove_ownership: tuple[str, int] | None = None,
+        ) -> None:
+            if status == "completed" and self.fail_next_completed_effect:
+                self.fail_next_completed_effect = False
+                raise RuntimeError("injected SQLite failure with private details")
+            super().record_action_effect(
+                lease,
+                action_id,
+                action,
+                status,
+                ownership=ownership,
+                remove_ownership=remove_ownership,
+            )
+
+    state, sonarr, plex = FailFirstCompletedEffectState(), Sonarr(), Plex()
+    collector = LiveCollector(plex, state)
+    executor = TvDestinationExecutor(
+        state,
+        sonarr,
+        plex,
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    )
+
+    uncertain = execute_tv_sync(
+        collector=collector,
+        planner=build_tv_plan,
+        executor=executor,
+        state_store=state,
+        policy=TvSyncPolicy(enabled=True, apply_enabled=True),
+        apply_requested=True,
+        report_dir=tmp_path,
+        now=NOW,
+    )
+
+    assert uncertain.exit_code == 4
+    assert uncertain.run_state == "recollection_required"
+    assert collector.collect_count == 1
+    assert plex.calls == ["add"]
+    assert state.ownership == []
+    uncertain_payload = json.loads(uncertain.json_path.read_text(encoding="utf-8"))
+    assert "uncertain_effect" in uncertain_payload["execution_status_counts"]
+    assert uncertain_payload["execution_errors"] == [
+        "generation-1:plex_watchlist:7101:0:plex_add: uncertain_effect"
+    ]
+
+    recollected = execute_tv_sync(
+        collector=collector,
+        planner=build_tv_plan,
+        executor=executor,
+        state_store=state,
+        policy=TvSyncPolicy(enabled=True, apply_enabled=False),
+        apply_requested=False,
+        report_dir=tmp_path,
+        now=NOW,
+    )
+
+    assert collector.collect_count == 2
+    assert plex.calls == ["add"]
+    assert recollected.exit_code == 0
+    assert recollected.converged is True

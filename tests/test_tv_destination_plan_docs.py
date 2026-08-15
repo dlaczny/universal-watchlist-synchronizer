@@ -131,6 +131,10 @@ def test_tv_operations_document_the_approved_scrob_destination_contract() -> Non
         assert "`tv_run_lease_unavailable`" in contract
         assert "`tv_run_lease_lost`" in contract
         assert "atomic audit-and-ownership transaction" in contract
+        assert "`uncertain_effect`" in contract
+        assert "planned-action, reason, and execution-status counts" in contract
+        assert "preserves the existing TV heartbeat" in contract
+        assert "unique non-secret report ID" in contract
     assert "Require `converged=true`" in normalized(runbook)
     assert "executes no Sonarr or Plex mutation" in normalized(runbook)
 

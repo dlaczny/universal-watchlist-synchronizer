@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -158,6 +159,70 @@ def test_apply_exit_contract_requires_fresh_recollection_and_final_report(tmp_pa
     assert result.converged is False
 
 
+def test_uncertain_remote_effect_requires_recollection_instead_of_partial_failure(
+    tmp_path: Path,
+) -> None:
+    class UncertainExecutor:
+        def execute(self, plan, blockers, apply, adopt, lease_guard=None):
+            from src.services.tv_destination_executor import TvDestinationExecutionResult
+
+            assert apply is True
+            return TvDestinationExecutionResult(
+                plan,
+                ("uncertain_effect", "blocked_uncertain_effect"),
+                ("first-action: uncertain_effect",),
+                attempted_plex_mutations=1,
+                recollection_required=True,
+                uncertain_effect=True,
+            )
+
+    result = execute_tv_sync(
+        collector=FakeCollector(),
+        planner=lambda collected: TvPlan(
+            "generation-1",
+            (
+                TvDecision(
+                    "first-action",
+                    "plex_watchlist",
+                    "plex_add",
+                    100,
+                    None,
+                    "desired",
+                    tmdb_id=200,
+                    title="First",
+                ),
+                TvDecision(
+                    "second-action",
+                    "plex_watchlist",
+                    "plex_add",
+                    101,
+                    None,
+                    "desired",
+                    tmdb_id=201,
+                    title="Second",
+                ),
+            ),
+            MappingProxyType({}),
+            (),
+            True,
+        ),
+        executor=UncertainExecutor(),
+        state_store=FakeStateStore(),
+        policy=__import__(
+            "src.services.tv_sync_policy", fromlist=["TvSyncPolicy"]
+        ).TvSyncPolicy(enabled=True, apply_enabled=True),
+        apply_requested=True,
+        report_dir=tmp_path,
+        now=NOW,
+    )
+
+    assert result.exit_code == 4
+    assert result.run_state == "recollection_required"
+    assert result.recollection_required is True
+    payload = json.loads(result.json_path.read_text(encoding="utf-8"))
+    assert payload["execution_errors"] == ["first-action: uncertain_effect"]
+
+
 def test_execute_tv_sync_rejects_concurrent_run_before_any_boundary_or_run_state(
     tmp_path: Path,
 ) -> None:
@@ -197,6 +262,45 @@ def test_execute_tv_sync_rejects_concurrent_run_before_any_boundary_or_run_state
     serialized = result.json_path.read_text(encoding="utf-8")
     assert "other-run" not in serialized
     assert "other-token" not in serialized
+    assert store.release_lease(held) is True
+
+
+def test_simultaneous_same_clock_lease_losers_get_distinct_redacted_reports(
+    tmp_path: Path,
+) -> None:
+    database_path = tmp_path / "vod-filter.db"
+    store = TvStateStore(database_path, clock=lambda: NOW)
+    held = store.acquire_lease("healthy-owner", "private-owner-token")
+
+    def rejected_run(_index: int):
+        return execute_tv_sync(
+            collector=type(
+                "ForbiddenCollector",
+                (),
+                {"collect": lambda self: (_ for _ in ()).throw(AssertionError("collect"))},
+            )(),
+            planner=lambda collected: collected,
+            executor=FakeExecutor(),
+            state_store=store,
+            policy=__import__(
+                "src.services.tv_sync_policy", fromlist=["TvSyncPolicy"]
+            ).TvSyncPolicy(enabled=True, apply_enabled=True),
+            apply_requested=True,
+            report_dir=tmp_path / "reports",
+            now=NOW,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = tuple(pool.map(rejected_run, range(2)))
+
+    assert all(result.exit_code == 3 for result in results)
+    assert results[0].json_path != results[1].json_path
+    assert results[0].markdown_path != results[1].markdown_path
+    assert all(result.json_path.exists() for result in results)
+    assert all(result.markdown_path.exists() for result in results)
+    serialized = "".join(result.json_path.read_text(encoding="utf-8") for result in results)
+    assert "healthy-owner" not in serialized
+    assert "private-owner-token" not in serialized
     assert store.release_lease(held) is True
 
 
@@ -411,14 +515,18 @@ def test_mid_run_lease_loss_is_controlled_and_does_not_leave_running_state(
         now=NOW,
     )
 
-    assert result.exit_code == 3
-    assert result.run_state == "lease_lost"
+    assert result.exit_code == 4
+    assert result.run_state == "recollection_required"
+    assert result.recollection_required is True
     assert result.blockers == ("tv_run_lease_lost",)
     assert state.get_runs()[0][2] == "failed"
     assert state.get_actions() == ()
     assert state.get_ownership() == ()
     payload = json.loads(result.json_path.read_text(encoding="utf-8"))
     assert payload["blockers"] == ["tv_run_lease_lost"]
+    assert payload["run_state"] == "recollection_required"
+    assert payload["actions"][0]["status"] == "uncertain_effect"
+    assert payload["execution_errors"] == ["plex_add: uncertain_effect"]
     serialized = result.json_path.read_text(encoding="utf-8")
     assert "replacement" not in serialized
     assert "replacement-token" not in serialized

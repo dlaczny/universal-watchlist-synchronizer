@@ -8,7 +8,7 @@ tags:
   - mongodb
   - read-model
 timestamp: 2026-08-15T00:00:00Z
-version: 1.8.0
+version: 1.9.0
 ---
 
 # Source And Publication Boundary
@@ -206,6 +206,27 @@ If the lease is lost after a run row is created, execution stops without
 claiming further action success, the cryptographically associated run alone is
 closed as failed, and a redacted controlled report returns
 `tv_run_lease_lost`. The next run must recollect every boundary.
+
+If an external mutation returns success but its guarded atomic state effect
+cannot be persisted, the action is `uncertain_effect`; no ownership or failed
+audit is guessed, every remaining mutation is blocked, and exit code `4`
+requires complete recollection. An ordinary boundary failure before a confirmed
+effect may be recorded as failed under the still-live lease and processing may
+continue. Expired reclaim assigns `lease_lost` only to a predecessor claim whose
+run was actually still running; a completed run and its terminal reason remain
+unchanged. Initial `tv_run_lease_unavailable` contention preserves the existing
+TV heartbeat so the healthy owner continues to represent shared health.
+
+Every decision is replayable supervised evidence: exact identity outcome;
+library, Scrob Watchlist, Scrob Next Up, and exact current Plex-presence flags;
+aggregate regular-season availability; selected-season provider availability;
+planned action and reason; and execution status. This includes explicit Sonarr
+keep/skip/preserve evidence for provider-available no-ops and safe evidence for
+every backend, live-only, or opaque row. Reports contain redacted stable errors
+plus planned-action, reason, and execution-status counts. Each report uses a
+unique non-secret report ID made from a microsecond timestamp and random nonce;
+JSON and Markdown are deterministically ordered and published by atomic replace.
+Titles, credentials, raw payloads, and lease owner/token values remain excluded.
 
 An existing exact-TVDB Sonarr row is an adoption candidate, not automatically
 worker-owned. After a report review, a separately armed adoption run records

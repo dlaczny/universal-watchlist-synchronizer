@@ -20,6 +20,14 @@ def build_tv_plan(collected: TvCollectedState) -> TvPlan:
     selected: dict[int, int] = {}
     sonarr_by_tvdb = _by_tvdb(collected.sonarr_series)
     ownership = {(item.destination, item.tvdb_id): item for item in collected.ownership}
+    watchlist, watchlist_unsafe = _plex_observations(
+        collected.plex_watchlist,
+        "watchlist",
+    )
+    library, library_unsafe = _plex_observations(
+        collected.plex_library_identities,
+        "library",
+    )
     verified_shows: dict[int, TvShow] = {}
     quarantined_tvdb_ids: set[int] = set()
     source_identity_unresolved = False
@@ -34,18 +42,27 @@ def build_tv_plan(collected: TvCollectedState) -> TvPlan:
         source_identity_unresolved = True
         if show.tvdb_id is not None:
             quarantined_tvdb_ids.add(show.tvdb_id)
+        selected_season = _selected_season(show, collected.snapshot.generated_at)
+        evidence = _decision_evidence(
+            show,
+            library_present=show.tvdb_id in library,
+            watchlist_present=show.tvdb_id in watchlist,
+            identity_outcome=show.identity_status,
+            selected_season=selected_season,
+        )
         for destination in ("sonarr", "plex_watchlist"):
             decisions.append(
                 _decision(
                     collected.snapshot.generation_id,
                     destination,
                     show.tvdb_id,
-                    None,
+                    selected_season.season_number if selected_season is not None else None,
                     "preserve",
                     reason,
                     tmdb_id=show.tmdb_id,
                     imdb_id=show.imdb_id,
                     identity_key=f"tmdb-{show.tmdb_id}",
+                    **evidence,
                 )
             )
 
@@ -59,20 +76,19 @@ def build_tv_plan(collected: TvCollectedState) -> TvPlan:
                 collected.sonarr_episode_ids_by_tvdb,
                 collected.snapshot.generated_at,
                 selected,
+                library_present=show.tvdb_id in library,
+                watchlist_present=show.tvdb_id in watchlist,
             )
         )
-
-    watchlist, watchlist_unsafe = _plex_observations(
-        collected.plex_watchlist,
-        "watchlist",
-    )
-    library, library_unsafe = _plex_observations(
-        collected.plex_library_identities,
-        "library",
-    )
     for observation in (*watchlist_unsafe, *library_unsafe):
         if observation.identity is not None:
             quarantined_tvdb_ids.add(observation.identity.tvdb_id)
+        observed_tvdb_id = (
+            observation.identity.tvdb_id if observation.identity is not None else None
+        )
+        show = verified_shows.get(observed_tvdb_id) if observed_tvdb_id is not None else None
+        selected_number = selected.get(observed_tvdb_id) if observed_tvdb_id is not None else None
+        selected_season = _season_by_number(show, selected_number)
         decisions.append(
             _decision(
                 collected.snapshot.generation_id,
@@ -82,6 +98,13 @@ def build_tv_plan(collected: TvCollectedState) -> TvPlan:
                 "preserve",
                 f"plex_{observation.source}_identity_{observation.identity_status}",
                 identity_key=observation.safe_key,
+                **_decision_evidence(
+                    show,
+                    library_present=False,
+                    watchlist_present=False,
+                    identity_outcome=observation.identity_status,
+                    selected_season=selected_season,
+                ),
             )
         )
 
@@ -102,6 +125,7 @@ def build_tv_plan(collected: TvCollectedState) -> TvPlan:
                 desired_identity_unresolved=(
                     source_identity_unresolved or bool(library_unsafe)
                 ),
+                selected_season_number=selected.get(tvdb_id),
             )
         )
 
@@ -123,11 +147,21 @@ def _plan_sonarr(
     episode_mappings: tuple[tuple[int, int, int, int], ...],
     generated_at,
     selected: dict[int, int],
+    *,
+    library_present: bool,
+    watchlist_present: bool,
 ) -> list[TvDecision]:
     tvdb_id = show.tvdb_id
     if tvdb_id is None:
         return []
     if show.lifecycle_state == "source_removed":
+        evidence = _decision_evidence(
+            show,
+            library_present=library_present,
+            watchlist_present=watchlist_present,
+            identity_outcome="verified",
+            selected_season=None,
+        )
         return [
             _decision(
                 generation_id,
@@ -136,10 +170,18 @@ def _plan_sonarr(
                 None,
                 "skip",
                 "source_removed_no_sonarr_mutation",
+                **evidence,
             )
         ]
 
     season = _selected_season(show, generated_at)
+    evidence = _decision_evidence(
+        show,
+        library_present=library_present,
+        watchlist_present=watchlist_present,
+        identity_outcome="verified",
+        selected_season=season,
+    )
     if season is None:
         return [
             _decision(
@@ -149,6 +191,7 @@ def _plan_sonarr(
                 None,
                 "preserve",
                 "selected_season_unavailable",
+                **evidence,
             )
         ]
     selected[tvdb_id] = season.season_number
@@ -161,6 +204,7 @@ def _plan_sonarr(
                 season.season_number,
                 "sonarr_adoption_candidate",
                 "existing_sonarr_series_not_owned",
+                **evidence,
             )
         ]
     if season.availability.state in {"unknown", "stale"}:
@@ -172,10 +216,21 @@ def _plan_sonarr(
                 season.season_number,
                 "preserve",
                 f"sonarr_provider_availability_{season.availability.state}",
+                **evidence,
             )
         ]
     if season.availability.state != "confirmed_unavailable":
-        return []
+        return [
+            _decision(
+                generation_id,
+                "sonarr",
+                tvdb_id,
+                season.season_number,
+                "skip",
+                "selected_season_available_no_sonarr_mutation",
+                **evidence,
+            )
+        ]
 
     decisions: list[TvDecision] = []
     if existing is None:
@@ -188,6 +243,7 @@ def _plan_sonarr(
                     season.season_number,
                     "sonarr_add",
                     "selected_season_confirmed_unavailable",
+                    **evidence,
                 ),
                 _decision(
                     generation_id,
@@ -196,6 +252,7 @@ def _plan_sonarr(
                     season.season_number,
                     "sonarr_monitor_season",
                     "selected_season_confirmed_unavailable",
+                    **evidence,
                 ),
             )
         )
@@ -209,6 +266,7 @@ def _plan_sonarr(
                     season.season_number,
                     "sonarr_monitor_series",
                     "selected_season_confirmed_unavailable",
+                    **evidence,
                 )
             )
         if not existing.seasons.get(season.season_number, False):
@@ -220,6 +278,7 @@ def _plan_sonarr(
                     season.season_number,
                     "sonarr_monitor_season",
                     "selected_season_confirmed_unavailable",
+                    **evidence,
                 )
             )
     aired_unwatched_positions = _aired_unwatched_episode_positions(season, generated_at)
@@ -240,6 +299,19 @@ def _plan_sonarr(
                 if sonarr_episode_ids is not None
                 else "sonarr_episode_ids_unavailable",
                 sonarr_episode_ids or (),
+                **evidence,
+            )
+        )
+    if not decisions:
+        decisions.append(
+            _decision(
+                generation_id,
+                "sonarr",
+                tvdb_id,
+                season.season_number,
+                "keep",
+                "selected_season_sonarr_satisfied",
+                **evidence,
             )
         )
     return decisions
@@ -338,6 +410,7 @@ def _plan_plex(
     quarantined: bool,
     current_identity_unresolved: bool,
     desired_identity_unresolved: bool,
+    selected_season_number: int | None,
 ) -> TvDecision:
     identities = [
         identity
@@ -350,14 +423,23 @@ def _plan_plex(
         )
         if identity is not None
     ]
-    if quarantined or not _compatible_identity_set(identities):
+    compatible = _compatible_identity_set(identities)
+    selected_season = _season_by_number(show, selected_season_number)
+    if quarantined or not compatible:
         return _decision(
             generation_id,
             "plex_watchlist",
             tvdb_id,
-            None,
+            selected_season_number,
             "preserve",
             "plex_identity_conflict" if not quarantined else "plex_identity_quarantined",
+            **_decision_evidence(
+                show,
+                library_present=local is not None,
+                watchlist_present=current is not None,
+                identity_outcome="quarantined" if quarantined else "conflict",
+                selected_season=selected_season,
+            ),
         )
 
     in_source = show is not None and (show.scrob_watchlist or show.scrob_next_up)
@@ -367,29 +449,37 @@ def _plan_plex(
     expected = identities[0] if identities else None
     tmdb_id = expected.tmdb_id if expected is not None else None
     imdb_id = expected.imdb_id if expected is not None else None
-    selected_season = None
+    evidence = _decision_evidence(
+        show,
+        library_present=local is not None,
+        watchlist_present=current is not None,
+        identity_outcome="verified",
+        selected_season=selected_season,
+    )
 
     if desired and current is not None:
         return _decision(
             generation_id,
             "plex_watchlist",
             tvdb_id,
-            selected_season,
+            selected_season_number,
             "keep",
             "plex_watchlist_desired",
             tmdb_id=tmdb_id,
             imdb_id=imdb_id,
+            **evidence,
         )
     if desired and current_identity_unresolved:
         return _decision(
             generation_id,
             "plex_watchlist",
             tvdb_id,
-            selected_season,
+            selected_season_number,
             "preserve",
             "plex_current_identity_unresolved",
             tmdb_id=tmdb_id,
             imdb_id=imdb_id,
+            **evidence,
         )
     if desired:
         title = show.title.strip() if show is not None and show.title.strip() else None
@@ -400,67 +490,73 @@ def _plan_plex(
                 generation_id,
                 "plex_watchlist",
                 tvdb_id,
-                selected_season,
+                selected_season_number,
                 "preserve",
                 "plex_library_title_unavailable"
                 if local is not None
                 else "plex_discovery_title_unavailable",
                 tmdb_id=tmdb_id,
                 imdb_id=imdb_id,
+                **evidence,
             )
         return _decision(
             generation_id,
             "plex_watchlist",
             tvdb_id,
-            selected_season,
+            selected_season_number,
             "plex_add",
             "plex_watchlist_desired",
             tmdb_id=tmdb_id,
             imdb_id=imdb_id,
             title=title,
+            **evidence,
         )
     if in_source and uncertain:
         return _decision(
             generation_id,
             "plex_watchlist",
             tvdb_id,
-            selected_season,
+            selected_season_number,
             "preserve",
             "plex_provider_availability_uncertain",
             tmdb_id=tmdb_id,
             imdb_id=imdb_id,
+            **evidence,
         )
     if current is not None and desired_identity_unresolved:
         return _decision(
             generation_id,
             "plex_watchlist",
             tvdb_id,
-            selected_season,
+            selected_season_number,
             "preserve",
             "plex_desired_identity_unresolved",
             tmdb_id=current.identity.tmdb_id if current.identity is not None else None,
             imdb_id=current.identity.imdb_id if current.identity is not None else None,
+            **evidence,
         )
     if current is not None:
         return _decision(
             generation_id,
             "plex_watchlist",
             tvdb_id,
-            selected_season,
+            selected_season_number,
             "plex_remove",
             "plex_watchlist_not_desired",
             tmdb_id=current.identity.tmdb_id if current.identity is not None else None,
             imdb_id=current.identity.imdb_id if current.identity is not None else None,
+            **evidence,
         )
     return _decision(
         generation_id,
         "plex_watchlist",
         tvdb_id,
-        selected_season,
+        selected_season_number,
         "skip",
         "plex_watchlist_absent_not_desired",
         tmdb_id=tmdb_id,
         imdb_id=imdb_id,
+        **evidence,
     )
 
 
@@ -533,6 +629,42 @@ def _selected_season(show: TvShow, generated_at) -> TvSeason | None:
     return None
 
 
+def _season_by_number(show: TvShow | None, season_number: int | None) -> TvSeason | None:
+    if show is None or season_number is None:
+        return None
+    return next(
+        (season for season in show.seasons if season.season_number == season_number),
+        None,
+    )
+
+
+def _decision_evidence(
+    show: TvShow | None,
+    *,
+    library_present: bool,
+    watchlist_present: bool,
+    identity_outcome: str,
+    selected_season: TvSeason | None,
+) -> dict[str, object]:
+    return {
+        "identity_outcome": identity_outcome,
+        "plex_library_present": library_present,
+        "scrob_watchlist": show.scrob_watchlist if show is not None else False,
+        "scrob_next_up": show.scrob_next_up if show is not None else False,
+        "plex_watchlist_present": watchlist_present,
+        "any_regular_season_availability": (
+            show.any_regular_season_availability
+            if show is not None
+            else "not_applicable"
+        ),
+        "selected_season_availability": (
+            selected_season.availability.state
+            if selected_season is not None
+            else "not_selected"
+        ),
+    }
+
+
 def _aired_unwatched_episode_positions(
     season: TvSeason,
     generated_at,
@@ -591,8 +723,15 @@ def _decision(
     imdb_id: str | None = None,
     title: str | None = None,
     identity_key: str | None = None,
+    identity_outcome: str = "unknown",
+    plex_library_present: bool = False,
+    scrob_watchlist: bool = False,
+    scrob_next_up: bool = False,
+    plex_watchlist_present: bool = False,
+    any_regular_season_availability: str = "not_applicable",
+    selected_season_availability: str = "not_selected",
 ) -> TvDecision:
-    season_part = season_number or 0
+    season_part = 0 if destination == "plex_watchlist" else season_number or 0
     action_identity = identity_key or str(tvdb_id or 0)
     return TvDecision(
         action_id=f"{generation_id}:{destination}:{action_identity}:{season_part}:{action}",
@@ -605,4 +744,11 @@ def _decision(
         tmdb_id=tmdb_id,
         imdb_id=imdb_id,
         title=title,
+        identity_outcome=identity_outcome,
+        plex_library_present=plex_library_present,
+        scrob_watchlist=scrob_watchlist,
+        scrob_next_up=scrob_next_up,
+        plex_watchlist_present=plex_watchlist_present,
+        any_regular_season_availability=any_regular_season_availability,
+        selected_season_availability=selected_season_availability,
     )

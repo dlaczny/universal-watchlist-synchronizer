@@ -19,6 +19,7 @@ class TvDestinationExecutionResult:
     successful_plex_mutations: int = 0
     deferred_plex_mutations: int = 0
     recollection_required: bool = False
+    uncertain_effect: bool = False
 
 
 class TvDestinationExecutor:
@@ -108,6 +109,7 @@ class TvDestinationExecutor:
             execution_indices = [*non_plex_indices, *selected_plex_indices]
         attempted_plex = 0
         successful_plex = 0
+        uncertain_effect = False
         for position, index in enumerate(execution_indices):
             decision = plan.decisions[index]
             if decision.action in {"plex_add", "plex_remove"}:
@@ -118,23 +120,12 @@ class TvDestinationExecutor:
                     adopt=adopt,
                     lease_guard=lease_guard,
                 )
-                if status == "completed":
-                    lease = self._renew(lease_guard)
-                    self.state_store.record_action_effect(
-                        lease,
-                        decision.action_id,
-                        decision.action,
-                        "completed",
-                        ownership=ownership,
-                        remove_ownership=removed_ownership,
-                    )
-                statuses[index] = status
-                if status == "completed":
-                    if decision.action in {"plex_add", "plex_remove"}:
-                        successful_plex += 1
             except TvRunLeaseUnavailable:
-                for remaining_index in execution_indices[position:]:
-                    statuses[remaining_index] = "blocked_lease_lost"
+                self._block_remaining(
+                    statuses,
+                    execution_indices[position:],
+                    "blocked_lease_lost",
+                )
                 errors.append(f"{decision.action_id}: lease_lost")
                 break
             except Exception:
@@ -149,11 +140,78 @@ class TvDestinationExecutor:
                         "failed",
                     )
                 except TvRunLeaseUnavailable:
-                    for remaining_index in execution_indices[position:]:
-                        statuses[remaining_index] = "blocked_lease_lost"
+                    self._block_remaining(
+                        statuses,
+                        execution_indices[position:],
+                        "blocked_lease_lost",
+                    )
                     errors.append(f"{decision.action_id}: lease_lost")
                     break
+                except Exception:
+                    self._block_remaining(
+                        statuses,
+                        execution_indices[position + 1 :],
+                        "blocked_state_persistence_failed",
+                    )
+                    errors.append(f"{decision.action_id}: state_persistence_failed")
+                    break
                 errors.append(f"{decision.action_id}: failed")
+                continue
+
+            if status != "completed":
+                statuses[index] = status
+                continue
+            try:
+                lease = self._renew(lease_guard)
+                self.state_store.record_action_effect(
+                    lease,
+                    decision.action_id,
+                    decision.action,
+                    "completed",
+                    ownership=ownership,
+                    remove_ownership=removed_ownership,
+                )
+            except TvRunLeaseUnavailable:
+                if decision.action == "sonarr_adoption_candidate":
+                    statuses[index] = "blocked_lease_lost"
+                    self._block_remaining(
+                        statuses,
+                        execution_indices[position + 1 :],
+                        "blocked_lease_lost",
+                    )
+                    errors.append(f"{decision.action_id}: lease_lost")
+                else:
+                    statuses[index] = "uncertain_effect"
+                    self._block_remaining(
+                        statuses,
+                        execution_indices[position + 1 :],
+                        "blocked_uncertain_effect",
+                    )
+                    errors.append(f"{decision.action_id}: uncertain_effect")
+                    uncertain_effect = True
+                break
+            except Exception:
+                if decision.action == "sonarr_adoption_candidate":
+                    statuses[index] = "error"
+                    self._block_remaining(
+                        statuses,
+                        execution_indices[position + 1 :],
+                        "blocked_state_persistence_failed",
+                    )
+                    errors.append(f"{decision.action_id}: state_persistence_failed")
+                else:
+                    statuses[index] = "uncertain_effect"
+                    self._block_remaining(
+                        statuses,
+                        execution_indices[position + 1 :],
+                        "blocked_uncertain_effect",
+                    )
+                    errors.append(f"{decision.action_id}: uncertain_effect")
+                    uncertain_effect = True
+                break
+            statuses[index] = status
+            if decision.action in {"plex_add", "plex_remove"}:
+                successful_plex += 1
         return TvDestinationExecutionResult(
             plan,
             tuple(statuses),
@@ -164,7 +222,17 @@ class TvDestinationExecutor:
                 0 if adopt else len(plex_indices) - len(selected_plex_indices)
             ),
             recollection_required=bool(execution_indices),
+            uncertain_effect=uncertain_effect,
         )
+
+    @staticmethod
+    def _block_remaining(
+        statuses: list[str],
+        indices: list[int],
+        status: str,
+    ) -> None:
+        for index in indices:
+            statuses[index] = status
 
     def _select_plex_batch(
         self,

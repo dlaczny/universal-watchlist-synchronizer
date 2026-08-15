@@ -9,7 +9,7 @@ tags:
   - plex
   - operations
 timestamp: 2026-08-15T00:00:00Z
-version: 1.9.0
+version: 1.10.0
 ---
 
 # Safety Boundary
@@ -288,6 +288,26 @@ create normal run/action state. If a running process loses its lease, it stops
 all remaining work without persisting success, closes only the run associated
 with its owner and token, emits `tv_run_lease_lost`, and requires a complete
 recollection before any later apply.
+
+If a destination call returns success but the guarded completed audit and
+ownership effect cannot be persisted, stop immediately with
+`uncertain_effect`. Do not downgrade it to a failed action, infer ownership, or
+execute another mutation. Exit code `4` requires a full recollection before the
+next supervised decision. A pre-effect boundary failure may receive a guarded
+failed audit and continue only while policy and the exact lease remain valid.
+Expired reclaim marks `lease_lost` only for a claim whose run was still running;
+completed run state is not rewritten. Expected initial contention preserves the
+existing TV heartbeat rather than replacing the healthy owner's shared-health
+evidence.
+
+Review each report for the normalized identity outcome, L/W/C flags, exact
+current Plex presence, aggregate availability, selected-season provider state,
+planned action/reason, execution status, redacted stable errors, and
+planned-action, reason, and execution-status counts. Evidence exists for every
+backend show and relevant live-only or opaque Plex row, including explicit
+Sonarr keep/skip/preserve no-ops. Reports use a unique non-secret report ID with
+microsecond timestamp plus random nonce and publish JSON and Markdown by atomic
+replace. They never contain titles, credentials, raw payloads, or lease tokens.
 
 # Reversible destination rollout (Historical)
 

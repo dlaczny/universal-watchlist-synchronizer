@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from types import MappingProxyType
 
+import pytest
+
 from src.models.tv_destination import TvDecision, TvPlan
 from src.services.tv_destination_executor import TvDestinationExecutor
 from src.services.tv_state_store import TvRunLeaseUnavailable
@@ -11,11 +13,17 @@ from datetime import datetime, timezone
 
 
 class FakeStateStore:
-    def __init__(self, events: list[tuple[str, object]] | None = None) -> None:
+    def __init__(
+        self,
+        events: list[tuple[str, object]] | None = None,
+        *,
+        fail_completed_effect: bool = False,
+    ) -> None:
         self.actions: list[tuple[str, str]] = []
         self.ownership: list[tuple[str, int, str]] = []
         self.removed_ownership: list[tuple[str, int]] = []
         self.events = events
+        self.fail_completed_effect = fail_completed_effect
 
     def record_action(self, action_id: str, action: str, status: str) -> None:
         self.actions.append((action, status))
@@ -42,6 +50,8 @@ class FakeStateStore:
         ownership: tuple[str, int, str] | None = None,
         remove_ownership: tuple[str, int] | None = None,
     ) -> None:
+        if status == "completed" and self.fail_completed_effect:
+            raise RuntimeError("injected SQLite failure with private details")
         if ownership is not None:
             self.ownership.append(ownership)
         if remove_ownership is not None:
@@ -213,6 +223,32 @@ def test_adoption_mode_records_only_candidates_from_a_mixed_plan() -> None:
     ]
 
 
+def test_adoption_lease_loss_remains_lease_lost_without_state_effect() -> None:
+    state = FakeStateStore()
+
+    result = TvDestinationExecutor(
+        state,
+        FakeSonarr(),
+        FakePlex(),
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    ).execute(
+        plan_with(
+            decision("sonarr_adoption_candidate", tvdb_id=100, destination="sonarr")
+        ),
+        blockers=(),
+        apply=True,
+        adopt=True,
+        lease_guard=lambda: (_ for _ in ()).throw(TvRunLeaseUnavailable("lost")),
+    )
+
+    assert state.actions == []
+    assert state.ownership == []
+    assert result.statuses == ("blocked_lease_lost",)
+    assert result.errors == ("sonarr_adoption_candidate: lease_lost",)
+    assert result.uncertain_effect is False
+
+
 def test_executor_renews_before_remote_mutation_and_atomic_state_effect() -> None:
     events: list[tuple[str, object]] = []
     state = FakeStateStore(events)
@@ -249,7 +285,77 @@ def test_executor_renews_before_remote_mutation_and_atomic_state_effect() -> Non
     ]
 
 
-def test_executor_aborts_remaining_actions_when_exact_lease_renewal_fails() -> None:
+@pytest.mark.parametrize(
+    ("action", "expected_boundary_calls"),
+    [
+        ("plex_add", [("add", 101)]),
+        ("plex_remove", [("remove", 101)]),
+    ],
+)
+def test_post_effect_sqlite_failure_is_uncertain_and_stops_remaining_mutations(
+    action: str,
+    expected_boundary_calls: list[tuple[str, int]],
+) -> None:
+    state = FakeStateStore(fail_completed_effect=True)
+    plex = FakePlex()
+
+    result = TvDestinationExecutor(
+        state,
+        FakeSonarr(),
+        plex,
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    ).execute(
+        plan_with(
+            decision(action, tvdb_id=101),
+            decision(action, tvdb_id=102),
+        ),
+        blockers=(),
+        apply=True,
+        adopt=False,
+        lease_guard=lambda: object(),
+    )
+
+    assert plex.calls == expected_boundary_calls
+    assert state.actions == []
+    assert state.ownership == []
+    assert state.removed_ownership == []
+    assert result.statuses == ("uncertain_effect", "blocked_uncertain_effect")
+    assert result.errors == (f"{action}: uncertain_effect",)
+    assert result.uncertain_effect is True
+    assert result.recollection_required is True
+
+
+def test_sonarr_post_effect_sqlite_failure_is_uncertain_and_stops_next_mutation() -> None:
+    state = FakeStateStore(fail_completed_effect=True)
+    sonarr = FakeSonarr()
+
+    result = TvDestinationExecutor(
+        state,
+        sonarr,
+        FakePlex(),
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    ).execute(
+        plan_with(
+            decision("sonarr_add", tvdb_id=101, destination="sonarr"),
+            decision("sonarr_add", tvdb_id=102, destination="sonarr"),
+        ),
+        blockers=(),
+        apply=True,
+        adopt=False,
+        lease_guard=lambda: object(),
+    )
+
+    assert sonarr.calls == ["lookup", "add"]
+    assert state.actions == []
+    assert state.ownership == []
+    assert result.statuses == ("uncertain_effect", "blocked_uncertain_effect")
+    assert result.errors == ("sonarr_add: uncertain_effect",)
+    assert result.uncertain_effect is True
+
+
+def test_post_effect_lease_loss_is_uncertain_and_aborts_remaining_actions() -> None:
     state = FakeStateStore()
     plex = FakePlex()
     renewals = 0
@@ -281,11 +387,35 @@ def test_executor_aborts_remaining_actions_when_exact_lease_renewal_fails() -> N
     assert plex.calls == [("add", 101)]
     assert state.actions == []
     assert result.statuses == (
-        "blocked_lease_lost",
-        "blocked_lease_lost",
-        "blocked_lease_lost",
+        "uncertain_effect",
+        "blocked_uncertain_effect",
+        "blocked_uncertain_effect",
     )
+    assert result.errors == ("plex_add: uncertain_effect",)
+    assert result.uncertain_effect is True
+
+
+def test_pre_effect_lease_loss_blocks_without_calling_the_boundary() -> None:
+    plex = FakePlex()
+
+    result = TvDestinationExecutor(
+        FakeStateStore(),
+        FakeSonarr(),
+        plex,
+        sonarr_root_folder="/tv",
+        sonarr_quality_profile_id=1,
+    ).execute(
+        plan_with(decision("plex_add", tvdb_id=101)),
+        blockers=(),
+        apply=True,
+        adopt=False,
+        lease_guard=lambda: (_ for _ in ()).throw(TvRunLeaseUnavailable("lost")),
+    )
+
+    assert plex.calls == []
+    assert result.statuses == ("blocked_lease_lost",)
     assert result.errors == ("plex_add: lease_lost",)
+    assert result.uncertain_effect is False
 
 
 def test_executor_blocks_all_mutation_and_records_no_audit_when_policy_blocks() -> None:

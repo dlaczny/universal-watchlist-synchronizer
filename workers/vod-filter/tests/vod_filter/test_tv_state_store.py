@@ -156,3 +156,26 @@ def test_guarded_action_effect_is_atomic_and_rejects_a_lost_lease(tmp_path: Path
     # Expiry reclaim already closed the exact predecessor; cleanup is idempotent.
     assert first_store.mark_run_lease_lost(run_id, lease) is False
     assert first_store.get_runs() == ((run_id, "generation-1", "failed"),)
+
+
+def test_expired_reclaim_does_not_poison_completed_run_terminal_reason(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    database_path = tmp_path / "vod-filter.db"
+    first_store = TvStateStore(database_path, clock=clock)
+    second_store = TvStateStore(database_path, clock=clock)
+    lease = first_store.acquire_lease("worker-a", "token-a")
+    run_id = first_store.start_run("generation-complete", lease)
+    first_store.finish_run(run_id, "completed", lease)
+
+    clock.now += timedelta(minutes=21)
+    second_store.acquire_lease("worker-b", "token-b")
+
+    assert first_store.get_runs() == ((run_id, "generation-complete", "completed"),)
+    with first_store.connection() as connection:
+        terminal_reason = connection.execute(
+            "SELECT terminal_reason FROM tv_sync_run_claims WHERE run_id = ?",
+            (run_id,),
+        ).fetchone()["terminal_reason"]
+    assert terminal_reason is None

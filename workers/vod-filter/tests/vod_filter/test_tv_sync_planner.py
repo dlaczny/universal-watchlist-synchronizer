@@ -665,3 +665,72 @@ def test_unidentified_library_row_blocks_exact_live_row_removal() -> None:
         "preserve",
         "plex_desired_identity_unresolved",
     )
+
+
+def test_planner_emits_complete_truth_table_and_opaque_supervision_evidence() -> None:
+    exact_identity = VerifiedTvIdentity(100, 303, "tt1234567")
+    exact_live = PlexTvShow("watchlist-100", exact_identity)
+    opaque_live = PlexTvShow("opaque-live", None, identity_status="missing")
+    library_only = LibraryShow(
+        "library-812",
+        VerifiedTvIdentity(812, 1812, "tt0001812"),
+        "Private Library Title",
+    )
+    source_show = show(
+        seasons=(season(1, "available"),),
+        scrob_watchlist=True,
+        scrob_next_up=False,
+        any_regular_season_availability="available",
+    )
+
+    plan = build_tv_plan(
+        collected(
+            source_show,
+            plex_watchlist=(exact_live, opaque_live),
+            plex_library=frozenset({library_only}),
+        )
+    )
+
+    sonarr = next(item for item in plan.decisions_for("sonarr") if item.tvdb_id == 100)
+    assert (sonarr.action, sonarr.reason) == (
+        "skip",
+        "selected_season_available_no_sonarr_mutation",
+    )
+    exact = next(
+        item
+        for item in plan.decisions_for("plex_watchlist")
+        if item.tvdb_id == 100
+    )
+    assert (
+        exact.identity_outcome,
+        exact.plex_library_present,
+        exact.scrob_watchlist,
+        exact.scrob_next_up,
+        exact.plex_watchlist_present,
+        exact.any_regular_season_availability,
+        exact.selected_season_number,
+        exact.selected_season_availability,
+    ) == ("verified", False, True, False, True, "available", 1, "available")
+
+    library = next(
+        item
+        for item in plan.decisions_for("plex_watchlist")
+        if item.tvdb_id == 812
+    )
+    assert (
+        library.identity_outcome,
+        library.plex_library_present,
+        library.scrob_watchlist,
+        library.scrob_next_up,
+        library.plex_watchlist_present,
+        library.any_regular_season_availability,
+        library.selected_season_availability,
+    ) == ("verified", True, False, False, False, "not_applicable", "not_selected")
+
+    opaque = next(item for item in plan.decisions if item.tvdb_id is None)
+    assert (
+        opaque.action,
+        opaque.identity_outcome,
+        opaque.plex_watchlist_present,
+        opaque.plex_library_present,
+    ) == ("preserve", "missing", False, False)

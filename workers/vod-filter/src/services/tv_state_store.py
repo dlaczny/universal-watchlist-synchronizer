@@ -266,15 +266,17 @@ class TvStateStore:
                 if updated.rowcount != 1:
                     raise TvRunLeaseUnavailable("TV run lease is unavailable")
                 connection.execute(
+                    "UPDATE tv_sync_run_claims SET terminal_reason = 'lease_lost' "
+                    "WHERE owner = ? AND token = ? AND terminal_reason IS NULL AND EXISTS "
+                    "(SELECT 1 FROM tv_sync_runs WHERE "
+                    "tv_sync_runs.id = tv_sync_run_claims.run_id AND status = 'running')",
+                    (current["owner"], current["token"]),
+                )
+                connection.execute(
                     "UPDATE tv_sync_runs SET status = 'failed', "
                     "finished_at = CURRENT_TIMESTAMP WHERE status = 'running' AND EXISTS "
                     "(SELECT 1 FROM tv_sync_run_claims WHERE "
                     "tv_sync_run_claims.run_id = tv_sync_runs.id AND owner = ? AND token = ?)",
-                    (current["owner"], current["token"]),
-                )
-                connection.execute(
-                    "UPDATE tv_sync_run_claims SET terminal_reason = 'lease_lost' "
-                    "WHERE owner = ? AND token = ? AND terminal_reason IS NULL",
                     (current["owner"], current["token"]),
                 )
         return TvRunLease(owner, token, expires_at)
