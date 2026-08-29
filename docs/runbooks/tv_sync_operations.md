@@ -8,8 +8,8 @@ tags:
   - sonarr
   - plex
   - operations
-timestamp: 2026-08-15T00:00:00Z
-version: 1.10.0
+timestamp: 2026-08-29T00:00:00Z
+version: 1.11.0
 ---
 
 # Safety Boundary
@@ -206,6 +206,126 @@ Stateful local shell tests prove command ordering and failure cleanup without a
 Docker daemon. They are not an exact-image integration result. Task 12 must run
 one successful backup plus isolated restore smoke on the deployment host with
 the approved immutable Scrob image before production cutover.
+
+# Migrate Retained Schema-V2 TV State Into Scrob
+
+This is a one-time, report-first cutover operation. It does not authorize a
+deployment, a Trakt call, a destination apply, or deletion of any retained
+schema-v2 generation. Run it only after the pinned Scrob service and its
+backup/restore smoke have passed. Keep the production rollback hold, deploy
+timer, backend TV scheduling, and worker apply inactive throughout migration.
+
+Prepare an exact current schema-v2 export from the checksum-verified retained
+Mongo dump through the approved offline extraction path. Do not use a normal
+public schema-v3 endpoint as the migration source. The export, environment
+files, archive, and evidence must be regular non-symlink files owned by the
+effective operator or root, have one hard link, and use exact mode `0600`.
+Use a mode-`0700` directory on a local filesystem. Never put a password, API
+key, HMAC key, URI, title, or raw export in a command argument, terminal
+transcript, ticket, or report.
+
+The protected directory and every ancestor are an operator trust boundary:
+root or the effective operator must own them, and no other user may write,
+rename, or replace them. Confirm the mount is local before running the tools.
+The scripts validate the immediate directory and protected files, including
+mode, ownership, links, and post-open identity, but portable Python cannot
+prove the ancestor ACLs or local-mount property. Do not run from `/tmp`, a
+shared home, a network mount, or any directory whose ancestors fail this
+precondition.
+
+Build the deterministic identity-only archive and redacted build report:
+
+```bash
+umask 077
+install -d -m 0700 /opt/watchlist-prod/migrations/scrob-tv
+chmod 0600 /opt/watchlist-prod/migrations/scrob-tv/retained-tv-v2.json
+python3 scripts/build-scrob-migration.py \
+  --input /opt/watchlist-prod/migrations/scrob-tv/retained-tv-v2.json \
+  --archive /opt/watchlist-prod/migrations/scrob-tv/scrob-tv-migration.zip \
+  --report /opt/watchlist-prod/migrations/scrob-tv/build-report.json
+```
+
+The builder accepts only the exact protected schema-v2 worker contract. It
+emits identity-only `user-profile.json`, `lists-watchlist.json`, and numbered
+`watched-history-N.json` members. Active watchlist shows use only positive TMDB
+identity. Completed regular episodes retain a canonical known UTC timestamp or
+explicit `null`; specials and malformed, missing, or uncertain identities are
+counted under stable redacted reasons. Duplicate episodes collapse
+deterministically to the latest known timestamp. Rebuilding the same input
+must produce byte-identical ZIP content.
+
+Create `/opt/watchlist-prod/migrations/scrob-tv/scrob-migration.env` without
+echoing its values. It has this exact allowlist and no other keys:
+
+```text
+SCROB_BASE_URL=...
+SCROB_USERNAME=...
+SCROB_PASSWORD=...
+SCROB_API_KEY=...
+SCROB_ALLOW_PRIVATE_HTTP=false
+```
+
+Keep `SCROB_ALLOW_PRIVATE_HTTP=false` for HTTPS. Plain HTTP is accepted only
+with an explicit `true` and a literal loopback or private-LAN IP; public HTTP,
+hostnames over HTTP, user-info, paths, query strings, and fragments fail
+closed. Private-LAN means RFC1918 IPv4 or ULA IPv6; link-local, unspecified,
+reserved, and multicast addresses are rejected. The migration client ignores
+ambient proxies and cookies, does not follow redirects, uses the default TLS
+verifier, and bounds socket connection/read time, response, JSON, pagination,
+archive, and import-poll work. Operating-system DNS resolution for an HTTPS
+hostname is outside the Python socket deadline; use a host resolver with its
+own bounded policy, or a certificate-valid literal address, when that latency
+must be strictly bounded.
+
+Apply once, then repeat once to prove idempotency:
+
+```bash
+chmod 0600 /opt/watchlist-prod/migrations/scrob-tv/scrob-migration.env
+python3 scripts/apply-scrob-migration.py \
+  --archive /opt/watchlist-prod/migrations/scrob-tv/scrob-tv-migration.zip \
+  --env-file /opt/watchlist-prod/migrations/scrob-tv/scrob-migration.env \
+  --evidence /opt/watchlist-prod/migrations/scrob-tv/scrob-evidence.json
+```
+
+The apply step logs in through `POST /auth/login`, finds or creates exactly one
+owned private list named `TV Watchlist`, and reads its exact membership before
+mutation. It imports history with `watched=true` and `lists=false`, waits for
+the matching manual import job to complete with exact integer zero error
+counts, then adds missing series to that dedicated list through
+`POST /lists/{id}/items`. The built-in Scrob `__watchlist__` import target is
+intentionally not used. Existing membership/history must be an exact subset of
+the migration source before import; additional rows, duplicates, or timestamp
+conflicts stop the operation. Final membership and history must equal the
+source exactly. Next Up is collected as read-only evidence and is never
+written. A repeat may submit the same watched archive, relying on the pinned
+Scrob `1.52.1` exact `(media_id, watched_at)` deduplication contract, but it
+must not create another list, list item, or history row. The bearer token is
+kept only in mutable memory and overwritten on every exit path.
+
+Create a separate protected HMAC environment file without printing the key:
+
+```bash
+umask 077
+openssl rand -hex 32 \
+  | sed 's/^/SCROB_MIGRATION_HMAC_KEY=/' \
+  > /opt/watchlist-prod/migrations/scrob-tv/reconcile.env
+chmod 0600 /opt/watchlist-prod/migrations/scrob-tv/reconcile.env
+python3 scripts/reconcile-scrob-migration.py \
+  --archive /opt/watchlist-prod/migrations/scrob-tv/scrob-tv-migration.zip \
+  --evidence /opt/watchlist-prod/migrations/scrob-tv/scrob-evidence.json \
+  --hmac-env-file /opt/watchlist-prod/migrations/scrob-tv/reconcile.env \
+  --report /opt/watchlist-prod/migrations/scrob-tv/reconcile-report.json
+```
+
+The reconciliation report contains only counts, stable reason codes, and
+HMAC-SHA256 digests. Matching expected/actual membership digests and matching
+expected/actual completed-episode digests, with zero missing, additional,
+duplicate, and conflicting rows, are mandatory. Exit `2`, `status=mismatch`,
+any mismatch reason, a failed/unknown import, an unsafe input/output, or a
+nonzero/ill-typed error counter blocks cutover. Preserve the protected source,
+archive, build report, evidence, reconciliation report, HMAC environment, and
+verified Mongo/Scrob backups until the rollback window closes. Do not paste
+their contents into operational notes.
 
 # Inspect The Backend Generation After Scrob Cutover
 
