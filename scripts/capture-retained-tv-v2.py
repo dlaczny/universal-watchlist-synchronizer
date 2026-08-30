@@ -374,6 +374,7 @@ def _assert_safe_output(path: Path) -> None:
         not stat.S_ISREG(metadata.st_mode)
         or stat.S_ISLNK(metadata.st_mode)
         or metadata.st_nlink != 1
+        or not _is_private_mode(metadata.st_mode)
         or not _metadata_owned(metadata)
     ):
         raise MigrationError("output_target_unsafe")

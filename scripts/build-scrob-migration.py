@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -200,10 +201,18 @@ def _reject_duplicate_object(pairs: list[tuple[str, object]]) -> dict[str, objec
     return result
 
 
+def _reject_nonfinite(_: str) -> object:
+    raise MigrationError("input_json_malformed")
+
+
 def _parse_input(path: Path) -> dict[str, object]:
     raw = _read_private_file(path, prefix="input", maximum_bytes=MAX_INPUT_BYTES)
     try:
-        value = json.loads(raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_object)
+        value = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_object,
+            parse_constant=_reject_nonfinite,
+        )
     except MigrationError:
         raise
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -513,6 +522,7 @@ def _assert_safe_output(path: Path) -> None:
         not stat.S_ISREG(metadata.st_mode)
         or stat.S_ISLNK(metadata.st_mode)
         or metadata.st_nlink != 1
+        or not _is_private_mode(metadata.st_mode)
         or (hasattr(os, "geteuid") and metadata.st_uid not in {0, os.geteuid()})
     ):
         raise MigrationError("output_target_unsafe")
@@ -575,11 +585,12 @@ def build_migration(input_path: Path | str, archive_path: Path | str, report_pat
     value = _parse_input(source)
     membership, history, result = _extract(value)
     archive_payload = _build_zip(membership, history)
+    result = {**result, "archiveSha256": hashlib.sha256(archive_payload).hexdigest()}
     report_payload = _json_bytes(result)
     _assert_safe_output(archive)
     _assert_safe_output(report)
-    _atomic_write(report, report_payload)
     _atomic_write(archive, archive_payload)
+    _atomic_write(report, report_payload)
     return result
 
 

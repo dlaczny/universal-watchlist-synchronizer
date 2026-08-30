@@ -159,8 +159,14 @@ WATCHLIST_ALLOW_PRIVATE_HTTP=true"""
     checksum = migration.index("sha256sum -c", capture)
     builder = migration.index("python3 scripts/build-scrob-migration.py", checksum)
     apply = migration.index("python3 scripts/apply-scrob-migration.py", builder)
+    build_report_binding = migration.index(
+        "--build-report /opt/watchlist-prod/migrations/scrob-tv/build-report.json",
+        apply,
+    )
     reconcile = migration.index("python3 scripts/reconcile-scrob-migration.py", apply)
-    assert capture < checksum < builder < apply < reconcile
+    assert capture < checksum < builder < apply < build_report_binding < reconcile
+    assert "The report contains the exact archive SHA-256" in normalized_migration
+    assert "fails closed before login unless that digest matches" in normalized_migration
     assert (
         "proceed to the v3 deployment only after the builder/apply/reconcile sequence below succeeds"
         in normalized_migration

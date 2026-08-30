@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import http.client
 import ipaddress
 import json
@@ -23,6 +25,7 @@ from urllib.parse import urlencode, urlsplit
 
 PRIVATE_MODE = 0o600
 MAX_ENV_BYTES = 64 * 1024
+MAX_BUILD_REPORT_BYTES = 1024 * 1024
 MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
 MAX_ZIP_ENTRY_BYTES = 100 * 1024 * 1024
 MAX_ZIP_TOTAL_BYTES = 500 * 1024 * 1024
@@ -32,6 +35,7 @@ MAX_JSON_ITEMS = 1_000_000
 MAX_HISTORY_PAGES = 5_000
 MAX_MEMBERSHIP_ITEMS = 100_000
 MAX_HISTORY_ITEMS = 500_000
+MAX_HISTORY_ARCHIVE_MEMBERS = 500
 MAX_NEXT_UP_ITEMS = 10_000
 HISTORY_PAGE_SIZE = 100
 MAX_IMPORT_POLLS = 120
@@ -89,6 +93,10 @@ class TokenSecret:
 
 def _is_int(value: object) -> bool:
     return type(value) is int
+
+
+def _reject_nonfinite(_: str) -> object:
+    raise ValueError("nonfinite")
 
 
 def _is_private_mode(mode: int) -> bool:
@@ -346,10 +354,14 @@ def _request_json(
     if media_type != "application/json":
         raise MigrationError("http_response_malformed")
     try:
-        value = json.loads(response.body.decode("utf-8"), object_pairs_hook=_unique_object)
+        value = json.loads(
+            response.body.decode("utf-8"),
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_nonfinite,
+        )
     except MigrationError:
         raise
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
         raise MigrationError("http_response_malformed") from None
     _walk_json(value)
     accepted = expected_statuses or {200}
@@ -386,12 +398,25 @@ def _read_expected_archive(path: Path) -> tuple[set[int], dict[tuple[int, int, i
     names = [info.filename for info in infos]
     if len(names) != len(set(names)) or "user-profile.json" not in names or "lists-watchlist.json" not in names:
         raise MigrationError("archive_invalid")
-    history_names = sorted(
-        [name for name in names if name.startswith("watched-history-") and name.endswith(".json")],
-        key=lambda item: int(item.removeprefix("watched-history-").removesuffix(".json"))
-        if item.removeprefix("watched-history-").removesuffix(".json").isdigit()
-        else -1,
-    )
+    history_names: list[str] = []
+    indexed_history: list[tuple[int, str]] = []
+    for name in names:
+        if not (name.startswith("watched-history-") and name.endswith(".json")):
+            continue
+        suffix = name[len("watched-history-"):-len(".json")]
+        if (
+            not suffix
+            or len(suffix) > 6
+            or not suffix.isascii()
+            or not suffix.isdecimal()
+            or suffix.startswith("0")
+        ):
+            raise MigrationError("archive_invalid")
+        index = int(suffix)
+        if index > MAX_HISTORY_ARCHIVE_MEMBERS:
+            raise MigrationError("archive_invalid")
+        indexed_history.append((index, name))
+    history_names = [name for _, name in sorted(indexed_history)]
     expected_history_names = [f"watched-history-{index}.json" for index in range(1, len(history_names) + 1)]
     if history_names != expected_history_names or set(names) != {"user-profile.json", "lists-watchlist.json", *history_names}:
         raise MigrationError("archive_invalid")
@@ -410,7 +435,11 @@ def _read_expected_archive(path: Path) -> tuple[set[int], dict[tuple[int, int, i
         if len(value_bytes) > MAX_ZIP_ENTRY_BYTES or total > MAX_ZIP_TOTAL_BYTES:
             raise MigrationError("archive_invalid")
         try:
-            value = json.loads(value_bytes.decode("utf-8"), object_pairs_hook=_unique_object)
+            value = json.loads(
+                value_bytes.decode("utf-8"),
+                object_pairs_hook=_unique_object,
+                parse_constant=_reject_nonfinite,
+            )
             _walk_json(value)
             return value
         except Exception:
@@ -470,6 +499,43 @@ def _read_expected_archive(path: Path) -> tuple[set[int], dict[tuple[int, int, i
             if len(expected_history) > MAX_HISTORY_ITEMS:
                 raise MigrationError("archive_invalid")
     return membership, expected_history, content
+
+
+def _read_build_report(path: Path, archive: bytes) -> None:
+    raw = _read_private_file(path, prefix="build_report", maximum_bytes=MAX_BUILD_REPORT_BYTES)
+    try:
+        value = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_nonfinite,
+        )
+        _walk_json(value)
+    except Exception:
+        raise MigrationError("build_report_invalid") from None
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"contractVersion", "status", "counts", "reasonCounts", "archiveSha256"}
+        or value.get("contractVersion") != "scrob-migration-build-v1"
+        or value.get("status") != "built"
+        or not isinstance(value.get("counts"), dict)
+        or not isinstance(value.get("reasonCounts"), dict)
+        or set(value["counts"])
+        != {"showsInput", "episodesInput", "membershipAccepted", "historyAccepted", "skipped"}
+        or not all(_is_int(item) and item >= 0 for item in value["counts"].values())
+        or not all(
+            isinstance(key, str) and key and _is_int(item) and item >= 0
+            for key, item in value["reasonCounts"].items()
+        )
+    ):
+        raise MigrationError("build_report_invalid")
+    digest = value.get("archiveSha256")
+    if (
+        not isinstance(digest, str)
+        or len(digest) != 64
+        or any(character not in "0123456789abcdef" for character in digest)
+        or not hmac.compare_digest(digest, hashlib.sha256(archive).hexdigest())
+    ):
+        raise MigrationError("build_report_mismatch")
 
 
 def _bearer_headers(token: TokenSecret) -> dict[str, str]:
@@ -802,6 +868,7 @@ def _assert_safe_output(path: Path) -> None:
         not stat.S_ISREG(metadata.st_mode)
         or stat.S_ISLNK(metadata.st_mode)
         or metadata.st_nlink != 1
+        or not _is_private_mode(metadata.st_mode)
         or (hasattr(os, "geteuid") and metadata.st_uid not in {0, os.geteuid()})
     ):
         raise MigrationError("output_target_unsafe")
@@ -859,16 +926,23 @@ def apply_migration(
     environment_path: Path | str,
     evidence_path: Path | str,
     *,
+    build_report_path: Path | str | None = None,
     transport: object | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> dict[str, object]:
     archive_file = Path(archive_path)
     environment_file = Path(environment_path)
     evidence_file = Path(evidence_path)
-    if _same_target(evidence_file, archive_file) or _same_target(evidence_file, environment_file):
+    build_report_file = Path(build_report_path) if build_report_path is not None else archive_file.with_name("build-report.json")
+    if (
+        _same_target(evidence_file, archive_file)
+        or _same_target(evidence_file, environment_file)
+        or _same_target(evidence_file, build_report_file)
+    ):
         raise MigrationError("output_target_unsafe")
     _assert_safe_output(evidence_file)
     expected_membership, expected_history, archive = _read_expected_archive(archive_file)
+    _read_build_report(build_report_file, archive)
     config = _read_env(environment_file)
     base_url = _validate_base_url(
         config["SCROB_BASE_URL"],
@@ -934,6 +1008,7 @@ def apply_migration(
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Apply a protected Scrob TV migration archive.")
     parser.add_argument("--archive", required=True, type=Path)
+    parser.add_argument("--build-report", required=True, type=Path)
     parser.add_argument("--env-file", required=True, type=Path)
     parser.add_argument("--evidence", required=True, type=Path)
     return parser
@@ -942,7 +1017,12 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        result = apply_migration(args.archive, args.env_file, args.evidence)
+        result = apply_migration(
+            args.archive,
+            args.env_file,
+            args.evidence,
+            build_report_path=args.build_report,
+        )
     except MigrationError as error:
         print(f"error={error}", file=sys.stderr)
         return 1

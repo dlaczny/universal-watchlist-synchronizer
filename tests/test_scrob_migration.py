@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import io
 import json
 import os
@@ -262,6 +263,23 @@ def test_capture_retained_v2_requires_protected_env_and_safe_output(tmp_path: Pa
     assert output.read_text(encoding="utf-8") == "preserve"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX output mode contract")
+@pytest.mark.parametrize("mode", [0o640, 0o644])
+def test_capture_rejects_preexisting_nonprivate_output_before_http(tmp_path: Path, mode: int) -> None:
+    capture = load_script("capture-retained-tv-v2.py")
+    env_file = write_capture_env(tmp_path / "capture.env")
+    output = tmp_path / "retained-v2.json"
+    output.write_text("preserve", encoding="utf-8")
+    output.chmod(mode)
+    transport = CaptureTransport(capture, schema_v2([]))
+
+    with pytest.raises(capture.MigrationError, match="^output_target_unsafe$"):
+        capture.capture_retained_v2(env_file, output, transport=transport)
+
+    assert transport.requests == []
+    assert output.read_text(encoding="utf-8") == "preserve"
+
+
 def test_capture_retained_v2_rejects_symlink_environment(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -328,6 +346,31 @@ def read_zip(path: Path) -> tuple[list[str], dict[str, object]]:
             for name in names
         }
     return names, values
+
+
+def rename_zip_member(path: Path, old_name: str, new_name: str) -> None:
+    with zipfile.ZipFile(path) as source:
+        entries = [(new_name if info.filename == old_name else info.filename, source.read(info)) for info in source.infolist()]
+    replacement = path.with_suffix(".replacement.zip")
+    with zipfile.ZipFile(replacement, "w") as target:
+        for name, payload in entries:
+            target.writestr(name, payload)
+    os.replace(replacement, path)
+    protect(path)
+
+
+def replace_zip_member(path: Path, target_name: str, replacement_payload: bytes) -> None:
+    with zipfile.ZipFile(path) as source:
+        entries = [
+            (info.filename, replacement_payload if info.filename == target_name else source.read(info))
+            for info in source.infolist()
+        ]
+    replacement = path.with_suffix(".replacement.zip")
+    with zipfile.ZipFile(replacement, "w") as target:
+        for name, payload in entries:
+            target.writestr(name, payload)
+    os.replace(replacement, path)
+    protect(path)
 
 
 def build_archive(tmp_path: Path, payload: dict | None = None) -> tuple[ModuleType, Path, Path]:
@@ -401,6 +444,62 @@ def test_builds_scrob_accepted_identity_only_archive_deterministically(tmp_path:
         assert stat.S_IMODE(info.external_attr >> 16) == PRIVATE_MODE
     assert stat.S_IMODE(archive_a.stat().st_mode) == OBSERVED_PRIVATE_MODE
     assert stat.S_IMODE(report_a.stat().st_mode) == OBSERVED_PRIVATE_MODE
+    report_value = json.loads(report_a.read_text(encoding="utf-8"))
+    assert report_value["archiveSha256"] == hashlib.sha256(archive_a.read_bytes()).hexdigest()
+    assert report_a.read_bytes() == report_b.read_bytes()
+
+
+def test_build_publishes_archive_before_digest_bound_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    builder = load_script("build-scrob-migration.py")
+    source = write_json(tmp_path / "source.json", schema_v2([show(101)]))
+    archive = tmp_path / "migration.zip"
+    report = tmp_path / "build-report.json"
+    archive.write_bytes(b"old-archive")
+    report.write_bytes(b"old-report")
+    protect(archive)
+    protect(report)
+    original_write = builder._atomic_write
+
+    monkeypatch.setattr(
+        builder,
+        "_atomic_write",
+        lambda path, payload: (_ for _ in ()).throw(builder.MigrationError("output_publish_failed"))
+        if Path(path) == archive
+        else original_write(path, payload),
+    )
+    with pytest.raises(builder.MigrationError, match="^output_publish_failed$"):
+        builder.build_migration(source, archive, report)
+    assert archive.read_bytes() == b"old-archive"
+    assert report.read_bytes() == b"old-report"
+
+    monkeypatch.setattr(
+        builder,
+        "_atomic_write",
+        lambda path, payload: (_ for _ in ()).throw(builder.MigrationError("output_publish_failed"))
+        if Path(path) == report
+        else original_write(path, payload),
+    )
+    with pytest.raises(builder.MigrationError, match="^output_publish_failed$"):
+        builder.build_migration(source, archive, report)
+    assert archive.read_bytes() != b"old-archive"
+    assert report.read_bytes() == b"old-report"
+
+
+def test_apply_rejects_equal_count_archive_with_stale_build_report_before_http(tmp_path: Path) -> None:
+    apply_module = load_script("apply-scrob-migration.py")
+    _, archive, report = build_archive(tmp_path, schema_v2([show(101)]))
+    stale_report = report.read_bytes()
+    source = write_json(tmp_path / "replacement-source.json", schema_v2([show(202)]))
+    load_script("build-scrob-migration.py").build_migration(source, archive, report)
+    report.write_bytes(stale_report)
+    protect(report)
+    env_file = write_apply_env(tmp_path / "scrob.env")
+    transport = StatefulScrobTransport(apply_module, {202}, {})
+
+    with pytest.raises(apply_module.MigrationError, match="^build_report_mismatch$"):
+        apply_module.apply_migration(archive, env_file, tmp_path / "evidence.json", transport=transport)
+
+    assert transport.requests == []
 
 
 def test_build_collapses_duplicates_with_latest_known_timestamp(tmp_path: Path) -> None:
@@ -493,6 +592,54 @@ def test_apply_enforces_archive_json_complexity_before_http(tmp_path: Path, monk
     assert transport.requests == []
 
 
+@pytest.mark.parametrize("suffix", ["01", "0", "1" * 10000], ids=["leading-zero", "zero", "huge"])
+def test_apply_rejects_noncanonical_or_unbounded_history_member_before_http(tmp_path: Path, suffix: str) -> None:
+    apply_module, archive, env_file, transport = apply_fixture(tmp_path)
+    rename_zip_member(archive, "watched-history-1.json", f"watched-history-{suffix}.json")
+
+    with pytest.raises(apply_module.MigrationError, match="^archive_invalid$"):
+        apply_module.apply_migration(
+            archive,
+            env_file,
+            tmp_path / "evidence.json",
+            transport=transport,
+            sleep_fn=lambda _: None,
+        )
+
+    assert transport.requests == []
+
+
+def test_apply_rejects_nonfinite_archive_and_http_json_before_mutation(tmp_path: Path) -> None:
+    apply_module, archive, env_file, transport = apply_fixture(tmp_path)
+    replace_zip_member(archive, "lists-watchlist.json", b"[NaN]")
+    with pytest.raises(apply_module.MigrationError, match="^archive_invalid$"):
+        apply_module.apply_migration(archive, env_file, tmp_path / "evidence.json", transport=transport)
+    assert transport.requests == []
+
+    report_case = tmp_path / "report-case"
+    report_case.mkdir(mode=0o700)
+    _, archive, report = build_archive(report_case)
+    report.write_text(
+        '{"contractVersion":"scrob-migration-build-v1","status":"built",'
+        '"counts":NaN,"reasonCounts":{},"archiveSha256":"' + hashlib.sha256(archive.read_bytes()).hexdigest() + '"}',
+        encoding="utf-8",
+    )
+    protect(report)
+    with pytest.raises(apply_module.MigrationError, match="^build_report_invalid$"):
+        apply_module.apply_migration(archive, env_file, tmp_path / "report-evidence.json", transport=transport)
+    assert transport.requests == []
+
+    fresh = tmp_path / "fresh"
+    fresh.mkdir(mode=0o700)
+    _, archive, _ = build_archive(fresh)
+    env_file = write_apply_env(tmp_path / "fresh.env")
+    transport = StatefulScrobTransport(apply_module, {101}, {})
+    transport.mode = "nonfinite"
+    with pytest.raises(apply_module.MigrationError, match="^http_response_malformed$"):
+        apply_module.apply_migration(archive, env_file, tmp_path / "fresh-evidence.json", transport=transport)
+    assert len(transport.requests) == 1
+
+
 def test_build_skips_special_missing_malformed_unwatched_and_uncertain_rows(tmp_path: Path) -> None:
     malformed = episode(1, 4, watched=True, watched_at="2026-01-01T00:00:00Z")
     malformed["episodeNumber"] = 0
@@ -574,6 +721,34 @@ def test_build_rejects_unprotected_input_and_unsafe_output_targets(tmp_path: Pat
         builder.build_migration(source, hardlink, tmp_path / "report.json")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX output mode contract")
+@pytest.mark.parametrize("target_name", ["migration.zip", "build-report.json"])
+def test_build_rejects_preexisting_nonprivate_output_mode(tmp_path: Path, target_name: str) -> None:
+    builder = load_script("build-scrob-migration.py")
+    source = write_json(tmp_path / "source.json", schema_v2([]))
+    archive = tmp_path / "migration.zip"
+    report = tmp_path / "build-report.json"
+    target = tmp_path / target_name
+    target.write_bytes(b"preserve")
+    target.chmod(0o640 if target_name.endswith(".zip") else 0o644)
+
+    with pytest.raises(builder.MigrationError, match="^output_target_unsafe$"):
+        builder.build_migration(source, archive, report)
+
+    assert target.read_bytes() == b"preserve"
+
+
+def test_build_rejects_nonfinite_input_json(tmp_path: Path) -> None:
+    builder = load_script("build-scrob-migration.py")
+    raw = json.dumps(schema_v2([])).replace('"mutationCapable": false', '"mutationCapable": NaN')
+    source = tmp_path / "source.json"
+    source.write_text(raw, encoding="utf-8")
+    protect(source)
+
+    with pytest.raises(builder.MigrationError, match="^input_json_malformed$"):
+        builder.build_migration(source, tmp_path / "migration.zip", tmp_path / "build-report.json")
+
+
 def test_build_rejects_any_output_collision_with_protected_input(tmp_path: Path) -> None:
     builder = load_script("build-scrob-migration.py")
     source = write_json(tmp_path / "retained-v2.json", schema_v2([show(101)]))
@@ -637,6 +812,8 @@ class StatefulScrobTransport:
             return self.module.HttpResponse(200, "application/json", b" " * (self.module.MAX_RESPONSE_BYTES + 1))
         if self.mode == "malformed":
             return self.module.HttpResponse(200, "application/json", b"{not-json")
+        if self.mode == "nonfinite":
+            return self.module.HttpResponse(200, "application/json", b'{"value":Infinity}')
         if method == "POST" and path == "/auth/login":
             assert parse_qs((body or b"").decode()) == {"username": ["operator"], "password": ["PRIVATE_PASSWORD"]}
             return self.response(
@@ -770,18 +947,16 @@ class StatefulScrobTransport:
 
 
 def write_apply_env(path: Path, *, extra: str = "") -> Path:
-    return protect(
-        path.write_text(
-            "SCROB_BASE_URL=https://scrob.invalid\n"
-            "SCROB_USERNAME=operator\n"
-            "SCROB_PASSWORD=PRIVATE_PASSWORD\n"
-            "SCROB_API_KEY=PRIVATE_API_KEY\n"
-            "SCROB_ALLOW_PRIVATE_HTTP=false\n"
-            + extra,
-            encoding="utf-8",
-        )
-        or path
+    path.write_text(
+        "SCROB_BASE_URL=https://scrob.invalid\n"
+        "SCROB_USERNAME=operator\n"
+        "SCROB_PASSWORD=PRIVATE_PASSWORD\n"
+        "SCROB_API_KEY=PRIVATE_API_KEY\n"
+        "SCROB_ALLOW_PRIVATE_HTTP=false\n"
+        + extra,
+        encoding="utf-8",
     )
+    return protect(path)
 
 
 def apply_fixture(tmp_path: Path):
@@ -1164,6 +1339,21 @@ def test_apply_rejects_unsafe_evidence_target_before_http(tmp_path: Path) -> Non
     assert evidence.read_text(encoding="utf-8") == "preserve"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX output mode contract")
+@pytest.mark.parametrize("mode", [0o640, 0o644])
+def test_apply_rejects_preexisting_nonprivate_evidence_before_http(tmp_path: Path, mode: int) -> None:
+    apply_module, archive, env_file, transport = apply_fixture(tmp_path)
+    evidence = tmp_path / "evidence.json"
+    evidence.write_text("preserve", encoding="utf-8")
+    evidence.chmod(mode)
+
+    with pytest.raises(apply_module.MigrationError, match="^output_target_unsafe$"):
+        apply_module.apply_migration(archive, env_file, evidence, transport=transport)
+
+    assert transport.requests == []
+    assert evidence.read_text(encoding="utf-8") == "preserve"
+
+
 def write_hmac_env(path: Path, value: str = "0123456789abcdef0123456789abcdef") -> Path:
     path.write_text(f"SCROB_MIGRATION_HMAC_KEY={value}\n", encoding="utf-8")
     return protect(path)
@@ -1225,6 +1415,43 @@ def test_reconcile_emits_only_hmac_digests_and_counts(tmp_path: Path) -> None:
     assert all(len(value) == 64 for value in report["digests"].values())
     assert report["digests"]["membershipExpected"] == report["digests"]["membershipActual"]
     assert report["digests"]["historyExpected"] == report["digests"]["historyActual"]
+
+
+@pytest.mark.parametrize("suffix", ["01", "0", "1" * 10000], ids=["leading-zero", "zero", "huge"])
+def test_reconcile_rejects_noncanonical_or_unbounded_history_member_before_hmac(tmp_path: Path, suffix: str) -> None:
+    reconcile = load_script("reconcile-scrob-migration.py")
+    _, archive, _ = build_archive(tmp_path)
+    rename_zip_member(archive, "watched-history-1.json", f"watched-history-{suffix}.json")
+    baseline = tmp_path / "baseline"
+    baseline.mkdir(mode=0o700)
+    evidence = evidence_from_archive(build_archive(baseline)[1], tmp_path / "evidence.json")
+    key_env = write_hmac_env(tmp_path / "hmac.env")
+
+    with pytest.raises(reconcile.MigrationError, match="^archive_invalid$"):
+        reconcile.reconcile_migration(archive, evidence, key_env, tmp_path / "report.json")
+
+
+def test_reconcile_rejects_nonfinite_archive_and_evidence_json(tmp_path: Path) -> None:
+    reconcile = load_script("reconcile-scrob-migration.py")
+    _, archive, _ = build_archive(tmp_path)
+    evidence = evidence_from_archive(archive, tmp_path / "evidence.json")
+    key_env = write_hmac_env(tmp_path / "hmac.env")
+    replace_zip_member(archive, "lists-watchlist.json", b"[Infinity]")
+    with pytest.raises(reconcile.MigrationError, match="^archive_invalid$"):
+        reconcile.reconcile_migration(archive, evidence, key_env, tmp_path / "report.json")
+
+    fresh = tmp_path / "fresh-reconcile"
+    fresh.mkdir(mode=0o700)
+    _, archive, _ = build_archive(fresh)
+    evidence = tmp_path / "nonfinite-evidence.json"
+    evidence.write_text(
+        '{"contractVersion":"scrob-migration-evidence-v1","listId":NaN,'
+        '"membership":[],"history":[],"nextUp":[],"counts":{"membership":0,"history":0,"nextUp":0}}',
+        encoding="utf-8",
+    )
+    protect(evidence)
+    with pytest.raises(reconcile.MigrationError, match="^evidence_invalid$"):
+        reconcile.reconcile_migration(archive, evidence, key_env, tmp_path / "report.json")
 
 
 @pytest.mark.parametrize(
@@ -1407,6 +1634,23 @@ def test_reconcile_rejects_unsafe_report_target_without_replacing_it(tmp_path: P
         reconcile.reconcile_migration(archive, evidence, key_env, target)
 
     assert target.read_text(encoding="utf-8") == "preserve"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX output mode contract")
+@pytest.mark.parametrize("mode", [0o640, 0o644])
+def test_reconcile_rejects_preexisting_nonprivate_report(tmp_path: Path, mode: int) -> None:
+    reconcile = load_script("reconcile-scrob-migration.py")
+    _, archive, _ = build_archive(tmp_path)
+    evidence = evidence_from_archive(archive, tmp_path / "evidence.json")
+    key_env = write_hmac_env(tmp_path / "hmac.env")
+    report = tmp_path / "report.json"
+    report.write_text("preserve", encoding="utf-8")
+    report.chmod(mode)
+
+    with pytest.raises(reconcile.MigrationError, match="^output_target_unsafe$"):
+        reconcile.reconcile_migration(archive, evidence, key_env, report)
+
+    assert report.read_text(encoding="utf-8") == "preserve"
 
 
 def test_reconcile_writes_redacted_mismatch_report_before_raising(tmp_path: Path) -> None:

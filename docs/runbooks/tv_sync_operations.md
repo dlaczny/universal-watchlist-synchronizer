@@ -8,8 +8,8 @@ tags:
   - sonarr
   - plex
   - operations
-timestamp: 2026-08-29T00:00:00Z
-version: 1.12.0
+timestamp: 2026-08-30T00:00:00Z
+version: 1.13.0
 ---
 
 # Safety Boundary
@@ -298,7 +298,14 @@ identity. Completed regular episodes retain a canonical known UTC timestamp or
 explicit `null`; specials and malformed, missing, or uncertain identities are
 counted under stable redacted reasons. Duplicate episodes collapse
 deterministically to the latest known timestamp. Rebuilding the same input
-must produce byte-identical ZIP content.
+must produce byte-identical ZIP content. The builder publishes the protected
+archive first and the protected report last as its commit marker. The report
+contains the exact archive SHA-256. Apply rereads both protected files and
+fails closed before login unless that digest matches, so a failed archive or
+report publication cannot be mistaken for a completed build. If any output
+already exists, it must already be a single-link, owner/root-owned regular file
+with exact mode `0600`; this applies to the capture, archive, build report,
+apply evidence, and reconciliation report.
 
 Create `/opt/watchlist-prod/migrations/scrob-tv/scrob-migration.env` without
 echoing its values. It has this exact allowlist and no other keys:
@@ -329,6 +336,7 @@ Apply once, then repeat once to prove idempotency:
 chmod 0600 /opt/watchlist-prod/migrations/scrob-tv/scrob-migration.env
 python3 scripts/apply-scrob-migration.py \
   --archive /opt/watchlist-prod/migrations/scrob-tv/scrob-tv-migration.zip \
+  --build-report /opt/watchlist-prod/migrations/scrob-tv/build-report.json \
   --env-file /opt/watchlist-prod/migrations/scrob-tv/scrob-migration.env \
   --evidence /opt/watchlist-prod/migrations/scrob-tv/scrob-evidence.json
 ```

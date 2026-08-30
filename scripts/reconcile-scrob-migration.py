@@ -26,6 +26,7 @@ MAX_ZIP_TOTAL_BYTES = 500 * 1024 * 1024
 MAX_JSON_DEPTH = 64
 MAX_JSON_ITEMS = 1_000_000
 MAX_IDENTITIES = 500_000
+MAX_HISTORY_ARCHIVE_MEMBERS = 500
 EVIDENCE_KEYS = {"contractVersion", "listId", "membership", "history", "nextUp", "counts"}
 COUNT_KEYS = {"membership", "history", "nextUp"}
 HISTORY_KEYS = {"tmdbId", "seasonNumber", "episodeNumber", "watchedAt"}
@@ -118,6 +119,10 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+def _reject_nonfinite(_: str) -> object:
+    raise ValueError("nonfinite")
+
+
 def _walk_json(value: object, depth: int = 0) -> int:
     if depth > MAX_JSON_DEPTH:
         raise MigrationError("json_too_complex")
@@ -134,7 +139,11 @@ def _walk_json(value: object, depth: int = 0) -> int:
 
 def _parse_json(raw: bytes, *, code: str) -> object:
     try:
-        value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+        value = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique_object,
+            parse_constant=_reject_nonfinite,
+        )
         _walk_json(value)
         return value
     except Exception:
@@ -169,12 +178,24 @@ def _read_archive(path: Path) -> tuple[set[int], dict[tuple[int, int, int], str 
     names = [item.filename for item in infos]
     if len(names) != len(set(names)):
         raise MigrationError("archive_invalid")
-    history_names = sorted(
-        [name for name in names if name.startswith("watched-history-") and name.endswith(".json")],
-        key=lambda name: int(name.removeprefix("watched-history-").removesuffix(".json"))
-        if name.removeprefix("watched-history-").removesuffix(".json").isdigit()
-        else -1,
-    )
+    indexed_history: list[tuple[int, str]] = []
+    for name in names:
+        if not (name.startswith("watched-history-") and name.endswith(".json")):
+            continue
+        suffix = name[len("watched-history-"):-len(".json")]
+        if (
+            not suffix
+            or len(suffix) > 6
+            or not suffix.isascii()
+            or not suffix.isdecimal()
+            or suffix.startswith("0")
+        ):
+            raise MigrationError("archive_invalid")
+        index = int(suffix)
+        if index > MAX_HISTORY_ARCHIVE_MEMBERS:
+            raise MigrationError("archive_invalid")
+        indexed_history.append((index, name))
+    history_names = [name for _, name in sorted(indexed_history)]
     expected_names = [f"watched-history-{index}.json" for index in range(1, len(history_names) + 1)]
     if (
         not history_names
@@ -366,6 +387,7 @@ def _assert_safe_output(path: Path) -> None:
         not stat.S_ISREG(metadata.st_mode)
         or stat.S_ISLNK(metadata.st_mode)
         or metadata.st_nlink != 1
+        or not _is_private_mode(metadata.st_mode)
         or (hasattr(os, "geteuid") and metadata.st_uid not in {0, os.geteuid()})
     ):
         raise MigrationError("output_target_unsafe")
@@ -430,6 +452,7 @@ def reconcile_migration(
     report_file = Path(report_path)
     if any(_same_target(report_file, item) for item in (archive_file, evidence_file, environment_file)):
         raise MigrationError("output_target_unsafe")
+    _assert_safe_output(report_file)
     expected_membership, expected_history = _read_archive(archive_file)
     membership_rows, history_rows, next_up_count, observed_counts = _read_evidence(evidence_file)
     key = _read_key(environment_file)
