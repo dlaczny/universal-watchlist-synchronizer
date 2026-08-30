@@ -139,6 +139,34 @@ def test_tv_operations_document_the_approved_scrob_destination_contract() -> Non
     assert "executes no Sonarr or Plex mutation" in normalized(runbook)
 
 
+def test_retained_v2_capture_uses_the_executable_production_loopback_settings() -> None:
+    runbook = (ROOT / "docs/runbooks/tv_sync_operations.md").read_text(encoding="utf-8")
+    migration = markdown_section(runbook, "Migrate Retained Schema-V2 TV State Into Scrob")
+
+    expected_environment = """WATCHLIST_BASE_URL=http://127.0.0.1:5000
+WATCHLIST_SYNC_KEY=...
+WATCHLIST_ALLOW_PRIVATE_HTTP=true"""
+    assert expected_environment in migration
+    normalized_migration = normalized(migration)
+    assert "`true` is allowed only for literal loopback, RFC1918, or ULA HTTP" in normalized_migration
+    assert "`false` remains required for HTTPS and non-private contexts" in normalized_migration
+    assert (
+        "Hostnames such as `localhost` and public or reserved IP addresses are rejected"
+        in normalized_migration
+    )
+
+    capture = migration.index("python3 scripts/capture-retained-tv-v2.py")
+    checksum = migration.index("sha256sum -c", capture)
+    builder = migration.index("python3 scripts/build-scrob-migration.py", checksum)
+    apply = migration.index("python3 scripts/apply-scrob-migration.py", builder)
+    reconcile = migration.index("python3 scripts/reconcile-scrob-migration.py", apply)
+    assert capture < checksum < builder < apply < reconcile
+    assert (
+        "proceed to the v3 deployment only after the builder/apply/reconcile sequence below succeeds"
+        in normalized_migration
+    )
+
+
 def test_current_scrob_hold_disables_apply_and_preserves_writer_isolation() -> None:
     ledger = (ROOT / "docs/reports/tv_integration_rollout.md").read_text(encoding="utf-8")
     current_status = markdown_section(ledger, "Current Status: Scrob Cutover Hold")

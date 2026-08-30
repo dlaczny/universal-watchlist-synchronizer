@@ -241,10 +241,16 @@ Create `capture-v2.env` without echoing or passing its values on a command
 line. It has exactly these keys:
 
 ```text
-WATCHLIST_BASE_URL=...
+WATCHLIST_BASE_URL=http://127.0.0.1:5000
 WATCHLIST_SYNC_KEY=...
-WATCHLIST_ALLOW_PRIVATE_HTTP=false
+WATCHLIST_ALLOW_PRIVATE_HTTP=true
 ```
+
+These are the executable values for the known production retained-v2 API.
+`true` is allowed only for literal loopback, RFC1918, or ULA HTTP. Hostnames
+such as `localhost` and public or reserved IP addresses are rejected. `false`
+remains required for HTTPS and non-private contexts; do not use this opt-in to
+weaken transport policy for another endpoint.
 
 Then capture and checksum the validated envelope while the v2 API is still the
 running release:
