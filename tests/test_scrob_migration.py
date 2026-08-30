@@ -146,6 +146,180 @@ def schema_v2(shows: list[dict]) -> dict:
     }
 
 
+class CaptureTransport:
+    def __init__(self, module: ModuleType, payload: object):
+        self.module = module
+        self.payload = payload
+        self.mode: str | None = None
+        self.requests: list[tuple[str, str, dict[str, str]]] = []
+
+    def request(self, method: str, path: str, headers: dict[str, str], body=None, content_type=None):
+        self.requests.append((method, path, dict(headers)))
+        if self.mode == "redirect":
+            return self.module.HttpResponse(302, "text/plain", b"PRIVATE REDIRECT URI")
+        if self.mode == "oversize":
+            return self.module.HttpResponse(200, "application/json", b" " * (self.module.MAX_RESPONSE_BYTES + 1))
+        if self.mode == "duplicate":
+            return self.module.HttpResponse(200, "application/json", b'{"schemaVersion":"2","schemaVersion":"2"}')
+        if self.mode == "nonfinite":
+            return self.module.HttpResponse(200, "application/json", b'{"schemaVersion":"2","value":NaN}')
+        if self.mode == "malformed":
+            return self.module.HttpResponse(200, "application/json", b"{not-json")
+        if self.mode == "timeout":
+            raise TimeoutError("PRIVATE CAPTURE URI")
+        return self.module.HttpResponse(200, "application/json", json.dumps(self.payload).encode("utf-8"))
+
+
+def write_capture_env(path: Path, *, base_url: str = "https://watchlist.invalid", extra: str = "") -> Path:
+    path.write_text(
+        f"WATCHLIST_BASE_URL={base_url}\n"
+        "WATCHLIST_SYNC_KEY=PRIVATE_CAPTURE_KEY\n"
+        "WATCHLIST_ALLOW_PRIVATE_HTTP=false\n"
+        + extra,
+        encoding="utf-8",
+    )
+    return protect(path)
+
+
+def test_capture_retained_v2_uses_protected_header_and_atomic_canonical_output(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    capture = load_script("capture-retained-tv-v2.py")
+    payload = schema_v2([show(101)])
+    env_file = write_capture_env(tmp_path / "capture.env")
+    output = tmp_path / "retained-v2.json"
+    transport = CaptureTransport(capture, payload)
+
+    result = capture.capture_retained_v2(env_file, output, transport=transport)
+
+    assert result == {"status": "captured"}
+    assert transport.requests == [
+        (
+            "GET",
+            "/api/export/tv/sync-state",
+            {"X-Watchlist-Sync-Key": "PRIVATE_CAPTURE_KEY"},
+        )
+    ]
+    assert json.loads(output.read_text(encoding="utf-8")) == payload
+    assert output.read_bytes().endswith(b"\n")
+    assert stat.S_IMODE(output.stat().st_mode) == OBSERVED_PRIVATE_MODE
+    captured = capsys.readouterr()
+    for secret in ("PRIVATE_CAPTURE_KEY", "watchlist.invalid", "PRIVATE SHOW TITLE", "generation-private", "101"):
+        assert secret not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("mode", ["redirect", "oversize", "duplicate", "nonfinite", "malformed", "timeout"])
+def test_capture_retained_v2_rejects_unsafe_or_malformed_responses_before_write(tmp_path: Path, mode: str) -> None:
+    capture = load_script("capture-retained-tv-v2.py")
+    env_file = write_capture_env(tmp_path / "capture.env")
+    output = tmp_path / "retained-v2.json"
+    transport = CaptureTransport(capture, schema_v2([]))
+    transport.mode = mode
+
+    with pytest.raises(capture.MigrationError) as error:
+        capture.capture_retained_v2(env_file, output, transport=transport)
+
+    assert not output.exists()
+    assert "PRIVATE" not in str(error.value)
+
+
+def test_capture_retained_v2_rejects_v3_or_invalid_current_envelope(tmp_path: Path) -> None:
+    capture = load_script("capture-retained-tv-v2.py")
+    env_file = write_capture_env(tmp_path / "capture.env")
+    output = tmp_path / "retained-v2.json"
+    payload = schema_v2([])
+    payload["schemaVersion"] = "3"
+    transport = CaptureTransport(capture, payload)
+
+    with pytest.raises(capture.MigrationError, match="^capture_schema_rejected$"):
+        capture.capture_retained_v2(env_file, output, transport=transport)
+
+    payload = schema_v2([])
+    payload["generationId"] = ""
+    transport.payload = payload
+    with pytest.raises(capture.MigrationError, match="^capture_envelope_rejected$"):
+        capture.capture_retained_v2(env_file, output, transport=transport)
+    assert not output.exists()
+
+
+def test_capture_retained_v2_requires_protected_env_and_safe_output(tmp_path: Path) -> None:
+    capture = load_script("capture-retained-tv-v2.py")
+    env_file = write_capture_env(tmp_path / "capture.env")
+    output = tmp_path / "retained-v2.json"
+    transport = CaptureTransport(capture, schema_v2([]))
+    env_file.chmod(0o400 if os.name == "nt" else 0o644)
+
+    with pytest.raises(capture.MigrationError, match="^environment_file_unprotected$"):
+        capture.capture_retained_v2(env_file, output, transport=transport)
+
+    protect(env_file)
+    output.write_text("preserve", encoding="utf-8")
+    os.link(output, tmp_path / "output-peer.json")
+    with pytest.raises(capture.MigrationError, match="^output_target_unsafe$"):
+        capture.capture_retained_v2(env_file, output, transport=transport)
+    assert transport.requests == []
+    assert output.read_text(encoding="utf-8") == "preserve"
+
+
+def test_capture_retained_v2_rejects_symlink_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    capture = load_script("capture-retained-tv-v2.py")
+    real_env = write_capture_env(tmp_path / "capture-real.env")
+    linked_env = tmp_path / "capture.env"
+    try:
+        linked_env.symlink_to(real_env)
+    except OSError:
+        original_lstat = Path.lstat
+
+        class SymlinkStat:
+            st_mode = stat.S_IFLNK | 0o777
+            st_nlink = 1
+            st_uid = 0
+
+        monkeypatch.setattr(
+            Path,
+            "lstat",
+            lambda path: SymlinkStat() if path == linked_env else original_lstat(path),
+        )
+    transport = CaptureTransport(capture, schema_v2([]))
+
+    with pytest.raises(capture.MigrationError, match="^environment_file_unsafe$"):
+        capture.capture_retained_v2(linked_env, tmp_path / "retained-v2.json", transport=transport)
+
+    assert transport.requests == []
+
+
+def test_capture_retained_v2_rejects_extra_env_and_nonliteral_private_http(tmp_path: Path) -> None:
+    capture = load_script("capture-retained-tv-v2.py")
+    output = tmp_path / "retained-v2.json"
+    transport = CaptureTransport(capture, schema_v2([]))
+    env_file = write_capture_env(tmp_path / "capture.env", extra="EXTRA_SECRET=no\n")
+    with pytest.raises(capture.MigrationError, match="^environment_key_rejected$"):
+        capture.capture_retained_v2(env_file, output, transport=transport)
+
+    env_file = write_capture_env(tmp_path / "capture.env", base_url="http://localhost:5000")
+    env_file.write_text(
+        env_file.read_text(encoding="utf-8").replace("WATCHLIST_ALLOW_PRIVATE_HTTP=false", "WATCHLIST_ALLOW_PRIVATE_HTTP=true"),
+        encoding="utf-8",
+    )
+    protect(env_file)
+    with pytest.raises(capture.MigrationError, match="^http_endpoint_rejected$"):
+        capture.capture_retained_v2(env_file, output, transport=transport)
+
+    env_file = write_capture_env(tmp_path / "capture.env", base_url="http://169.254.169.254:5000")
+    env_file.write_text(
+        env_file.read_text(encoding="utf-8").replace("WATCHLIST_ALLOW_PRIVATE_HTTP=false", "WATCHLIST_ALLOW_PRIVATE_HTTP=true"),
+        encoding="utf-8",
+    )
+    protect(env_file)
+    with pytest.raises(capture.MigrationError, match="^http_endpoint_rejected$"):
+        capture.capture_retained_v2(env_file, output, transport=transport)
+    assert transport.requests == []
+
+
 def read_zip(path: Path) -> tuple[list[str], dict[str, object]]:
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
@@ -566,11 +740,31 @@ class StatefulScrobTransport:
                         "completed": True,
                     }
                 )
+            if self.mode == "history_missing_watched_at" and events:
+                events[0].pop("watched_at")
             return self.response(
                 200,
                 {"page": 1, "page_size": 100, "total_results": len(events), "total_pages": 1, "results": events},
             )
         if method == "GET" and path == "/history/next-up?include_hidden=true":
+            if self.mode in {"next_up_duplicate_show", "next_up_duplicate_episode"}:
+                rows = [
+                    {
+                        "type": "episode",
+                        "show_tmdb_id": 101,
+                        "tmdb_id": 1001,
+                        "season_number": 1,
+                        "episode_number": 1,
+                    },
+                    {
+                        "type": "episode",
+                        "show_tmdb_id": 101 if self.mode == "next_up_duplicate_show" else 102,
+                        "tmdb_id": 1002 if self.mode == "next_up_duplicate_show" else 1001,
+                        "season_number": 1,
+                        "episode_number": 2,
+                    },
+                ]
+                return self.response(200, {"next_up": rows})
             return self.response(200, {"next_up": []})
         raise AssertionError(f"unexpected fake request: {method} {path}")
 
@@ -806,7 +1000,7 @@ def test_apply_private_http_allows_only_literal_loopback_rfc1918_or_ula(host: st
 
 @pytest.mark.parametrize(
     "script_name",
-    ["build-scrob-migration.py", "apply-scrob-migration.py", "reconcile-scrob-migration.py"],
+    ["capture-retained-tv-v2.py", "build-scrob-migration.py", "apply-scrob-migration.py", "reconcile-scrob-migration.py"],
 )
 def test_private_file_read_revalidates_post_open_metadata(
     tmp_path: Path,
@@ -835,7 +1029,7 @@ def test_private_file_read_revalidates_post_open_metadata(
 
 @pytest.mark.parametrize(
     "script_name",
-    ["build-scrob-migration.py", "apply-scrob-migration.py", "reconcile-scrob-migration.py"],
+    ["capture-retained-tv-v2.py", "build-scrob-migration.py", "apply-scrob-migration.py", "reconcile-scrob-migration.py"],
 )
 def test_private_directory_mode_requires_exact_0700(script_name: str) -> None:
     module = load_script(script_name)
@@ -846,7 +1040,7 @@ def test_private_directory_mode_requires_exact_0700(script_name: str) -> None:
 
 @pytest.mark.parametrize(
     "script_name",
-    ["build-scrob-migration.py", "apply-scrob-migration.py", "reconcile-scrob-migration.py"],
+    ["capture-retained-tv-v2.py", "build-scrob-migration.py", "apply-scrob-migration.py", "reconcile-scrob-migration.py"],
 )
 def test_atomic_publish_fsyncs_parent_directory(
     tmp_path: Path,
@@ -865,7 +1059,10 @@ def test_atomic_publish_fsyncs_parent_directory(
     assert calls == [("open", tmp_path), ("fsync", 91), ("close", 91)]
 
 
-@pytest.mark.parametrize("script_name", ["apply-scrob-migration.py", "reconcile-scrob-migration.py"])
+@pytest.mark.parametrize(
+    "script_name",
+    ["capture-retained-tv-v2.py", "apply-scrob-migration.py", "reconcile-scrob-migration.py"],
+)
 def test_migration_output_rejects_foreign_owned_existing_target(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -921,6 +1118,26 @@ def test_apply_stdout_stderr_evidence_and_exception_do_not_leak_secrets(tmp_path
     material = captured.out + captured.err + evidence.read_text(encoding="utf-8")
     for secret in ("PRIVATE_PASSWORD", "PRIVATE_API_KEY", "PRIVATE_BEARER", "PRIVATE API TITLE", "scrob.invalid"):
         assert secret not in material
+
+
+def test_apply_history_requires_watched_at_key_but_accepts_explicit_null(tmp_path: Path) -> None:
+    apply_module, _, _, transport = apply_fixture(tmp_path)
+    transport.history = {(101, 1, 2): None}
+
+    assert apply_module._read_history(transport, "PRIVATE_API_KEY") == {(101, 1, 2): None}
+
+    transport.mode = "history_missing_watched_at"
+    with pytest.raises(apply_module.MigrationError, match="^history_response_invalid$"):
+        apply_module._read_history(transport, "PRIVATE_API_KEY")
+
+
+@pytest.mark.parametrize("mode", ["next_up_duplicate_show", "next_up_duplicate_episode"])
+def test_apply_next_up_rejects_duplicate_show_or_episode_identity(tmp_path: Path, mode: str) -> None:
+    apply_module, _, _, transport = apply_fixture(tmp_path)
+    transport.mode = mode
+
+    with pytest.raises(apply_module.MigrationError, match="^next_up_response_invalid$"):
+        apply_module._read_next_up(transport, "PRIVATE_API_KEY")
 
 
 @pytest.mark.parametrize("collision", ["archive", "environment"])
@@ -1034,6 +1251,66 @@ def test_reconcile_detects_missing_additional_duplicate_and_conflict(tmp_path: P
     report = error.value.report
     assert reason in report["reasons"]
     assert "101" not in json.dumps(report)
+
+
+def test_reconcile_duplicate_history_with_different_timestamp_is_duplicate_and_conflict(tmp_path: Path) -> None:
+    reconcile = load_script("reconcile-scrob-migration.py")
+    _, archive, _ = build_archive(tmp_path)
+    evidence = evidence_from_archive(archive, tmp_path / "evidence.json")
+    data = json.loads(evidence.read_text(encoding="utf-8"))
+    duplicate = dict(data["history"][0])
+    duplicate["watchedAt"] = "2026-09-01T00:00:00Z"
+    data["history"].append(duplicate)
+    data["counts"]["history"] += 1
+    write_json(evidence, data)
+    key_env = write_hmac_env(tmp_path / "hmac.env")
+
+    with pytest.raises(reconcile.ReconciliationMismatch) as error:
+        reconcile.reconcile_migration(archive, evidence, key_env, tmp_path / "report.json")
+
+    report = error.value.report
+    assert report["counts"]["duplicate"] == 1
+    assert report["counts"]["conflict"] == 1
+    assert {"history_duplicate", "history_conflict"}.issubset(report["reasons"])
+    assert report["digests"]["historyExpected"] != report["digests"]["historyActual"]
+
+
+def test_reconcile_history_requires_watched_at_key_but_accepts_explicit_null(tmp_path: Path) -> None:
+    reconcile = load_script("reconcile-scrob-migration.py")
+    _, archive, _ = build_archive(tmp_path)
+    evidence = evidence_from_archive(archive, tmp_path / "evidence.json")
+    key_env = write_hmac_env(tmp_path / "hmac.env")
+
+    reconcile.reconcile_migration(archive, evidence, key_env, tmp_path / "matched.json")
+
+    data = json.loads(evidence.read_text(encoding="utf-8"))
+    data["history"][1].pop("watchedAt")
+    write_json(evidence, data)
+    with pytest.raises(reconcile.MigrationError, match="^evidence_invalid$"):
+        reconcile.reconcile_migration(archive, evidence, key_env, tmp_path / "invalid.json")
+
+
+@pytest.mark.parametrize("duplicate_kind", ["show", "episode"])
+def test_reconcile_next_up_rejects_duplicate_show_or_episode_identity(tmp_path: Path, duplicate_kind: str) -> None:
+    reconcile = load_script("reconcile-scrob-migration.py")
+    _, archive, _ = build_archive(tmp_path)
+    evidence = evidence_from_archive(archive, tmp_path / "evidence.json")
+    data = json.loads(evidence.read_text(encoding="utf-8"))
+    data["nextUp"] = [
+        {"tmdbId": 101, "tmdbEpisodeId": 1001, "seasonNumber": 1, "episodeNumber": 1},
+        {
+            "tmdbId": 101 if duplicate_kind == "show" else 102,
+            "tmdbEpisodeId": 1002 if duplicate_kind == "show" else 1001,
+            "seasonNumber": 1,
+            "episodeNumber": 2,
+        },
+    ]
+    data["counts"]["nextUp"] = 2
+    write_json(evidence, data)
+    key_env = write_hmac_env(tmp_path / "hmac.env")
+
+    with pytest.raises(reconcile.MigrationError, match="^evidence_invalid$"):
+        reconcile.reconcile_migration(archive, evidence, key_env, tmp_path / "report.json")
 
 
 def test_reconcile_hmac_key_changes_digest_without_exposing_key(tmp_path: Path) -> None:

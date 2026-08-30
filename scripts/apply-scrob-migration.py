@@ -606,7 +606,12 @@ def _read_history(transport: object, api_key: str) -> dict[tuple[int, int, int],
         if len(results) != expected_count:
             raise MigrationError("history_response_invalid")
         for event in results:
-            if not isinstance(event, dict) or event.get("completed") is not True or not isinstance(event.get("media"), dict):
+            if (
+                not isinstance(event, dict)
+                or "watched_at" not in event
+                or event.get("completed") is not True
+                or not isinstance(event.get("media"), dict)
+            ):
                 raise MigrationError("history_response_invalid")
             media = event["media"]
             if media.get("type") != "episode":
@@ -641,13 +646,22 @@ def _read_next_up(transport: object, api_key: str) -> list[dict[str, int]]:
         raise MigrationError("next_up_response_invalid")
     output: list[dict[str, int]] = []
     seen: set[tuple[int, int, int, int]] = set()
+    seen_shows: set[int] = set()
+    seen_episodes: set[int] = set()
     for item in value["next_up"]:
         if not isinstance(item, dict) or item.get("type") != "episode":
             raise MigrationError("next_up_response_invalid")
         key = (item.get("show_tmdb_id"), item.get("tmdb_id"), item.get("season_number"), item.get("episode_number"))
-        if not all(_is_int(part) and part > 0 for part in key) or key in seen:
+        if (
+            not all(_is_int(part) and part > 0 for part in key)
+            or key in seen
+            or key[0] in seen_shows
+            or key[1] in seen_episodes
+        ):
             raise MigrationError("next_up_response_invalid")
         seen.add(key)
+        seen_shows.add(key[0])
+        seen_episodes.add(key[1])
         output.append(
             {
                 "tmdbId": key[0],

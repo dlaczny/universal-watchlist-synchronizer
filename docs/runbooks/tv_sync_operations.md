@@ -9,7 +9,7 @@ tags:
   - plex
   - operations
 timestamp: 2026-08-29T00:00:00Z
-version: 1.11.0
+version: 1.12.0
 ---
 
 # Safety Boundary
@@ -215,11 +215,15 @@ schema-v2 generation. Run it only after the pinned Scrob service and its
 backup/restore smoke have passed. Keep the production rollback hold, deploy
 timer, backend TV scheduling, and worker apply inactive throughout migration.
 
-Prepare an exact current schema-v2 export from the checksum-verified retained
-Mongo dump through the approved offline extraction path. Do not use a normal
-public schema-v3 endpoint as the migration source. The export, environment
-files, archive, and evidence must be regular non-symlink files owned by the
-effective operator or root, have one hard link, and use exact mode `0600`.
+Capture the exact current schema-v2 worker export **before deploying the
+v3-only backend**, while the retained/rollback v2 API is healthy. The capture
+route validates the current pointer, manifest, and immutable generation before
+returning `/api/export/tv/sync-state`; a schema-v2 value obtained any other way
+is not equivalent. The checksum-verified Mongo dump remains mandatory rollback
+evidence, but it is not directly the worker envelope and is not the input to
+the migration builder. The export, environment files, archive, and evidence
+must be regular non-symlink files owned by the effective operator or root,
+have one hard link, and use exact mode `0600`.
 Use a mode-`0700` directory on a local filesystem. Never put a password, API
 key, HMAC key, URI, title, or raw export in a command argument, terminal
 transcript, ticket, or report.
@@ -232,6 +236,42 @@ mode, ownership, links, and post-open identity, but portable Python cannot
 prove the ancestor ACLs or local-mount property. Do not run from `/tmp`, a
 shared home, a network mount, or any directory whose ancestors fail this
 precondition.
+
+Create `capture-v2.env` without echoing or passing its values on a command
+line. It has exactly these keys:
+
+```text
+WATCHLIST_BASE_URL=...
+WATCHLIST_SYNC_KEY=...
+WATCHLIST_ALLOW_PRIVATE_HTTP=false
+```
+
+Then capture and checksum the validated envelope while the v2 API is still the
+running release:
+
+```bash
+umask 077
+install -d -m 0700 /opt/watchlist-prod/migrations/scrob-tv
+chmod 0600 /opt/watchlist-prod/migrations/scrob-tv/capture-v2.env
+python3 scripts/capture-retained-tv-v2.py \
+  --env-file /opt/watchlist-prod/migrations/scrob-tv/capture-v2.env \
+  --output /opt/watchlist-prod/migrations/scrob-tv/retained-tv-v2.json
+chmod 0600 /opt/watchlist-prod/migrations/scrob-tv/retained-tv-v2.json
+sha256sum /opt/watchlist-prod/migrations/scrob-tv/retained-tv-v2.json \
+  > /opt/watchlist-prod/migrations/scrob-tv/retained-tv-v2.json.sha256
+chmod 0600 /opt/watchlist-prod/migrations/scrob-tv/retained-tv-v2.json.sha256
+sha256sum -c /opt/watchlist-prod/migrations/scrob-tv/retained-tv-v2.json.sha256
+```
+
+The capture client reads its base URL and sync key only from that protected
+file, ignores ambient proxies and cookies, rejects redirects, bounds response
+and JSON work, and writes canonical raw JSON atomically with mode `0600`. It
+accepts only schema version `"2"` with the required current-generation
+envelope. A v3 response, pointer/manifest validation error, unsafe file,
+malformed response, or non-`200` status blocks migration. Record only command
+status and the checksum; never copy the body, URI, key, IDs, or titles into
+logs or rollout notes. Preserve the capture and checksum, then proceed to the
+v3 deployment only after the builder/apply/reconcile sequence below succeeds.
 
 Build the deterministic identity-only archive and redacted build report:
 

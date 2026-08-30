@@ -289,13 +289,22 @@ def _read_evidence(
             raise MigrationError("evidence_invalid")
         actual_history.append((key, watched_at))
     seen_next_up: set[tuple[int, int, int, int]] = set()
+    seen_next_up_shows: set[int] = set()
+    seen_next_up_episodes: set[int] = set()
     for row in next_up:
         if not isinstance(row, dict) or set(row) != NEXT_UP_KEYS:
             raise MigrationError("evidence_invalid")
         key = (row.get("tmdbId"), row.get("tmdbEpisodeId"), row.get("seasonNumber"), row.get("episodeNumber"))
-        if not all(_is_int(item) and item > 0 for item in key) or key in seen_next_up:
+        if (
+            not all(_is_int(item) and item > 0 for item in key)
+            or key in seen_next_up
+            or key[0] in seen_next_up_shows
+            or key[1] in seen_next_up_episodes
+        ):
             raise MigrationError("evidence_invalid")
         seen_next_up.add(key)
+        seen_next_up_shows.add(key[0])
+        seen_next_up_episodes.add(key[1])
     return actual_membership, actual_history, len(next_up), {key: counts[key] for key in sorted(COUNT_KEYS)}
 
 
@@ -427,24 +436,25 @@ def reconcile_migration(
     try:
         actual_membership = set(membership_rows)
         membership_duplicates = len(membership_rows) - len(actual_membership)
-        actual_history: dict[tuple[int, int, int], str | None] = {}
+        actual_history_groups: dict[tuple[int, int, int], list[str | None]] = {}
         history_duplicates = 0
         for identity, watched_at in history_rows:
-            if identity in actual_history:
+            group = actual_history_groups.setdefault(identity, [])
+            if group:
                 history_duplicates += 1
-                continue
-            actual_history[identity] = watched_at
+            group.append(watched_at)
 
         membership_missing = expected_membership - actual_membership
         membership_additional = actual_membership - expected_membership
         expected_keys = set(expected_history)
-        actual_keys = set(actual_history)
+        actual_keys = set(actual_history_groups)
         history_missing = expected_keys - actual_keys
         history_additional = actual_keys - expected_keys
         history_conflicts = {
             identity
             for identity in expected_keys & actual_keys
-            if expected_history[identity] != actual_history[identity]
+            if expected_history[identity] not in actual_history_groups[identity]
+            or len(set(actual_history_groups[identity])) > 1
         }
         duplicate_count = membership_duplicates + history_duplicates
         missing_count = len(membership_missing) + len(history_missing)
@@ -478,9 +488,10 @@ def reconcile_migration(
         expected_history_rows = [
             [*identity, watched_at] for identity, watched_at in sorted(expected_history.items())
         ]
-        actual_history_rows = [
-            [*identity, watched_at] for identity, watched_at in sorted(actual_history.items())
-        ]
+        actual_history_rows = sorted(
+            [[*identity, watched_at] for identity, watched_at in history_rows],
+            key=lambda row: (row[0], row[1], row[2], row[3] is not None, row[3] or ""),
+        )
         membership_expected_digest = _digest(key, "membership", expected_membership_rows)
         membership_actual_digest = _digest(key, "membership", actual_membership_rows)
         history_expected_digest = _digest(key, "history", expected_history_rows)
