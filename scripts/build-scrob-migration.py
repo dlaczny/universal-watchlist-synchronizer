@@ -586,9 +586,13 @@ def build_migration(input_path: Path | str, archive_path: Path | str, report_pat
     membership, history, result = _extract(value)
     archive_payload = _build_zip(membership, history)
     result = {**result, "archiveSha256": hashlib.sha256(archive_payload).hexdigest()}
+    pending_payload = _json_bytes(
+        {"contractVersion": "scrob-migration-build-v1", "status": "pending"}
+    )
     report_payload = _json_bytes(result)
     _assert_safe_output(archive)
     _assert_safe_output(report)
+    _atomic_write(report, pending_payload)
     _atomic_write(archive, archive_payload)
     _atomic_write(report, report_payload)
     return result

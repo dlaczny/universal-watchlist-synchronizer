@@ -449,40 +449,45 @@ def test_builds_scrob_accepted_identity_only_archive_deterministically(tmp_path:
     assert report_a.read_bytes() == report_b.read_bytes()
 
 
-def test_build_publishes_archive_before_digest_bound_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("failure_phase", ["archive", "final-report"])
+def test_build_failure_leaves_pending_report_that_blocks_apply_before_http(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure_phase: str,
+) -> None:
     builder = load_script("build-scrob-migration.py")
-    source = write_json(tmp_path / "source.json", schema_v2([show(101)]))
-    archive = tmp_path / "migration.zip"
-    report = tmp_path / "build-report.json"
-    archive.write_bytes(b"old-archive")
-    report.write_bytes(b"old-report")
-    protect(archive)
-    protect(report)
+    apply_module = load_script("apply-scrob-migration.py")
+    _, archive, report = build_archive(tmp_path, schema_v2([show(101)]))
+    old_archive = archive.read_bytes()
+    source = write_json(tmp_path / "replacement-source.json", schema_v2([show(202)]))
     original_write = builder._atomic_write
+    report_writes = 0
 
-    monkeypatch.setattr(
-        builder,
-        "_atomic_write",
-        lambda path, payload: (_ for _ in ()).throw(builder.MigrationError("output_publish_failed"))
-        if Path(path) == archive
-        else original_write(path, payload),
-    )
+    def faulted_write(path: Path, payload: bytes) -> None:
+        nonlocal report_writes
+        if Path(path) == report:
+            report_writes += 1
+        if failure_phase == "archive" and Path(path) == archive:
+            raise builder.MigrationError("output_publish_failed")
+        if failure_phase == "final-report" and Path(path) == report and report_writes == 2:
+            raise builder.MigrationError("output_publish_failed")
+        original_write(path, payload)
+
+    monkeypatch.setattr(builder, "_atomic_write", faulted_write)
     with pytest.raises(builder.MigrationError, match="^output_publish_failed$"):
         builder.build_migration(source, archive, report)
-    assert archive.read_bytes() == b"old-archive"
-    assert report.read_bytes() == b"old-report"
 
-    monkeypatch.setattr(
-        builder,
-        "_atomic_write",
-        lambda path, payload: (_ for _ in ()).throw(builder.MigrationError("output_publish_failed"))
-        if Path(path) == report
-        else original_write(path, payload),
-    )
-    with pytest.raises(builder.MigrationError, match="^output_publish_failed$"):
-        builder.build_migration(source, archive, report)
-    assert archive.read_bytes() != b"old-archive"
-    assert report.read_bytes() == b"old-report"
+    pending = json.loads(report.read_text(encoding="utf-8"))
+    assert pending == {"contractVersion": "scrob-migration-build-v1", "status": "pending"}
+    assert stat.S_IMODE(report.stat().st_mode) == OBSERVED_PRIVATE_MODE
+    assert all(material not in report.read_text(encoding="utf-8") for material in ("101", "202", "PRIVATE", "TITLE"))
+    assert (archive.read_bytes() == old_archive) is (failure_phase == "archive")
+
+    env_file = write_apply_env(tmp_path / "scrob.env")
+    transport = StatefulScrobTransport(apply_module, {101}, {})
+    with pytest.raises(apply_module.MigrationError, match="^build_report_invalid$"):
+        apply_module.apply_migration(archive, env_file, tmp_path / "evidence.json", transport=transport)
+    assert transport.requests == []
 
 
 def test_apply_rejects_equal_count_archive_with_stale_build_report_before_http(tmp_path: Path) -> None:

@@ -9,7 +9,7 @@ tags:
   - plex
   - operations
 timestamp: 2026-08-30T00:00:00Z
-version: 1.13.0
+version: 1.14.0
 ---
 
 # Safety Boundary
@@ -298,14 +298,20 @@ identity. Completed regular episodes retain a canonical known UTC timestamp or
 explicit `null`; specials and malformed, missing, or uncertain identities are
 counted under stable redacted reasons. Duplicate episodes collapse
 deterministically to the latest known timestamp. Rebuilding the same input
-must produce byte-identical ZIP content. The builder publishes the protected
-archive first and the protected report last as its commit marker. The report
-contains the exact archive SHA-256. Apply rereads both protected files and
-fails closed before login unless that digest matches, so a failed archive or
-report publication cannot be mistaken for a completed build. If any output
-already exists, it must already be a single-link, owner/root-owned regular file
-with exact mode `0600`; this applies to the capture, archive, build report,
-apply evidence, and reconciliation report.
+must produce byte-identical ZIP content. After preparing and preflighting every
+artifact, the builder publishes a protected `status=pending` report first,
+then atomically publishes the archive, and finally replaces the report with
+final `status=built`. Each publication is mode `0600` and fsyncs its parent.
+The final report contains the exact archive SHA-256. Apply rereads both
+protected files and fails closed before login unless the report is final and
+that digest matches. An archive or final-report failure therefore leaves the
+pending marker, so neither an old archive nor a newly published archive is
+authorized. A failure before the pending marker is published has not started a
+build; the prior pair may remain intact, but the failed command does not
+authorize using it as the requested replacement. If any output already exists,
+it must already be a single-link, owner/root-owned regular file with exact mode
+`0600`; this applies to the capture, archive, build report, apply evidence, and
+reconciliation report.
 
 Create `/opt/watchlist-prod/migrations/scrob-tv/scrob-migration.env` without
 echoing its values. It has this exact allowlist and no other keys:

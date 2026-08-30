@@ -165,8 +165,15 @@ WATCHLIST_ALLOW_PRIVATE_HTTP=true"""
     )
     reconcile = migration.index("python3 scripts/reconcile-scrob-migration.py", apply)
     assert capture < checksum < builder < apply < build_report_binding < reconcile
-    assert "The report contains the exact archive SHA-256" in normalized_migration
-    assert "fails closed before login unless that digest matches" in normalized_migration
+    assert "publishes a protected `status=pending` report first" in normalized_migration
+    assert "then atomically publishes the archive" in normalized_migration
+    assert "replaces the report with final `status=built`" in normalized_migration
+    assert "The final report contains the exact archive SHA-256" in normalized_migration
+    assert (
+        "fails closed before login unless the report is final and that digest matches"
+        in normalized_migration
+    )
+    assert "A failure before the pending marker is published has not started a build" in normalized_migration
     assert (
         "proceed to the v3 deployment only after the builder/apply/reconcile sequence below succeeds"
         in normalized_migration
