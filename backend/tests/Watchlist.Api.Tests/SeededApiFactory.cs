@@ -21,6 +21,7 @@ public sealed class SeededApiFactory(
     Exception? tmdbTvSyncException = null,
     string? syncApiKey = null,
     Exception? traktStartException = null,
+    Action? traktBoundaryInvoked = null,
     Action? tmdbTvSyncInvoked = null,
     Exception? tvSyncException = null,
     List<string>? capturedLogs = null,
@@ -30,6 +31,9 @@ public sealed class SeededApiFactory(
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+        builder.UseSetting("Scrob:BaseUrl", "https://scrob.example.test");
+        builder.UseSetting("Scrob:ApiKey", "seeded-scrob-api-key");
+        builder.UseSetting("Scrob:ListId", "42");
 
         if (syncApiKey is not null)
         {
@@ -104,7 +108,9 @@ public sealed class SeededApiFactory(
                 _ => new SeededAvailabilityRefreshService(availabilityRefreshException));
             services.AddSingleton<IWatchlistExportRepository, SeededWatchlistExportRepository>();
             services.AddSingleton<SeededTraktConnectionService>(
-                _ => new SeededTraktConnectionService(traktStartException));
+                _ => new SeededTraktConnectionService(
+                    traktStartException,
+                    traktBoundaryInvoked));
             services.AddSingleton<ITraktConnectionService>(serviceProvider =>
                 serviceProvider.GetRequiredService<SeededTraktConnectionService>());
             services.AddSingleton<ITraktAccessTokenProvider>(serviceProvider =>
@@ -330,11 +336,14 @@ public sealed class SeededApiFactory(
         }
     }
 
-    private sealed class SeededTraktConnectionService(Exception? startException)
+    private sealed class SeededTraktConnectionService(
+        Exception? startException,
+        Action? invoked)
         : ITraktConnectionService, ITraktAccessTokenProvider
     {
         public Task<TraktDeviceStartDto> StartDeviceAsync(CancellationToken cancellationToken)
         {
+            invoked?.Invoke();
             if (startException is not null)
             {
                 return Task.FromException<TraktDeviceStartDto>(startException);
@@ -350,6 +359,7 @@ public sealed class SeededApiFactory(
         public Task<TraktConnectionStatusDto> PollPendingAsync(
             CancellationToken cancellationToken)
         {
+            invoked?.Invoke();
             return Task.FromResult(new TraktConnectionStatusDto(
                 "connected",
                 DateTimeOffset.Parse("2026-07-14T10:00:00Z"),
@@ -360,6 +370,7 @@ public sealed class SeededApiFactory(
         public Task<TraktConnectionStatusDto> GetStatusAsync(
             CancellationToken cancellationToken)
         {
+            invoked?.Invoke();
             return Task.FromResult(new TraktConnectionStatusDto(
                 "connected",
                 DateTimeOffset.Parse("2026-07-14T10:00:00Z"),
@@ -370,6 +381,7 @@ public sealed class SeededApiFactory(
         public Task<TraktConnectionStatusDto> DisconnectAsync(
             CancellationToken cancellationToken)
         {
+            invoked?.Invoke();
             return Task.FromResult(new TraktConnectionStatusDto(
                 "disconnected",
                 null,
@@ -379,11 +391,13 @@ public sealed class SeededApiFactory(
 
         public Task<string> GetValidAccessTokenAsync(CancellationToken cancellationToken)
         {
+            invoked?.Invoke();
             return Task.FromResult("seeded-access-token");
         }
 
         public Task<string> ForceRefreshAsync(CancellationToken cancellationToken)
         {
+            invoked?.Invoke();
             return Task.FromResult("seeded-access-token");
         }
     }

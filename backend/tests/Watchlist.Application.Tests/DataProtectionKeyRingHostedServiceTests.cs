@@ -37,75 +37,25 @@ public sealed class DataProtectionKeyRingHostedServiceTests : IDisposable
     }
 
     [Fact]
-    public void AddWatchlistInfrastructure_ConfiguresPersistentPurposeScopedSingletonServices()
+    public void AddWatchlistInfrastructure_DoesNotRegisterHistoricalTraktProtectionRuntime()
     {
-        string keyRingPath = Path.Combine(tempDirectory, "registered-keys");
-        Directory.CreateDirectory(keyRingPath);
         IConfiguration configuration = BuildInfrastructureConfiguration(
-            keyRingPath,
+            Path.Combine(tempDirectory, "registered-keys"),
             "registered-app");
-        string plaintext = "registered-token-sentinel-08af53";
-        string ciphertext;
-        using (ServiceProvider provider = BuildInfrastructureProvider(configuration))
-        {
-            ITraktTokenProtector tokenProtector =
-                provider.GetRequiredService<ITraktTokenProtector>();
-            ITraktConnectionRepository repository =
-                provider.GetRequiredService<ITraktConnectionRepository>();
-            ITraktConnectionService connectionService =
-                provider.GetRequiredService<ITraktConnectionService>();
-            ITraktAccessTokenProvider accessTokenProvider =
-                provider.GetRequiredService<ITraktAccessTokenProvider>();
-            ITraktOAuthClient oauthClient =
-                provider.GetRequiredService<ITraktOAuthClient>();
-            tokenProtector.Should().BeOfType<DataProtectionTraktTokenProtector>();
-            tokenProtector.Should().BeSameAs(
-                provider.GetRequiredService<ITraktTokenProtector>());
-            repository.Should().BeOfType<MongoTraktConnectionRepository>();
-            repository.Should().BeSameAs(
-                provider.GetRequiredService<ITraktConnectionRepository>());
-            connectionService.Should().BeOfType<TraktConnectionService>();
-            accessTokenProvider.Should().BeSameAs(connectionService);
-            connectionService.Should().BeSameAs(
-                provider.GetRequiredService<ITraktConnectionService>());
-            oauthClient.Should().BeOfType<TraktOAuthClient>();
-            oauthClient.Should().BeSameAs(
-                provider.GetRequiredService<ITraktOAuthClient>());
-            DataProtectionKeyRingOptions boundOptions = provider
-                .GetRequiredService<IOptions<DataProtectionKeyRingOptions>>()
-                .Value;
-            boundOptions.KeyRingPath.Should().Be(keyRingPath);
-            boundOptions.ApplicationName.Should().Be("registered-app");
-            provider.GetServices<IHostedService>()
-                .Should().Contain(service => service is DataProtectionKeyRingHostedService);
-            provider.GetServices<IHostedService>()
-                .Should().Contain(service => service is TraktDeviceAuthorizationHostedService);
-            ciphertext = tokenProtector.Protect(plaintext);
-        }
+        ServiceCollection services = new();
+        services.AddLogging();
+        services.AddSingleton<IHostEnvironment>(new TestHostEnvironment());
+        services.AddWatchlistInfrastructure(configuration);
 
-        using (ServiceProvider restartedProvider = BuildInfrastructureProvider(configuration))
-        {
-            ITraktTokenProtector restartedProtector =
-                restartedProvider.GetRequiredService<ITraktTokenProtector>();
-            restartedProtector.Unprotect(ciphertext).Should().Be(plaintext);
-        }
-
-        IConfiguration differentApplicationConfiguration = BuildInfrastructureConfiguration(
-            keyRingPath,
-            "different-app");
-        using ServiceProvider differentApplicationProvider =
-            BuildInfrastructureProvider(differentApplicationConfiguration);
-        ITraktTokenProtector differentApplicationProtector =
-            differentApplicationProvider.GetRequiredService<ITraktTokenProtector>();
-
-        Action action = () => differentApplicationProtector.Unprotect(ciphertext);
-
-        TraktConnectionUnreadableException exception = action.Should()
-            .Throw<TraktConnectionUnreadableException>()
-            .Which;
-        exception.Message.Should().Be("The stored Trakt connection cannot be decrypted.");
-        exception.Message.Should().NotContain(plaintext);
-        exception.Message.Should().NotContain(ciphertext);
+        services.Should().NotContain(descriptor =>
+            descriptor.ServiceType == typeof(ITraktTokenProtector)
+            || descriptor.ServiceType == typeof(ITraktConnectionRepository)
+            || descriptor.ServiceType == typeof(ITraktConnectionService)
+            || descriptor.ServiceType == typeof(ITraktAccessTokenProvider)
+            || descriptor.ServiceType == typeof(ITraktOAuthClient));
+        services.Should().NotContain(descriptor =>
+            descriptor.ImplementationType == typeof(DataProtectionKeyRingHostedService)
+            || descriptor.ImplementationType == typeof(TraktDeviceAuthorizationHostedService));
     }
 
     [Fact]
@@ -198,15 +148,6 @@ public sealed class DataProtectionKeyRingHostedServiceTests : IDisposable
             Options.Create(options),
             environment,
             protector);
-    }
-
-    private static ServiceProvider BuildInfrastructureProvider(IConfiguration configuration)
-    {
-        ServiceCollection services = new();
-        services.AddLogging();
-        services.AddSingleton<IHostEnvironment>(new TestHostEnvironment());
-        services.AddWatchlistInfrastructure(configuration);
-        return services.BuildServiceProvider();
     }
 
     private static IConfiguration BuildInfrastructureConfiguration(

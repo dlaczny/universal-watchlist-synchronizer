@@ -1,7 +1,7 @@
 ---
 type: System
 title: Backend Service
-description: .NET service that owns movie sync plus protected Trakt TV generations, metadata, MongoDB persistence, HTTP contracts, and exports.
+description: .NET service that owns movie sync plus Scrob-sourced TV generations, metadata, MongoDB persistence, HTTP contracts, and exports.
 tags:
   - backend
   - dotnet
@@ -35,29 +35,34 @@ The backend under `backend/` targets .NET 10.
 
 `CombinedSyncService` runs the established movie stages and then one scheduled
 full TV generation when TV is wired. The former TMDB TV watchlist route is
-retired (`410 Gone`). `TvSyncService` owns complete Trakt TV generations and
-`TvSyncHostedService` polls activity every five minutes, with scheduled full
-generations due every six hours; neither adds a destination mutation path.
+retired (`410 Gone`). `TvSyncService` owns complete Scrob TV generations and
+`TvSyncHostedService` polls the source fingerprint every five minutes, with
+scheduled full generations due every six hours; neither adds a destination
+mutation path.
 
-# Trakt Connection
+# Scrob Source And Scheduling
 
-The backend owns the singleton Trakt device-authorization state, encrypts its
-device and OAuth credentials with the persistent ASP.NET Data Protection key
-ring, and advances pending authorization from a hosted poller. Successful
-credential responses are saved with a bounded token independent of request or
-host cancellation. Malformed successful device grants become non-pollable;
-malformed successful refresh grants become `refresh_required` so a consumed or
-rotated credential is not retried indefinitely.
+The backend authenticates to Scrob with `X-Api-Key`, collects the configured
+private list, complete paginated episode history, and uncapped Next Up state,
+and verifies matching before/after fingerprints. It has no Scrob destination
+credentials or write path. The former Trakt routes are exact `410 Gone`
+tombstones and no Trakt client, OAuth service, token protector, or hosted
+poller is registered.
 
-`TvSyncService` holds one per-account coordinator lease from the current
+`TvSyncService` holds one process-wide TV coordinator lease from the current
 published-generation read through both retention passes and publication. After
 the current generation is loaded and validated, required retention runs before
-token acquisition, Trakt/TMDB source collection, or staging. It then reads the
-complete Trakt watchlist/progress union, prior retained rows, detailed
-schedules, and exact-ID TMDB enrichment. It stages every candidate and advances
-the Mongo pointer only after validation. Source, pagination, schedule, identity,
-or cursor-race failure leaves the old published generation intact. TMDB
+Scrob/TMDB source collection or staging. It then reads the complete Scrob
+source union, prior retained rows, schedules, and exact-ID TMDB enrichment. It
+stages every candidate and advances the Mongo pointer only after validation.
+Source, pagination, schedule, identity, or fingerprint-race failure leaves the
+old published generation intact. TMDB
 provider failure produces `unknown` or `stale`, not unavailable.
+
+The hosted scheduler applies one bounded startup jitter, then awaits each full
+cycle before waiting another five minutes. A changed fingerprint requests an
+`activity_full`; an unchanged poll publishes nothing. A `scheduled_full` takes
+precedence every six hours and refreshes TMDB even when the source is unchanged.
 
 After durable publication, retention runs again as best effort. A failure or
 cancellation in that pass is logged as `tv_generation_retention_deferred`,
@@ -75,7 +80,8 @@ exception types rather than inner messages or credentials.
 - `sync_runs`: source and integration status used for freshness.
 - `letterboxd_source_snapshots`: immutable active and watched lifecycle
   manifests; written last and read once per worker export.
-- `trakt_connections`: one protected device/OAuth connection state document.
+- `trakt_connections`: protected historical device/OAuth state retained only
+  for the migration and rollback window; the v3 runtime does not access or drop it.
 - `tv_shows`, `tv_sync_manifests`, `tv_lifecycle_events`: immutable Phase 1 TV
   generations, publish pointer, and lifecycle history. Retention affects only
   noncurrent generation documents in these three collections: generation show
@@ -106,23 +112,22 @@ is inserted only when configured collections are empty.
 
 | Section | Required production content |
 |---|---|
-| `Sync:ApiKey` | Shared key for every sync mutation and every `/api/integrations/*` route. Required at Production startup. |
+| `Sync:ApiKey` | Shared key for every sync mutation. Required at Production startup. |
 | `MongoDb` | Connection string, database, and collection names including `LetterboxdSourceSnapshotsCollectionName`. |
 | `Letterboxd` | Watchlist proxy URL. |
-| `Tmdb` | Access token, base/image URLs, PL provider region, and stable owned provider IDs. |
+| `Tmdb` | Access token, base/image URLs, PL provider region, stable owned provider IDs, and metadata/provider cache intervals. |
 | `Plex` | Base URL and token. |
-| `Trakt` | Client ID, client secret, API base URL, redirect URI, token refresh skew, five-minute activity polling, and a six-hour scheduled full-sync interval. |
+| `Scrob` | Reachable base URL, API key, positive dedicated-list ID, finite HTTP/bound limits, exact five-minute source poll, six-hour full-sync interval, and bounded startup jitter. |
 | `TvGenerationRetention` | Seven-day inclusive maximum age, 48 total retained generations including current, and a 24-hour orphan grace period. |
-| `DataProtection` | Persistent key-ring path and application name used to decrypt Trakt state after restart. |
 
 ASP.NET environment overrides use double underscores, for example
 `Sync__ApiKey` and `MongoDb__ConnectionString`. Local secrets belong in the
 ignored `appsettings.Development.Local.json`; host secrets belong in
 `/opt/watchlist-prod/config/backend.env`.
 
-The production key-ring is mounted at `/var/lib/watchlist/keyring` from the
-private backend data directory. It must persist across container restarts; a
-new empty directory makes existing Trakt ciphertext unreadable.
+The v3 runtime has no ASP.NET Data Protection consumer. Existing host key data
+is preserved outside the current container contract only for prior-release
+rollback and is never deleted automatically.
 
 # Container Contract
 

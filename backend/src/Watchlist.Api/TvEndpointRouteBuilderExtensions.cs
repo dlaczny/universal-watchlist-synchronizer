@@ -3,12 +3,12 @@ using Watchlist.Application;
 namespace Watchlist.Api;
 
 /// <summary>
-/// Maps protected TV integration management endpoints.
+/// Maps TV export and retired integration endpoints.
 /// </summary>
 public static class TvEndpointRouteBuilderExtensions
 {
     /// <summary>
-    /// Adds the protected Trakt integration routes to the endpoint builder.
+    /// Adds the TV export and exact retired Trakt routes to the endpoint builder.
     /// </summary>
     public static IEndpointRouteBuilder MapTvEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -21,69 +21,21 @@ public static class TvEndpointRouteBuilderExtensions
             return snapshot is null ? Results.NotFound() : Results.Ok(snapshot);
         });
 
-        RouteGroupBuilder integrations = endpoints.MapGroup("/api/integrations")
-            .AddEndpointFilter<SyncApiKeyFilter>();
-
-        integrations.MapPost("/trakt/device/start", async (
-            ITraktConnectionService connectionService,
-            CancellationToken cancellationToken) =>
-        {
-            try
-            {
-                TraktDeviceStartDto result = await connectionService.StartDeviceAsync(
-                    cancellationToken);
-                return Results.Ok(result);
-            }
-            catch (TraktConnectionPendingException)
-            {
-                return Results.Json(
-                    new
-                    {
-                        code = "trakt_connection_pending",
-                        error = "A Trakt device authorization is already pending."
-                    },
-                    statusCode: StatusCodes.Status409Conflict);
-            }
-            catch (TraktUnavailableException)
-            {
-                return Results.Json(
-                    new
-                    {
-                        code = "trakt_unavailable",
-                        error = "Trakt is temporarily unavailable."
-                    },
-                    statusCode: StatusCodes.Status503ServiceUnavailable);
-            }
-            catch (TraktPersistenceUnavailableException)
-            {
-                return Results.Json(
-                    new
-                    {
-                        code = "trakt_persistence_unavailable",
-                        error = "Trakt connection persistence is temporarily unavailable."
-                    },
-                    statusCode: StatusCodes.Status503ServiceUnavailable);
-            }
-        });
-
-        integrations.MapGet("/trakt/status", async (
-            ITraktConnectionService connectionService,
-            CancellationToken cancellationToken) =>
-        {
-            TraktConnectionStatusDto result = await connectionService.GetStatusAsync(
-                cancellationToken);
-            return Results.Ok(result);
-        });
-
-        integrations.MapDelete("/trakt/connection", async (
-            ITraktConnectionService connectionService,
-            CancellationToken cancellationToken) =>
-        {
-            TraktConnectionStatusDto result = await connectionService.DisconnectAsync(
-                cancellationToken);
-            return Results.Ok(result);
-        });
+        endpoints.MapPost("/api/integrations/trakt/device/start", RetiredTraktIntegration);
+        endpoints.MapGet("/api/integrations/trakt/status", RetiredTraktIntegration);
+        endpoints.MapDelete("/api/integrations/trakt/connection", RetiredTraktIntegration);
 
         return endpoints;
+    }
+
+    private static IResult RetiredTraktIntegration()
+    {
+        return Results.Json(
+            new
+            {
+                code = "trakt_integration_retired",
+                error = "The Trakt integration is retired."
+            },
+            statusCode: StatusCodes.Status410Gone);
     }
 }

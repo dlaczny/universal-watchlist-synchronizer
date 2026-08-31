@@ -25,8 +25,9 @@ manual dispatch. It has read-only repository permission and these jobs:
 
 Actions and the MongoDB/Gitleaks images are pinned to immutable revisions or
 digests. No production credentials enter GitHub. Android work is deferred and
-is not a release prerequisite. TV read-model validation includes key-ring
-mount/configuration and checks that every TV mutation gate remains false.
+is not a release prerequisite. TV read-model validation includes strict Scrob
+configuration, absence of retired Trakt/key-ring runtime wiring, and checks
+that every TV mutation gate remains false.
 
 # Production Files
 
@@ -45,7 +46,6 @@ mount/configuration and checks that every TV mutation gate remains false.
 | `/opt/watchlist-prod/repository` | Dedicated detached production checkout. |
 | `/opt/watchlist-prod/config` | Mode-`0600` backend, worker, and deploy environment files. |
 | `/opt/watchlist-prod/data/worker` | SQLite, reports, and heartbeat. |
-| `/opt/watchlist-prod/data/backend/data-protection-keys` | Persistent protected Trakt key-ring mount. |
 | `/opt/watchlist-prod/state/last-successful.sha` | Atomic rollback release state. |
 | `/opt/watchlist-prod/state/previous-successful.sha` | Prior healthy release retained for audit/manual rollback. |
 | `/opt/watchlist-prod/deployer` | Stable scripts replaced only after a validated successful release. |
@@ -78,17 +78,20 @@ release images.
 # Secret Boundary
 
 - Public Git and GitHub Actions contain examples and placeholders only.
-- Backend, worker, MongoDB, Radarr, Plex, TMDB, and sync keys live only on the
+- Backend, worker, MongoDB, Radarr, Plex, TMDB, Scrob, and sync keys live only on the
   trusted host or ignored developer files.
 - The API image keeps its published runtime files world-readable so Compose can
   run it as the host service UID; credentials remain in the separately mounted,
   mode-`0600` host environment file.
 - The public Actions API requires no token for the polling rate used here.
 - Scripts never enable shell tracing or print environment-file contents.
-- The Trakt client secret and persisted key-ring stay host-local. Compose
-  hard-overrides all six TV mutation flags to `false`, even if an env file is
-  edited accidentally. A Phase 1 deployment is a read-model deployment, not a
-  Sonarr/Plex/Trakt-history rollout.
+- The deployer validates the required Scrob authority, private-HTTP opt-in,
+  API-key presence, and positive list ID without printing their values. Scrob
+  remains an independent Compose project reached through the explicit LAN
+  host authority, not loopback in the backend container.
+- Compose hard-overrides backend TV mutation flags to `false`; worker history
+  and cleanup flags remain locked false. Existing Trakt key data stays outside
+  the current container contract only for prior-release rollback.
 
 # Links
 

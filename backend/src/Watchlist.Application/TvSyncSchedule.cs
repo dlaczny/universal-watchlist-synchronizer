@@ -8,18 +8,11 @@ namespace Watchlist.Application;
 public static class TvSyncSchedule
 {
     public static TvGenerationKind? Decide(
-        TraktConnectionStatusDto connection,
         TvGenerationManifest? publishedManifest,
-        TraktActivityCursor? currentActivity,
+        ScrobTvSourceFingerprint? currentFingerprint,
         DateTimeOffset now,
         TimeSpan fullSyncInterval)
     {
-        ArgumentNullException.ThrowIfNull(connection);
-        if (!string.Equals(connection.Status, "connected", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
         if (now == default || now.Offset != TimeSpan.Zero)
         {
             throw new ArgumentException("The scheduler timestamp must be UTC.", nameof(now));
@@ -53,8 +46,12 @@ public static class TvSyncSchedule
             return TvGenerationKind.ScheduledFull;
         }
 
-        ArgumentNullException.ThrowIfNull(currentActivity);
-        return currentActivity != publishedManifest.ActivityCursor
+        if (currentFingerprint is null)
+        {
+            return null;
+        }
+
+        return currentFingerprint != publishedManifest.SourceFingerprintAfter
             ? TvGenerationKind.ActivityFull
             : null;
     }

@@ -10,15 +10,50 @@ timestamp: 2026-08-05T00:00:00Z
 version: 1.2.0
 ---
 
-# Historical runtime integration
+# Historical runtime integration retirement
+
+Trakt has no live runtime registration. The backend does not bind Trakt
+options, create a Trakt HTTP or OAuth client, decrypt an access token, poll a
+device flow, or schedule a Trakt read. The former routes are retained only as
+three exact compatibility tombstones:
+
+| Method and route | Response |
+|---|---|
+| `POST /api/integrations/trakt/device/start` | `410`, `code=trakt_integration_retired` |
+| `GET /api/integrations/trakt/status` | `410`, `code=trakt_integration_retired` |
+| `DELETE /api/integrations/trakt/connection` | `410`, `code=trakt_integration_retired` |
+
+The response is independent of sync-key presence and performs no redirect,
+token, upstream, or database operation. Unrelated integration routes are not
+shadowed.
+
+# Preserved Rollback Evidence
 
 Trakt was the Phase 1 authority for TV watchlist membership, watched progress,
 episode/season schedules, and show status. It is not an approved runtime
 dependency after the 2026-08-05 Scrob source-replacement decision. The OAuth,
 API, connection, and rate-limit material below is historical implementation
 and rollback evidence; it must not authorize a new Trakt call, OAuth flow, or
-deployment attempt. Retain it, the protected `trakt_connections` collection,
-and schema-v2 generations only through the Scrob migration and rollback window.
+deployment attempt. Retain the legacy types, protected `trakt_connections`
+collection, schema-v2 generations, verified Mongo backup, and prior release
+only through the Scrob migration and rollback window. The v3 runtime does not
+automatically read, alter, or drop `trakt_connections`;
+`MongoDb:TraktConnectionsCollectionName` remains solely so the legacy shape
+and a prior release can be interpreted.
+
+The cutover order is mandatory:
+
+1. complete and verify the protected Task 9 schema-v2 capture;
+2. deploy and reconcile Scrob plus the v3-only backend while preserving that
+   capture, `trakt_connections`, backup, and prior release;
+3. observe the full rollback window; and
+4. only after explicit operator acceptance, take a final backup and separately
+   remove the obsolete collection and host key-ring data.
+
+The ASP.NET Data Protection key ring had no consumer outside Trakt token
+protection. It is no longer a v3 image, Compose, or environment requirement.
+Existing host key data is not automatically deleted because a prior-release
+rollback may still need it during the rollback window.
 
 Scrob is the runtime TV source. See the approved [Scrob TV source replacement
 design](../superpowers/specs/2026-08-05-scrob-tv-source-replacement-design.md)
@@ -31,7 +66,7 @@ Do not execute this lifecycle during the current rollback hold. It documents
 the retained connection shape solely so migration and rollback evidence can be
 interpreted safely.
 
-The backend uses Trakt's device flow. Every `/api/integrations/*` route,
+The historical backend used Trakt's device flow. Every `/api/integrations/*` route,
 including the otherwise read-only Trakt status route, requires the sync key.
 Those protected routes start a device authorization, expose only the one-time
 user code in that start response, report safe connection status, and can
@@ -50,8 +85,9 @@ are protected with the persistent ASP.NET Data Protection key ring. The
 key-ring hosted service validates a writable key-ring before the service is
 ready; Production requires an absolute persistent path. A restart can decrypt
 the connection only with the original key-ring and application name. An
-unreadable connection is recovered by reconnecting; do not delete the old
-key-ring, because doing so also prevents recovery of other protected state.
+unreadable connection was recovered by reconnecting. Repository-wide consumer
+inspection found no non-Trakt protected state; retained key data matters only
+to a prior Trakt-capable release during the rollback window.
 
 ## Historical Complete Reads
 

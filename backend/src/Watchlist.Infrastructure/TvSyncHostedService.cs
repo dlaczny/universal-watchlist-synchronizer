@@ -8,25 +8,30 @@ using Watchlist.Domain;
 namespace Watchlist.Infrastructure;
 
 /// <summary>
-/// Polls relevant Trakt activity and publishes complete TV generations when due.
+/// Polls Scrob source fingerprints and publishes complete TV generations when due.
 /// </summary>
 public sealed class TvSyncHostedService(
-    ITraktConnectionService connectionService,
-    ITraktAccessTokenProvider accessTokenProvider,
-    ITraktTvClient traktClient,
+    IScrobTvClient scrobClient,
     ITvGenerationRepository generationRepository,
     ITvSyncService syncService,
     TimeProvider timeProvider,
-    IOptions<TraktOptions> options,
+    IOptions<ScrobOptions> options,
+    ITvSyncDelay delay,
+    ITvSyncStartupJitter startupJitter,
     ILogger<TvSyncHostedService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        TraktOptions configured = options.Value;
-        using PeriodicTimer timer = new(configured.ActivityPollInterval, timeProvider);
+        ScrobOptions configured = options.Value;
         try
         {
-            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
+            TimeSpan initialDelay = startupJitter.GetDelay(configured.MaximumStartupJitter);
+            if (initialDelay > TimeSpan.Zero)
+            {
+                await delay.DelayAsync(initialDelay, stoppingToken).ConfigureAwait(false);
+            }
+
+            while (!stoppingToken.IsCancellationRequested)
             {
                 try
                 {
@@ -40,6 +45,10 @@ public sealed class TvSyncHostedService(
                 {
                     LogFailure(exception);
                 }
+
+                await delay.DelayAsync(
+                    configured.SourcePollInterval,
+                    stoppingToken).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -48,35 +57,39 @@ public sealed class TvSyncHostedService(
     }
 
     private async Task RunCycleAsync(
-        TraktOptions configured,
+        ScrobOptions configured,
         CancellationToken cancellationToken)
     {
-        TraktConnectionStatusDto connection = await connectionService
-            .GetStatusAsync(cancellationToken)
-            .ConfigureAwait(false);
         PublishedTvGeneration? published = await generationRepository
             .GetPublishedAsync(cancellationToken)
             .ConfigureAwait(false);
-        TraktActivityCursor? currentActivity = null;
-        if (string.Equals(connection.Status, "connected", StringComparison.Ordinal))
+        DateTimeOffset now = timeProvider.GetUtcNow().ToUniversalTime();
+        TvGenerationKind? scheduled = TvSyncSchedule.Decide(
+            published?.Manifest,
+            published?.Manifest.SourceFingerprintAfter,
+            now,
+            configured.FullSyncInterval);
+        if (scheduled == TvGenerationKind.ScheduledFull)
         {
-            string accessToken = await accessTokenProvider
-                .GetValidAccessTokenAsync(cancellationToken)
-                .ConfigureAwait(false);
-            currentActivity = await traktClient
-                .GetLastActivitiesAsync(accessToken, cancellationToken)
-                .ConfigureAwait(false);
+            await syncService.SyncAsync(
+                TvGenerationKind.ScheduledFull,
+                cancellationToken).ConfigureAwait(false);
+            return;
         }
 
-        TvGenerationKind? kind = TvSyncSchedule.Decide(
-            connection,
+        ScrobTvSourceFingerprint currentFingerprint = await scrobClient
+            .GetFingerprintAsync(configured.ListId, cancellationToken)
+            .ConfigureAwait(false);
+        TvGenerationKind? activity = TvSyncSchedule.Decide(
             published?.Manifest,
-            currentActivity,
-            timeProvider.GetUtcNow().ToUniversalTime(),
+            currentFingerprint,
+            now,
             configured.FullSyncInterval);
-        if (kind is TvGenerationKind refreshKind)
+        if (activity == TvGenerationKind.ActivityFull)
         {
-            await syncService.SyncAsync(refreshKind, cancellationToken).ConfigureAwait(false);
+            await syncService.SyncAsync(
+                TvGenerationKind.ActivityFull,
+                cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -87,13 +100,10 @@ public sealed class TvSyncHostedService(
             TvPublishedGenerationInvalidException invalid => invalid.Code,
             TvSourceSnapshotRejectedException rejected when IsStableCode(rejected.Message) =>
                 rejected.Message,
-            TraktNotConnectedException => "trakt_not_connected",
-            TraktConnectionUnreadableException => "token_unreadable",
-            TraktRefreshRejectedException => "trakt_refresh_rejected",
-            TraktRateLimitedException => "trakt_rate_limited",
-            TraktUnavailableException => "trakt_unavailable",
-            TraktParseException => "trakt_parse_error",
-            TraktPersistenceUnavailableException => "trakt_persistence_unavailable",
+            ScrobSourceRaceException => "scrob_source_race",
+            ScrobSourceSnapshotRejectedException => "scrob_source_snapshot_rejected",
+            ScrobSourceMalformedException => "scrob_parse_error",
+            ScrobSourceUnavailableException => "scrob_unavailable",
             TmdbUnavailableException => "tmdb_unavailable",
             TmdbParseException => "tmdb_parse_error",
             TvGenerationRetentionException => "tv_generation_retention_failed",

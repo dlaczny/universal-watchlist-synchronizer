@@ -28,6 +28,8 @@ public sealed class TmdbOptions
 
     public TimeSpan ProviderCacheLifetime { get; init; } = TimeSpan.FromHours(24);
 
+    public TimeSpan MetadataRefreshInterval { get; init; } = TimeSpan.FromDays(1);
+
     private static IReadOnlyList<int> SnapshotProviderIds(IReadOnlyList<int> values)
     {
         return Array.AsReadOnly(values.ToArray());

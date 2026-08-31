@@ -13,6 +13,9 @@ public sealed class MongoUnavailableApiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+        builder.UseSetting("Scrob:BaseUrl", "https://scrob.example.test");
+        builder.UseSetting("Scrob:ApiKey", "mongo-unavailable-scrob-api-key");
+        builder.UseSetting("Scrob:ListId", "42");
 
         builder.ConfigureServices(services =>
         {

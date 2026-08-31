@@ -15,9 +15,10 @@ version: 0.7.1
 The backend serves cached MongoDB data to clients and complete desired movie
 state to the production worker. On the trusted LAN, browse/detail routes,
 read-only exports, and `GET /api/sync/status` require no API key. Every
-`POST /api/sync/*` route and **every** `/api/integrations/*` route (including
-`GET /api/integrations/trakt/status`) requires `X-Watchlist-Sync-Key` when
-`Sync:ApiKey` is configured; Production startup fails when that key is missing.
+`POST /api/sync/*` route requires `X-Watchlist-Sync-Key` when `Sync:ApiKey` is
+configured; Production startup fails when that key is missing. The three exact
+retired Trakt routes return the same `410 Gone` response with or without a
+sync key and perform no OAuth, upstream, or persistence operation.
 
 # Health And Browse
 
@@ -116,13 +117,9 @@ lifecycle transition or source snapshot.
 | `POST /api/sync/all` | Runs the established movie sequence and then one scheduled full TV generation when TV is wired; typed TV failures produce an HTTP `200` partial combined result. |
 
 TV source/validation/race failures publish no candidate and preserve the
-previous TV generation. Typed dependency failures use stable error responses;
-in particular, the server resumes a Trakt HTTP 429 with a positive
-`Retry-After` delay up to six times before returning `503` with
-`code=trakt_rate_limited`. That response retains the `Retry-After` header when
-Trakt supplied a positive delay, so callers can retry later without treating
-the source as invalid.
-the endpoint never converts a failed provider observation into unavailable.
+previous TV generation. Typed Scrob and TMDB dependency failures use stable,
+redacted error responses. The endpoint never converts a failed provider
+observation into unavailable.
 
 The successful manual TV sync result has this exact JSON shape:
 
@@ -143,9 +140,9 @@ no new `generationId` and preserves the previous published generation.
 
 # TV Generation Retention Failures
 
-Before acquiring a Trakt token, collecting any Trakt or TMDB source, staging a
-candidate, or changing the published pointer, `POST /api/sync/tv` requires a
-successful retention pass. A mandatory retention failure returns HTTP `503`
+Before collecting any Scrob or TMDB source, staging a candidate, or changing
+the published pointer, `POST /api/sync/tv` requires a successful retention
+pass. A mandatory retention failure returns HTTP `503`
 with this safe JSON body:
 
 ```json
@@ -172,24 +169,27 @@ returns the established HTTP `200` combined response with overall
 `tv_generation_retention_failed`. This TV result is non-mutation-capable and
 contains no secret or inner exception detail.
 
-# Trakt Connection Management
+# Retired Trakt Routes
 
-The Trakt management routes require the same `X-Watchlist-Sync-Key` as sync
-mutations. The backend returns the one-time user code only from the start
-response; status responses never expose device codes, user codes, access
-tokens, refresh tokens, client secrets, or protected values.
+The former management surface is permanently non-operational. Each exact
+route returns HTTP `410 Gone` with this stable body, regardless of sync-key
+presence:
+
+```json
+{
+  "code": "trakt_integration_retired",
+  "error": "The Trakt integration is retired."
+}
+```
 
 | Endpoint | Contract |
 |---|---|
-| `POST /api/integrations/trakt/device/start` | Starts device authorization and returns the verification URL, one-time user code, expiry, and polling interval. Repeating an unexpired start returns `409` with `code=trakt_connection_pending`. Trakt dependency failure returns `503` with `code=trakt_unavailable`; a critical connection-state persistence timeout returns `503` with `code=trakt_persistence_unavailable`. |
-| `GET /api/integrations/trakt/status` | Returns only the public connection status, connected/expiry timestamps, and stable last-error code. |
-| `DELETE /api/integrations/trakt/connection` | Removes the singleton Trakt connection and returns `status=disconnected`. |
+| `POST /api/integrations/trakt/device/start` | Returns the fixed retirement response. |
+| `GET /api/integrations/trakt/status` | Returns the fixed retirement response. |
+| `DELETE /api/integrations/trakt/connection` | Returns the fixed retirement response. |
 
-A successful device-token response that cannot be parsed or represented is
-treated as consumed: the pending authorization becomes non-pollable before the
-fixed parse error is reported. An unusable successful refresh similarly moves
-the connection to `refresh_required` while retaining only its protected stored
-credentials for explicit reconnection.
+These are exact route mappings, not a catch-all under `/api/integrations`.
+They never redirect, issue a token, contact Trakt, or read/write MongoDB.
 
 # Image Proxies
 
@@ -259,9 +259,8 @@ persisted backend sync status. Its optional TV object uses exact names:
 and `lastSourcePoll` is that generation's completed coherent collection time.
 `providerErrorCount` counts only canonical show/season provider-stage failures;
 identity failures and malformed enrichment diagnostics do not contribute.
-The protected `GET /api/integrations/trakt/status` is different: it reports
-only the Trakt connection state and must not be used as a substitute for this
-public operational status.
+The retired `GET /api/integrations/trakt/status` always returns `410` and must
+not be used as a substitute for this public operational status.
 
 # Links
 

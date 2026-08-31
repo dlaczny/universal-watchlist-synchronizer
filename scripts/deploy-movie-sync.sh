@@ -27,7 +27,6 @@ WATCHLIST_RUNTIME_GID="${WATCHLIST_RUNTIME_GID:-$(id -g)}"
 COMPOSE_RELATIVE_PATH="deploy/production/compose.yaml"
 BACKEND_ENV_FILE="$CONFIG_DIR/backend.env"
 WORKER_ENV_FILE="$CONFIG_DIR/worker.env"
-KEYRING_DIR="$DATA_DIR/backend/data-protection-keys"
 WORKER_CONTAINER="watchlist-prod-worker"
 WORKER_HEARTBEAT_FILE="${WORKER_HEARTBEAT_FILE:-$DATA_DIR/worker/last-run.json}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -70,6 +69,38 @@ worker_boolean() {
   [[ "$selected" == "true" || "$selected" == "false" ]] \
     || fail "$requested_key in worker.env must be true or false."
   printf '%s\n' "$selected"
+}
+
+backend_value() {
+  local requested_key="$1" key value selected="" matches=0
+  while IFS='=' read -r key value; do
+    if [[ "$key" == "$requested_key" ]]; then
+      selected="${value%$'\r'}"
+      matches=$((matches + 1))
+    fi
+  done <"$BACKEND_ENV_FILE"
+  [[ "$matches" -eq 1 ]] \
+    || fail "$requested_key must appear exactly once in backend.env."
+  printf '%s\n' "$selected"
+}
+
+validate_scrob_backend_config() {
+  local base_url allow_private_http api_key list_id
+  base_url="$(backend_value Scrob__BaseUrl)" || return 1
+  allow_private_http="$(backend_value Scrob__AllowPrivateLanHttp)" || return 1
+  api_key="$(backend_value Scrob__ApiKey)" || return 1
+  list_id="$(backend_value Scrob__ListId)" || return 1
+
+  [[ "$base_url" =~ ^https?://[^[:space:]]+$ ]] \
+    || fail "Scrob__BaseUrl in backend.env must be an absolute HTTP or HTTPS URL."
+  [[ "$allow_private_http" == "true" || "$allow_private_http" == "false" ]] \
+    || fail "Scrob__AllowPrivateLanHttp in backend.env must be true or false."
+  if [[ "$base_url" == http://* && "$allow_private_http" != "true" ]]; then
+    fail "Scrob__AllowPrivateLanHttp must be true for an HTTP Scrob URL."
+  fi
+  [[ -n "$api_key" ]] || fail "Scrob__ApiKey must not be empty in backend.env."
+  is_numeric_id "$list_id" && [[ "$list_id" != "0" ]] \
+    || fail "Scrob__ListId must be a positive numeric ID in backend.env."
 }
 
 compose_file() {
@@ -183,7 +214,6 @@ mkdir -p \
   "$DEPLOY_ROOT" \
   "$DEPLOY_ROOT/.docker" \
   "$CONFIG_DIR" \
-  "$KEYRING_DIR" \
   "$DATA_DIR/worker" \
   "$STATE_DIR" \
   "$DEPLOYER_DIR"
@@ -196,6 +226,7 @@ fi
 [[ -s "$BACKEND_ENV_FILE" ]] || fail "Missing backend environment file: $BACKEND_ENV_FILE"
 [[ -s "$WORKER_ENV_FILE" ]] || fail "Missing worker environment file: $WORKER_ENV_FILE"
 chmod 600 "$BACKEND_ENV_FILE" "$WORKER_ENV_FILE"
+validate_scrob_backend_config
 export TV_SYNC_ENABLED="$(worker_boolean TV_SYNC_ENABLED false)"
 export TV_SYNC_APPLY="$(worker_boolean TV_SYNC_APPLY false)"
 export TV_SYNC_ADOPT_EXISTING_DESTINATIONS="$(
@@ -203,8 +234,6 @@ export TV_SYNC_ADOPT_EXISTING_DESTINATIONS="$(
 )"
 is_numeric_id "$WATCHLIST_RUNTIME_UID" || fail "WATCHLIST_RUNTIME_UID must be numeric."
 is_numeric_id "$WATCHLIST_RUNTIME_GID" || fail "WATCHLIST_RUNTIME_GID must be numeric."
-chown "$WATCHLIST_RUNTIME_UID:$WATCHLIST_RUNTIME_GID" "$KEYRING_DIR"
-chmod 700 "$KEYRING_DIR"
 
 if [[ ! -d "$REPOSITORY_DIR/.git" ]]; then
   [[ ! -e "$REPOSITORY_DIR" || -z "$(ls -A "$REPOSITORY_DIR" 2>/dev/null)" ]] \

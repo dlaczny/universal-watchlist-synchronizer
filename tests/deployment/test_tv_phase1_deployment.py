@@ -78,14 +78,16 @@ def test_tv_phase_one_deployment_contract_is_secret_safe_and_mutation_locked() -
     production_api = production_compose["services"]["watchlist-api"]
     production_worker = production_compose["services"]["movie-sync-worker"]
     assert backend_api["env_file"] == ["${WATCHLIST_BACKEND_ENV_FILE:-./watchlist-backend.env}"]
-    assert backend_api["volumes"] == ["watchlist_backend_keyring:/var/lib/watchlist/keyring"]
-    assert backend_compose["volumes"] == {"watchlist_backend_keyring": None}
-    assert production_api["volumes"] == [
-        "${WATCHLIST_DATA_DIR:-./data}/backend/data-protection-keys:/var/lib/watchlist/keyring"
-    ]
+    assert "volumes" not in backend_api
+    assert "volumes" not in backend_compose
+    assert "volumes" not in production_api
     assert production_api["user"] == "${WATCHLIST_RUNTIME_UID:-10001}:${WATCHLIST_RUNTIME_GID:-10001}"
+    backend_gates = tuple(gate for gate in TV_GATES if gate != "TRAKT_HISTORY_SYNC_APPLY")
     for service in (backend_api, production_api):
-        assert service["environment"].items() >= {gate: "false" for gate in TV_GATES}.items()
+        assert service["environment"].items() >= {
+            gate: "false" for gate in backend_gates
+        }.items()
+        assert "TRAKT_HISTORY_SYNC_APPLY" not in service["environment"]
     assert production_worker["environment"].items() >= {
         gate: "false" for gate in TV_PERMANENTLY_DISABLED_GATES
     }.items()
@@ -93,19 +95,27 @@ def test_tv_phase_one_deployment_contract_is_secret_safe_and_mutation_locked() -
         assert production_worker["environment"][gate] == f"${{{gate}:-false}}"
     assert ":/app/tv-ro" not in PRODUCTION_COMPOSE.read_text(encoding="utf-8")
     assert "sync_tv.py" in (ROOT / "workers" / "vod-filter" / "Dockerfile").read_text(encoding="utf-8")
-    assert "install -d -o app -g app -m 0700 /var/lib/watchlist/keyring" in dockerfile
-    assert "$DATA_DIR/backend/data-protection-keys" in deploy_script
-    assert "chown \"$WATCHLIST_RUNTIME_UID:$WATCHLIST_RUNTIME_GID\"" in deploy_script
-    assert 'chmod 700 "$KEYRING_DIR"' in deploy_script
+    assert "/var/lib/watchlist/keyring" not in dockerfile
+    assert "data-protection-keys" not in deploy_script
+    assert "KEYRING_DIR" not in deploy_script
 
-    assert settings["DataProtection"] == {
-        "KeyRingPath": "/var/lib/watchlist/keyring",
-        "ApplicationName": "watchlist-api",
+    assert "DataProtection" not in settings
+    assert "Trakt" not in settings
+    assert settings["Scrob"] == {
+        "BaseUrl": "https://scrob.example.invalid",
+        "AllowPrivateLanHttp": False,
+        "ApiKey": "",
+        "ListId": 0,
+        "SourcePollInterval": "00:05:00",
+        "FullSyncInterval": "06:00:00",
+        "MaximumStartupJitter": "00:00:30",
+        "HttpTimeout": "00:00:30",
+        "HistoryPageSize": 100,
+        "MaximumHistoryPages": 1000,
+        "MaximumHistoryItems": 100000,
+        "MaximumNextUpItems": 10000,
+        "MaximumResponseBytes": 16777216,
     }
-    assert settings["Trakt"]["ClientId"] == ""
-    assert settings["Trakt"]["ClientSecret"] == ""
-    assert settings["Trakt"]["ActivityPollInterval"] == "00:05:00"
-    assert settings["Trakt"]["FullSyncInterval"] == "06:00:00"
     assert settings["TvGenerationRetention"] == {
         "MaxAge": "7.00:00:00",
         "MaxGenerations": 48,
@@ -114,7 +124,10 @@ def test_tv_phase_one_deployment_contract_is_secret_safe_and_mutation_locked() -
     assert settings["Tmdb"]["ProviderRegion"] == "PL"
     assert settings["Tmdb"]["OwnedProviderIds"] == [119, 1899, 1773]
     assert settings["Tmdb"]["ProviderCacheLifetime"] == "1.00:00:00"
-    assert local_settings["DataProtection"]["KeyRingPath"] == "../../../../.artifacts/data-protection-keys"
+    assert settings["Tmdb"]["MetadataRefreshInterval"] == "1.00:00:00"
+    assert "DataProtection" not in local_settings
+    assert local_settings["Scrob"]["BaseUrl"] == "http://192.168.50.163:7330"
+    assert local_settings["Scrob"]["AllowPrivateLanHttp"] is True
     assert settings["MongoDb"].items() >= {
         "TraktConnectionsCollectionName": "trakt_connections",
         "TvShowsCollectionName": "tv_shows",
@@ -126,14 +139,23 @@ def test_tv_phase_one_deployment_contract_is_secret_safe_and_mutation_locked() -
     production_backend_env = env_values(EXAMPLES[1])
     worker_env = env_values(EXAMPLES[2])
     for env in (backend_env, production_backend_env):
-        assert env["DataProtection__KeyRingPath"] == "/var/lib/watchlist/keyring"
+        assert "DataProtection__KeyRingPath" not in env
+        assert "Trakt__ClientId" not in env
+        assert "Trakt__ClientSecret" not in env
         assert env["Tmdb__ProviderRegion"] == "PL"
         assert [env[f"Tmdb__OwnedProviderIds__{index}"] for index in range(3)] == ["119", "1899", "1773"]
         assert env["Tmdb__ProviderCacheLifetime"] == "1.00:00:00"
-        assert env["Trakt__ClientId"] == ""
-        assert env["Trakt__ClientSecret"] == ""
-        for gate in TV_GATES:
+        assert env["Tmdb__MetadataRefreshInterval"] == "1.00:00:00"
+        assert env["Scrob__BaseUrl"] == "http://192.168.50.163:7330"
+        assert env["Scrob__AllowPrivateLanHttp"] == "true"
+        assert env["Scrob__ApiKey"] == ""
+        assert env["Scrob__ListId"] == ""
+        assert env["Scrob__SourcePollInterval"] == "00:05:00"
+        assert env["Scrob__FullSyncInterval"] == "06:00:00"
+        assert env["Scrob__MaximumStartupJitter"] == "00:00:30"
+        for gate in backend_gates:
             assert env[gate] == "false"
+        assert "TRAKT_HISTORY_SYNC_APPLY" not in env
     for gate in TV_GATES:
         assert worker_env[gate] == "false"
     assert worker_env["TV_SYNC_ENABLED"] == "false"

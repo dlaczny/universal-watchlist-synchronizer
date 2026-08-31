@@ -17,8 +17,7 @@ FROM runtime AS final
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && install -d -o app -g app -m 0700 /var/lib/watchlist/keyring
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=build --chown=app:app --chmod=0444 /app/publish .
 ENV ASPNETCORE_URLS=http://+:8080
 USER app

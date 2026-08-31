@@ -1239,7 +1239,7 @@ public sealed class TraktTvClientTests
     }
 
     [Fact]
-    public void AddWatchlistInfrastructure_RegistersSingletonTraktTvClientWithNamedHttpClient()
+    public void AddWatchlistInfrastructure_DoesNotRegisterRetiredTraktTvClient()
     {
         Dictionary<string, string?> settings = new()
         {
@@ -1254,19 +1254,14 @@ public sealed class TraktTvClientTests
                 .Build();
         ServiceCollection services = new();
         services.AddWatchlistInfrastructure(configuration);
-        using ServiceProvider provider = services.BuildServiceProvider();
-
-        ITraktTvClient first = provider.GetRequiredService<ITraktTvClient>();
-        ITraktTvClient second = provider.GetRequiredService<ITraktTvClient>();
-
-        first.Should().BeOfType<TraktTvClient>();
-        second.Should().BeSameAs(first);
+        services.Should().NotContain(descriptor =>
+            descriptor.ServiceType == typeof(ITraktTvClient));
     }
 
     [Theory]
     [InlineData(0)]
     [InlineData(101)]
-    public void AddWatchlistInfrastructure_WhenTraktPageSizeIsUnsupported_RejectsOptions(
+    public void AddWatchlistInfrastructure_WhenRetiredTraktPageSizeIsUnsupported_IgnoresIt(
         int pageSize)
     {
         Dictionary<string, string?> settings = new()
@@ -1275,7 +1270,10 @@ public sealed class TraktTvClientTests
             ["MongoDb:DatabaseName"] = "watchlist-tests",
             ["Trakt:BaseUrl"] = "https://api.trakt.tv",
             ["Trakt:ClientId"] = ClientId,
-            ["Trakt:PageSize"] = pageSize.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            ["Trakt:PageSize"] = pageSize.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["Scrob:BaseUrl"] = "https://scrob.example.test",
+            ["Scrob:ApiKey"] = "test-api-key",
+            ["Scrob:ListId"] = "123"
         };
         IConfiguration configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(settings)
@@ -1284,9 +1282,9 @@ public sealed class TraktTvClientTests
         services.AddWatchlistInfrastructure(configuration);
         using ServiceProvider provider = services.BuildServiceProvider();
 
-        Action action = () => _ = provider.GetRequiredService<IOptions<TraktOptions>>().Value;
+        Action action = () => _ = provider.GetRequiredService<IOptions<ScrobOptions>>().Value;
 
-        action.Should().Throw<OptionsValidationException>();
+        action.Should().NotThrow();
     }
 
     private static Func<Task> Operation(TraktTvClient client, string operation)

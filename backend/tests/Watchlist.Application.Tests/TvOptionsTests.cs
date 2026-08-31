@@ -205,8 +205,10 @@ public sealed class TvOptionsTests
             .Lifetime.Should().Be(ServiceLifetime.Singleton);
         services.Single(descriptor => descriptor.ServiceType == typeof(ITmdbProviderCatalogRepository))
             .Lifetime.Should().Be(ServiceLifetime.Singleton);
-        services.Single(descriptor => descriptor.ServiceType == typeof(ITraktOperationCoordinator))
+        services.Single(descriptor => descriptor.ServiceType == typeof(ITvSyncOperationCoordinator))
             .Lifetime.Should().Be(ServiceLifetime.Singleton);
+        services.Should().NotContain(descriptor =>
+            descriptor.ServiceType == typeof(ITraktOperationCoordinator));
         services.Single(descriptor => descriptor.ServiceType == typeof(TvGenerationRetentionPolicy))
             .Lifetime.Should().Be(ServiceLifetime.Singleton);
         services.Single(descriptor => descriptor.ServiceType == typeof(TvGenerationRetentionPlanner))

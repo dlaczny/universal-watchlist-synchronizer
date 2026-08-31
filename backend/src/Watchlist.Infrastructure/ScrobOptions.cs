@@ -4,7 +4,7 @@ public sealed class ScrobOptions
 {
     public const string SectionName = "Scrob";
 
-    public string BaseUrl { get; init; } = "https://localhost:7330";
+    public string BaseUrl { get; init; } = "https://scrob.example.invalid";
 
     public bool AllowPrivateLanHttp { get; init; }
 
@@ -15,6 +15,8 @@ public sealed class ScrobOptions
     public TimeSpan SourcePollInterval { get; init; } = TimeSpan.FromMinutes(5);
 
     public TimeSpan FullSyncInterval { get; init; } = TimeSpan.FromHours(6);
+
+    public TimeSpan MaximumStartupJitter { get; init; } = TimeSpan.FromSeconds(30);
 
     public TimeSpan HttpTimeout { get; init; } = TimeSpan.FromSeconds(30);
 

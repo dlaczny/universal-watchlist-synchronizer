@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Sockets;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -16,14 +15,6 @@ public static class DependencyInjection
         IConfiguration configuration)
     {
         services.Configure<MongoDbOptions>(configuration.GetSection(MongoDbOptions.SectionName));
-        IConfigurationSection dataProtectionSection = configuration.GetSection(
-            DataProtectionKeyRingOptions.SectionName);
-        services.Configure<DataProtectionKeyRingOptions>(dataProtectionSection);
-        DataProtectionKeyRingOptions keyRing =
-            dataProtectionSection.Get<DataProtectionKeyRingOptions>() ?? new();
-        services.AddDataProtection()
-            .SetApplicationName(keyRing.ApplicationName)
-            .PersistKeysToFileSystem(new DirectoryInfo(keyRing.KeyRingPath));
         services.AddOptions<LetterboxdOptions>()
             .Bind(configuration.GetSection(LetterboxdOptions.SectionName))
             .Validate(IsValidWatchlistUrl, "Letterboxd:WatchlistUrl must be an absolute HTTP or HTTPS URL.")
@@ -45,22 +36,9 @@ public static class DependencyInjection
             .Validate(
                 options => options.ProviderCacheLifetime > TimeSpan.Zero,
                 "Tmdb:ProviderCacheLifetime must be positive.")
-            .ValidateOnStart();
-        services.AddOptions<TraktOptions>()
-            .Bind(configuration.GetSection(TraktOptions.SectionName))
-            .Validate(options => Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out _), "Trakt:BaseUrl must be absolute.")
-            .Validate(
-                options => options.ActivityPollInterval > TimeSpan.Zero,
-                "Trakt:ActivityPollInterval must be positive.")
-            .Validate(
-                options => options.FullSyncInterval > TimeSpan.Zero,
-                "Trakt:FullSyncInterval must be positive.")
-            .Validate(
-                options => options.PageSize is >= 1 and <= TraktTvClient.MaximumPageSize,
-                "Trakt:PageSize must be between 1 and 100.")
             .Validate(
                 options => options.MetadataRefreshInterval > TimeSpan.Zero,
-                "Trakt:MetadataRefreshInterval must be positive.")
+                "Tmdb:MetadataRefreshInterval must be positive.")
             .ValidateOnStart();
         services.AddOptions<ScrobOptions>()
             .Bind(configuration.GetSection(ScrobOptions.SectionName))
@@ -79,6 +57,10 @@ public static class DependencyInjection
             .Validate(
                 options => options.FullSyncInterval == TimeSpan.FromHours(6),
                 "Scrob:FullSyncInterval must be six hours.")
+            .Validate(
+                options => options.MaximumStartupJitter >= TimeSpan.Zero
+                    && options.MaximumStartupJitter <= options.SourcePollInterval,
+                "Scrob:MaximumStartupJitter must be between zero and the source poll interval.")
             .Validate(
                 options => options.HttpTimeout > TimeSpan.Zero
                     && options.HttpTimeout <= TimeSpan.FromMinutes(5)
@@ -100,7 +82,8 @@ public static class DependencyInjection
                 "Scrob:MaximumNextUpItems must be between 1 and 100000.")
             .Validate(
                 options => options.MaximumResponseBytes is >= 1_024 and <= 64 * 1024 * 1024,
-                "Scrob:MaximumResponseBytes must be between 1 KiB and 64 MiB.");
+                "Scrob:MaximumResponseBytes must be between 1 KiB and 64 MiB.")
+            .ValidateOnStart();
         services.AddOptions<TvGenerationRetentionOptions>()
             .Bind(configuration.GetSection(TvGenerationRetentionOptions.SectionName))
             .Validate(
@@ -136,11 +119,10 @@ public static class DependencyInjection
         services.AddSingleton(serviceProvider =>
         {
             TmdbOptions tmdbOptions = serviceProvider.GetRequiredService<IOptions<TmdbOptions>>().Value;
-            TraktOptions traktOptions = serviceProvider.GetRequiredService<IOptions<TraktOptions>>().Value;
             return new TmdbEnrichmentSettings(
                 tmdbOptions.ProviderRegion,
                 tmdbOptions.OwnedProviderIds,
-                traktOptions.MetadataRefreshInterval,
+                tmdbOptions.MetadataRefreshInterval,
                 tmdbOptions.ProviderCacheLifetime);
         });
         services.AddSingleton<IMongoClient>(serviceProvider =>
@@ -154,21 +136,7 @@ public static class DependencyInjection
             IMongoClient client = serviceProvider.GetRequiredService<IMongoClient>();
             return client.GetDatabase(options.DatabaseName);
         });
-        services.AddSingleton<ITraktTokenProtector, DataProtectionTraktTokenProtector>();
-        services.AddSingleton<ITraktConnectionRepository, MongoTraktConnectionRepository>();
         services.AddSingleton<ITmdbProviderCatalogRepository, MongoTmdbProviderCatalogRepository>();
-        services.AddHttpClient(TraktOAuthClient.HttpClientName, (serviceProvider, httpClient) =>
-        {
-            TraktOptions options = serviceProvider.GetRequiredService<IOptions<TraktOptions>>().Value;
-            httpClient.BaseAddress = new Uri(options.BaseUrl);
-        });
-        services.AddSingleton<ITraktOAuthClient, TraktOAuthClient>();
-        services.AddHttpClient(TraktTvClient.HttpClientName, (serviceProvider, httpClient) =>
-        {
-            TraktOptions options = serviceProvider.GetRequiredService<IOptions<TraktOptions>>().Value;
-            httpClient.BaseAddress = new Uri(options.BaseUrl);
-        });
-        services.AddSingleton<ITraktTvClient, TraktTvClient>();
         services.AddHttpClient(ScrobTvClient.HttpClientName, (serviceProvider, httpClient) =>
             {
                 ScrobOptions options = serviceProvider
@@ -186,22 +154,8 @@ public static class DependencyInjection
             });
         services.AddSingleton<IScrobTvClient, ScrobTvClient>();
         services.AddSingleton<ScrobTvSourceCollector>();
-        services.AddSingleton<TraktConnectionService>(serviceProvider =>
-        {
-            TraktOptions traktOptions = serviceProvider
-                .GetRequiredService<IOptions<TraktOptions>>()
-                .Value;
-            return new TraktConnectionService(
-                serviceProvider.GetRequiredService<ITraktConnectionRepository>(),
-                serviceProvider.GetRequiredService<ITraktOAuthClient>(),
-                serviceProvider.GetRequiredService<ITraktTokenProtector>(),
-                serviceProvider.GetRequiredService<TimeProvider>(),
-                traktOptions.TokenRefreshSkew);
-        });
-        services.AddSingleton<ITraktConnectionService>(serviceProvider =>
-            serviceProvider.GetRequiredService<TraktConnectionService>());
-        services.AddSingleton<ITraktAccessTokenProvider>(serviceProvider =>
-            serviceProvider.GetRequiredService<TraktConnectionService>());
+        services.AddSingleton<IScrobTvSourceCollector>(serviceProvider =>
+            serviceProvider.GetRequiredService<ScrobTvSourceCollector>());
         services.AddSingleton<IWatchlistReadRepository, MongoWatchlistReadRepository>();
         services.AddSingleton<IWatchlistExportRepository, MongoWatchlistExportRepository>();
         services.AddSingleton<IWatchlistWriteRepository, MongoWatchlistWriteRepository>();
@@ -212,7 +166,7 @@ public static class DependencyInjection
         services.AddSingleton<ITvGenerationRetentionService, TvGenerationRetentionService>();
         services.AddSingleton<ITvShowReadRepository, MongoTvShowReadRepository>();
         services.AddSingleton<ILegacyTvMigrationService, MongoLegacyTvMigrationService>();
-        services.AddSingleton<ITraktOperationCoordinator, TraktOperationCoordinator>();
+        services.AddSingleton<ITvSyncOperationCoordinator, TvSyncOperationCoordinator>();
         services.AddSingleton<ILetterboxdSourceSnapshotRepository, MongoLetterboxdSourceSnapshotRepository>();
         services.AddSingleton<ITmdbMovieMetadataRepository, MongoTmdbMovieMetadataRepository>();
         services.AddSingleton<ISyncStatusReadRepository, MongoSyncStatusReadRepository>();
@@ -238,6 +192,8 @@ public static class DependencyInjection
         services.AddScoped<ITvExportService, TvExportService>();
         services.AddScoped<ITvStatusService, TvStatusService>();
         services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<ITvSyncDelay, TimeProviderTvSyncDelay>();
+        services.AddSingleton<ITvSyncStartupJitter, RandomTvSyncStartupJitter>();
         services.AddSingleton<LetterboxdSyncGate>();
         services.AddSingleton<IHttpRetryDelay, DefaultHttpRetryDelay>();
         services.AddHttpClient<ILetterboxdWatchlistClient, LetterboxdWatchlistClient>();
@@ -257,21 +213,18 @@ public static class DependencyInjection
         services.AddSingleton<ITmdbTvEnrichmentService, TmdbTvEnrichmentService>();
         services.AddSingleton<ITvSyncService>(serviceProvider =>
         {
-            TraktOptions traktOptions = serviceProvider
-                .GetRequiredService<IOptions<TraktOptions>>()
+            ScrobOptions scrobOptions = serviceProvider
+                .GetRequiredService<IOptions<ScrobOptions>>()
                 .Value;
-            return new TvSyncService(
-                serviceProvider.GetRequiredService<ITraktAccessTokenProvider>(),
-                serviceProvider.GetRequiredService<ITraktTvClient>(),
+            return TvSyncService.CreateScrob(
+                serviceProvider.GetRequiredService<IScrobTvSourceCollector>(),
+                scrobOptions.ListId,
                 serviceProvider.GetRequiredService<ITmdbTvEnrichmentService>(),
                 serviceProvider.GetRequiredService<ITvGenerationRepository>(),
                 serviceProvider.GetRequiredService<ITvGenerationRetentionService>(),
-                serviceProvider.GetRequiredService<ITraktOperationCoordinator>(),
-                serviceProvider.GetRequiredService<TimeProvider>(),
-                traktOptions.MetadataRefreshInterval);
+                serviceProvider.GetRequiredService<ITvSyncOperationCoordinator>(),
+                serviceProvider.GetRequiredService<TimeProvider>());
         });
-        services.AddHostedService<DataProtectionKeyRingHostedService>();
-        services.AddHostedService<TraktDeviceAuthorizationHostedService>();
         services.AddHostedService<MongoTvIndexHostedService>();
         services.AddHostedService<LegacyTvMigrationHostedService>();
         services.AddHostedService<MongoBootstrapHostedService>();

@@ -5,7 +5,7 @@ using Watchlist.Domain;
 namespace Watchlist.Application;
 
 /// <summary>
-/// Collects, validates, stages, and publishes one complete Trakt TV generation.
+/// Collects, validates, stages, and publishes one complete TV generation.
 /// </summary>
 public sealed class TvSyncService(
     ITraktAccessTokenProvider accessTokenProvider,
@@ -13,7 +13,7 @@ public sealed class TvSyncService(
     ITmdbTvEnrichmentService enrichmentService,
     ITvGenerationRepository generationRepository,
     ITvGenerationRetentionService retentionService,
-    ITraktOperationCoordinator operationCoordinator,
+    ITvSyncOperationCoordinator operationCoordinator,
     TimeProvider timeProvider,
     TimeSpan metadataRefreshInterval,
     IScrobTvSourceCollector? scrobSourceCollector = null,
@@ -33,7 +33,7 @@ public sealed class TvSyncService(
         ITmdbTvEnrichmentService enrichmentService,
         ITvGenerationRepository generationRepository,
         ITvGenerationRetentionService retentionService,
-        ITraktOperationCoordinator operationCoordinator,
+        ITvSyncOperationCoordinator operationCoordinator,
         TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(sourceCollector);

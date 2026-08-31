@@ -34,9 +34,10 @@ Read, in order:
 - Preserve unmanaged Radarr and Plex-watchlist rows except for the explicit
   watched and manually observed Radarr-removal authorizations.
 - Keep credentials out of Git, logs, reports, Android, and GitHub Actions.
-- Treat Phase 1 Trakt TV generations as implemented backend behavior. Keep
-  Android TV deferred until an explicit user request, and keep Plex history,
-  Trakt writes, Sonarr, and Plex-watchlist TV mutations outside Phase 1.
+- Treat Scrob schema-v3 TV generations as implemented backend behavior while
+  preserving captured schema-v2/Trakt state only for migration and rollback.
+  Keep Android TV deferred until an explicit user request, and keep Plex
+  history writes, source writes, and direct backend destination mutations out.
 - Update OKF whenever behavior, contracts, ownership, deployment, or operations
   change.
 

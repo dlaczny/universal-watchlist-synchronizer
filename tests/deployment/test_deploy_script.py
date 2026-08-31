@@ -78,6 +78,7 @@ def run_fake_deployer(
     previous_sha: str = "",
     fail_first_healthcheck: bool = False,
     stale_worker_heartbeat: bool = False,
+    backend_env: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
     deploy_root = tmp_path / "watchlist-prod"
     repository = deploy_root / "repository"
@@ -96,7 +97,17 @@ def run_fake_deployer(
     shutil.copy2(ROOT / "deploy/production/compose.yaml", repository / "deploy/production/compose.yaml")
     shutil.copy2(SCRIPT, repository / "scripts/deploy-movie-sync.sh")
     shutil.copy2(ROOT / "scripts/check-movie-ci.py", repository / "scripts/check-movie-ci.py")
-    (config / "backend.env").write_text("Sync__ApiKey=test-only\n", encoding="utf-8")
+    valid_backend_env = (
+        "Sync__ApiKey=test-only\n"
+        "Scrob__BaseUrl=http://192.168.50.163:7330\n"
+        "Scrob__AllowPrivateLanHttp=true\n"
+        "Scrob__ApiKey=scrob-test-only\n"
+        "Scrob__ListId=42\n"
+    )
+    (config / "backend.env").write_text(
+        backend_env if backend_env is not None else valid_backend_env,
+        encoding="utf-8",
+    )
     (config / "worker.env").write_text(
         "WATCHLIST_APP_SYNC_KEY=test-only\n"
         "TV_SYNC_ENABLED=true\n"
@@ -190,7 +201,7 @@ def test_deployer_runs_validated_release_with_fake_boundaries(tmp_path: Path) ->
 
     assert result.returncode == 0, result.stderr
     assert (deploy_root / "state/last-successful.sha").read_text(encoding="utf-8").strip() == SHA
-    assert (deploy_root / "data/backend/data-protection-keys").is_dir()
+    assert not (deploy_root / "data/backend/data-protection-keys").exists()
     log = command_log.read_text(encoding="utf-8")
     assert f"checkout --detach --force {SHA}" in log
     assert "compose" in log and "build --pull" in log
@@ -198,6 +209,28 @@ def test_deployer_runs_validated_release_with_fake_boundaries(tmp_path: Path) ->
     assert "docker-tv-flags true/true/false" in log
     assert "test-only" not in result.stdout
     assert "test-only" not in result.stderr
+
+
+def test_deployer_rejects_missing_scrob_configuration_without_printing_values(
+    tmp_path: Path,
+) -> None:
+    secret = "must-not-be-printed"
+    result, _, command_log = run_fake_deployer(
+        tmp_path,
+        backend_env=(
+            "Sync__ApiKey=test-only\n"
+            "Scrob__BaseUrl=http://192.168.50.163:7330\n"
+            "Scrob__AllowPrivateLanHttp=true\n"
+            f"Scrob__ApiKey={secret}\n"
+            "Scrob__ListId=\n"
+        ),
+    )
+
+    assert result.returncode != 0
+    assert "Scrob__ListId" in result.stderr
+    assert secret not in result.stdout
+    assert secret not in result.stderr
+    assert not command_log.exists()
 
 
 def test_deployer_waits_for_api_before_starting_worker(tmp_path: Path) -> None:

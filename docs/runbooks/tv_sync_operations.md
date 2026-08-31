@@ -90,6 +90,17 @@ The approved image is the multi-architecture OCI index for
 ghcr.io/ellite/scrob:1.52.1-omnibus@sha256:9c62a92d2952ff53445f9b95c785d9ecb9dd628698f4398667359129d9eeb0dd
 ```
 
+Because Scrob is an independently managed Compose project, the backend
+container cannot reach it through `localhost` or a `scrob` service name. The
+production backend environment uses the explicit host-LAN authority
+`Scrob__BaseUrl=http://192.168.50.163:7330` with
+`Scrob__AllowPrivateLanHttp=true`. Set the protected `Scrob__ApiKey` and the
+positive immutable dedicated `Scrob__ListId` before deployment; the deployer
+checks their presence without printing values and backend option validation
+fails startup on an invalid contract. Keep the exact five-minute source poll,
+six-hour scheduled full interval, and bounded startup jitter from the checked-in
+example.
+
 `scripts/resolve-scrob-image.sh` accepts only `1.52.1-omnibus` and prints the
 immutable reference. A different output blocks release review. The service
 binds only `192.168.50.163:7330`, caps itself at one CPU and 1200 MiB, keeps
@@ -579,29 +590,25 @@ fresh collection rather than replaying an old plan.
 
 # Historical Trakt Device Authorization And Key-Ring Recovery
 
-This section is retained only for rollback and migration evidence. Do not start
-a Trakt device authorization while the current hold is active. Never put a
+This section is retained only for a prior-release rollback and migration
+evidence. The v3 runtime returns `410` with
+`code=trakt_integration_retired` from all three former Trakt routes and does not
+mount or consume a key ring. Do not start a Trakt device authorization while
+the current hold is active. Never put a
 device/user code, access/refresh token, client secret, protected ciphertext,
 sync key, Plex token, or connection string in a ticket, report, shell history,
 or ledger.
 
-```bash
-curl -fsS -X POST -H "X-Watchlist-Sync-Key: $SYNC_KEY" \
-  http://127.0.0.1:5000/api/integrations/trakt/device/start
-```
-
-For an unreadable connection, preserve
+For a prior release with an unreadable connection, preserve
 `/opt/watchlist-prod/data/backend/data-protection-keys` for recovery and
-audit. Verify the configured `DataProtection__KeyRingPath`, application name,
-ownership, and mounted volume. If the original keys cannot be restored,
-disconnect the unusable singleton through the protected endpoint and complete a
-new device authorization; do not delete the old key-ring as a first response.
+audit. Do not delete it automatically: the prior release's own Compose and
+configuration may remount it during the rollback window. Repository-wide
+consumer inspection found no non-Trakt key-ring use, so it is not a current
+deployment requirement.
 
-Back up the key-ring through the host's protected backup process, retain old
-keys through the maximum token lifetime plus rollback window, and restart one
-API instance after validating it can read connection status. Replacing the
-whole key-ring directory or application name is a destructive credential
-migration and requires supervised reconnection.
+Retain old keys through the rollback window. Only after explicit operator
+acceptance and a final Mongo backup may the obsolete `trakt_connections`
+collection and key-ring data be removed as separate supervised cleanup.
 
 # TV Generation Retention Rollout
 

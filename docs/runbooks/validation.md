@@ -46,15 +46,17 @@ the first-write bootstrap manifest, publish-last operational manifests,
 active/watched/reactivated transitions, active-only reads, and coherent watched
 export.
 
-TV coverage must include protected Trakt connection/key-ring restart behavior,
-complete paginated reads, cursor-race rejection, publish-last generation
+TV coverage must include absence of retired Trakt/key-ring runtime registration,
+strict Scrob option validation, complete paginated reads, fingerprint-race rejection, publish-last generation
 reads, provider `unknown`/`stale` behavior, legacy-row migration, TV browse
 state validation, schema-v3 export serialization (`sourceMembership`, source
 counts, TMDB episode identity, per-season `polandAvailability`, and aggregate
 availability), schema-v2 public/export rejection, and all locked-false
 history/cleanup gates.
-Scheduling tests must prove a six-hour scheduled full-sync interval and the
-unchanged five-minute activity poll.
+Scheduling tests must prove one bounded startup jitter, strict non-overlap, a
+six-hour scheduled full-sync interval, unchanged five-minute fingerprint poll,
+clean cancellation, fixed-delay recovery after redacted errors, and no
+duplicate generation for an unchanged fingerprint.
 
 Retention planner and Mongo repository coverage must prove:
 
@@ -72,8 +74,8 @@ Retention planner and Mongo repository coverage must prove:
   manifests, with idempotent retries and convergence.
 
 TV orchestration and contract coverage must prove mandatory retention runs
-under the coordinator after current-generation validation but before token or
-source access. A mandatory failure must perform no token/source call and no
+under the coordinator after current-generation validation but before source
+access. A mandatory failure must perform no source call and no
 candidate, staging, or pointer write; it must preserve the readable current
 generation and map to stable redacted API, hosted-service, and combined-sync
 results. The direct endpoint mapping is HTTP `503` with
@@ -131,8 +133,9 @@ docker build -t watchlist-worker:validation workers\vod-filter
 
 Verify image healthchecks, non-root users, backend `/healthz`, and a `401`
 response from an unauthenticated `POST /api/sync/movies` when a sync key is set.
-Also inspect resolved Compose configuration for the persistent backend key-ring
-mount. The checked-in deployment must retain `TV_SYNC_APPLY=false`,
+Also inspect resolved Compose configuration for strict Scrob settings and the
+absence of retired Trakt secrets and backend key-ring mounts. The checked-in
+deployment must retain `TV_SYNC_APPLY=false`,
 `TV_SYNC_ADOPT_EXISTING_DESTINATIONS=false`, every history/cleanup setting
 false, and no media-root mount. `TV_SYNC_ENABLED` is disabled by default in the
 worker configuration; enabling collection on a host must not turn on apply.

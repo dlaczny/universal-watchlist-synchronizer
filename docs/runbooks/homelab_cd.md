@@ -27,7 +27,6 @@ push SHA.
 | `/opt/watchlist-prod/config/worker.env` | Worker credentials, policy, and interval. |
 | `/opt/watchlist-prod/config/deploy.env` | Public repository/deployment settings only. |
 | `/opt/watchlist-prod/data/worker` | SQLite, reports, and heartbeat. |
-| `/opt/watchlist-prod/data/backend/data-protection-keys` | Persistent ASP.NET Data Protection key ring for Trakt state. |
 | `/opt/watchlist-prod/state/last-successful.sha` | Current rollback reference. |
 | `/opt/watchlist-prod/state/previous-successful.sha` | Prior successful release SHA after a later cutover. |
 | `/opt/watchlist-prod/deployer` | Stable validated deploy scripts. |
@@ -48,10 +47,11 @@ checkout and first-cutover backend rollback.
    `WATCHLIST_APP_SYNC_FIRST=true`, `WATCHLIST_APP_SYNC_TIMEOUT_SECONDS=900`,
    `MOVIE_SYNC_APPLY=false`, and
    `MOVIE_SYNC_ALLOW_WATCHED_FILE_DELETION=false` for the first release.
-   Keep every `TRAKT_HISTORY_SYNC_APPLY` and `TV_SYNC_*` value false. Compose
-   overrides them false for Phase 1 in every case. Set
-   `DataProtection__KeyRingPath=/var/lib/watchlist/keyring` and preserve its
-   private host mount across releases.
+   Keep every worker `TRAKT_HISTORY_SYNC_APPLY` and `TV_SYNC_*` value false.
+   Configure the backend's protected Scrob API key and positive dedicated-list
+   ID. Use `Scrob__BaseUrl=http://192.168.50.163:7330` with
+   `Scrob__AllowPrivateLanHttp=true`; `localhost` would resolve inside the API
+   container and cannot reach the independently managed Scrob service.
 5. Install the validated `deploy-movie-sync.sh` and `check-movie-ci.py` under
    `/opt/watchlist-prod/deployer`.
 6. Install the service and timer from `deploy/local-cd/systemd/` under

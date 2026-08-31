@@ -49,9 +49,9 @@ Android TV --> backend read APIs only (client work is deferred)
 - Scrob supplies TV source/progress state; TMDB supplies exact-ID TV metadata
   and per-season Poland (`PL`) provider observations. The backend alone owns
   their credentials, generation publication, lifecycle reduction, and the
-  immutable schema-v3 desired-state export. Temporary Trakt runtime
-  registration remains until its retirement task, but it is not valid
-  schema-v3 read or export authority.
+  immutable schema-v3 desired-state export. Trakt runtime registration is
+  retired; only its legacy collection/types and captured schema-v2 evidence
+  remain for the bounded migration and rollback window.
 - Android clients call only backend read APIs and contain no integration
   credentials. Android TV feature work is deferred until explicitly requested.
 - The TV worker contract reads one schema-v3 export plus live Sonarr, Plex TV-library,
