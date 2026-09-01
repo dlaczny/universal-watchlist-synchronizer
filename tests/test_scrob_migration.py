@@ -1263,7 +1263,8 @@ def test_migration_output_rejects_foreign_owned_existing_target(
         observed = original_lstat(path)
         return ForeignOwnedStat(observed) if path == target else observed
 
-    monkeypatch.setattr(module.os, "geteuid", lambda: 1000, raising=False)
+    parent_uid = original_lstat(target.parent).st_uid
+    monkeypatch.setattr(module.os, "geteuid", lambda: parent_uid, raising=False)
     monkeypatch.setattr(Path, "lstat", foreign_target_lstat)
 
     with pytest.raises(module.MigrationError, match="^output_target_unsafe$"):

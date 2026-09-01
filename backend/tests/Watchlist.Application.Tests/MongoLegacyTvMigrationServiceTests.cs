@@ -343,7 +343,10 @@ public sealed class MongoLegacyTvMigrationServiceTests : IAsyncLifetime
                 [$"{MongoDbOptions.SectionName}:DatabaseName"] = databaseName,
                 [$"{MongoDbOptions.SectionName}:WatchlistItemsCollectionName"] =
                     WatchlistItemsCollection,
-                [$"{MongoDbOptions.SectionName}:SyncRunsCollectionName"] = "sync_runs"
+                [$"{MongoDbOptions.SectionName}:SyncRunsCollectionName"] = "sync_runs",
+                [$"{ScrobOptions.SectionName}:BaseUrl"] = "https://scrob.example.invalid",
+                [$"{ScrobOptions.SectionName}:ListId"] = "1",
+                [$"{ScrobOptions.SectionName}:ApiKey"] = "test-only"
             })
             .Build();
         ServiceCollection services = new();

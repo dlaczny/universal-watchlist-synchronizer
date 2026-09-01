@@ -116,8 +116,8 @@ public sealed class MongoTvIndexHostedServiceTests : IAsyncLifetime
         });
         traktIdentity["partialFilterExpression"]["documentKind"].AsString
             .Should().Be("generation");
-        traktIdentity["partialFilterExpression"]["traktId"]["$gt"].AsInt32
-            .Should().Be(0);
+        traktIdentity["partialFilterExpression"]["traktId"]["$gt"].ToInt64()
+            .Should().Be(0L);
         BsonDocument tmdbIdentity =
             showIndexes["ux_tv_shows_generation_tmdb_identity_v3"];
         tmdbIdentity["unique"].AsBoolean.Should().BeTrue();
@@ -360,7 +360,10 @@ public sealed class MongoTvIndexHostedServiceTests : IAsyncLifetime
                 [$"{MongoDbOptions.SectionName}:DatabaseName"] = databaseName,
                 [$"{MongoDbOptions.SectionName}:WatchlistItemsCollectionName"] =
                     "watchlist_items",
-                [$"{MongoDbOptions.SectionName}:SyncRunsCollectionName"] = "sync_runs"
+                [$"{MongoDbOptions.SectionName}:SyncRunsCollectionName"] = "sync_runs",
+                [$"{ScrobOptions.SectionName}:BaseUrl"] = "https://scrob.example.invalid",
+                [$"{ScrobOptions.SectionName}:ListId"] = "1",
+                [$"{ScrobOptions.SectionName}:ApiKey"] = "test-only"
             })
             .Build();
         ServiceCollection services = new();
