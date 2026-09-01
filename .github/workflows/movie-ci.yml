@@ -30,14 +30,14 @@ jobs:
       - name: Validate OKF bundle
         run: python tests/validate_okf.py
 
+      - name: Enforce TV rollout repository policy
+        run: python scripts/check-tv-rollout-policy.py
+
       - name: Install deployment test dependency
         run: python -m pip install "pytest>=8.0.0" "PyYAML>=6.0.0"
 
-      - name: Test deployment tooling
-        run: python -m pytest tests/deployment -q
-
-      - name: Test TV deployment contract
-        run: python -m pytest tests/deployment/test_tv_phase1_deployment.py -q
+      - name: Test Scrob TV rollout contracts
+        run: python -m pytest tests -q
 
   backend:
     name: Backend tests

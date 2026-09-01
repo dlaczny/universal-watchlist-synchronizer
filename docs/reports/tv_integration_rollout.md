@@ -28,6 +28,30 @@ push remain disabled; the worker is the sole Sonarr and Plex Watchlist writer.
 TV cleanup, terminal deletion, no-recycle-bin deletion, Plex-library mutation,
 and history writes remain disabled.
 
+# 2026-09-01 Release-Validation Gate
+
+The candidate adds a tracked-tree rollout-policy scan to Movie CI alongside
+the full repository Python suite, backend Release suite, worker suite, OKF,
+container builds, and pinned redacted Gitleaks scans. The policy check reports
+only a stable rule code and path, never a matched value; it rejects mutable
+Scrob `latest` images, credentialed MongoDB URIs, committed runtime secrets,
+private-media fixture paths, and enabled destructive TV gates.
+
+This is local/CI gate coverage only. It neither contacts Scrob, Plex, Sonarr,
+Radarr, TMDB, MongoDB Atlas, nor the production host, and it is not permission
+to advance the cutover hold. Actual command results are recorded only after
+the complete available release-validation run finishes.
+
+| Check | Redacted local evidence | Outcome |
+|---|---|---|
+| Tracked-tree policy and repository tests | Policy check, `pytest tests -q`, and OKF validation | Passed: 223 tests, 8 documented Windows-only skips; policy and OKF passed. |
+| Worker regression | Full worker suite plus production-entrypoint compilation | Passed: 407 tests and compilation. |
+| Backend Release artifacts | Restore, Release build, and API publish | Passed: 0 warnings and 0 errors. |
+| Backend non-stateful source focus | Scheduler, Scrob client/options/runtime-registration, and Trakt/key-ring-isolation tests | Passed: 61 tests. |
+| Backend API full suite | Release solution invocation | Passed: 92 API tests. |
+| MongoDB-backed application suite | Release solution invocation | Not run to completion: this workstation has no MongoDB 8 listener at `localhost:27017`; connection-refused timeouts are infrastructure-only. CI remains the required full-stateful gate. |
+| Compose configuration | Docker engine availability check | Not run: Docker Desktop Linux engine is unavailable on this workstation. CI/approved host remains required. |
+
 # Historical 2026-07-29 Reversible Destination Evidence
 
 The following evidence records the historical schema-v2 Trakt-backed release

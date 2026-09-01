@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import importlib.util
 from pathlib import Path
 import re
+import subprocess
+import sys
 
 import yaml
 
@@ -17,6 +20,7 @@ LOCAL_APPSETTINGS = (
 DOCKERFILE = ROOT / "backend" / "src" / "Watchlist.Api" / "Dockerfile"
 DEPLOY_SCRIPT = ROOT / "scripts" / "deploy-movie-sync.sh"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "movie-ci.yml"
+ROLLOUT_POLICY_CHECK = ROOT / "scripts" / "check-tv-rollout-policy.py"
 EXAMPLES = (
     ROOT / "deploy" / "backend" / "watchlist-backend.env.example",
     ROOT / "deploy" / "production" / "backend.env.example",
@@ -174,4 +178,92 @@ def test_tv_phase_one_deployment_contract_is_secret_safe_and_mutation_locked() -
     assert "python -m pytest -q" in workflow
     assert "sync_tv.py" in workflow
     assert 'python -m pip install "pytest>=8.0.0" "PyYAML>=6.0.0"' in workflow
-    assert "python -m pytest tests/deployment/test_tv_phase1_deployment.py -q" in workflow
+    assert "python -m pytest tests -q" in workflow
+
+
+def test_tv_rollout_policy_scan_is_a_ci_gate_and_accepts_the_tracked_tree() -> None:
+    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
+
+    assert ROLLOUT_POLICY_CHECK.is_file()
+    assert "python scripts/check-tv-rollout-policy.py" in workflow
+    assert "python -m pytest tests -q" in workflow
+
+    result = subprocess.run(
+        [sys.executable, str(ROLLOUT_POLICY_CHECK)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_tv_rollout_policy_rejects_each_prohibited_tracked_runtime_surface(
+    monkeypatch,
+) -> None:
+    specification = importlib.util.spec_from_file_location("tv_rollout_policy", ROLLOUT_POLICY_CHECK)
+    assert specification is not None
+    assert specification.loader is not None
+    policy = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(policy)
+
+    contents = {
+        Path("deploy/scrob/compose.yaml"): "image: ghcr.io/ellite/scrob:latest\n",
+        Path("deploy/production/backend.env"): "TV_SYNC_APPLY=true\n",
+        Path("backend/src/Watchlist.Api/appsettings.Production.json"): (
+            '"ConnectionString": "mongodb://operator:secret@mongo.example/watchlist"\n'
+        ),
+        Path("deploy/production/worker.env"): "ApiKey=committed-value\n",
+        Path("tests/fixtures/private/media.json"): "{}\n",
+    }
+    monkeypatch.setattr(policy, "tracked_files", lambda: list(contents))
+    monkeypatch.setattr(policy, "read_text", lambda path: contents[path])
+
+    assert policy.violations() == [
+        "mutable_scrob_image:deploy/scrob/compose.yaml",
+        "destructive_tv_gate:deploy/production/backend.env",
+        "mongo_uri_with_credentials:backend/src/Watchlist.Api/appsettings.Production.json",
+        "committed_runtime_secret:deploy/production/worker.env",
+        "private_media_fixture:tests/fixtures/private/media.json",
+    ]
+
+
+def test_tv_rollout_policy_does_not_flag_its_own_detector_when_tracked(monkeypatch) -> None:
+    specification = importlib.util.spec_from_file_location("tv_rollout_policy", ROLLOUT_POLICY_CHECK)
+    assert specification is not None
+    assert specification.loader is not None
+    policy = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(policy)
+
+    self_path = Path("scripts/check-tv-rollout-policy.py")
+    monkeypatch.setattr(policy, "tracked_files", lambda: [self_path])
+    monkeypatch.setattr(policy, "read_text", lambda path: ROLLOUT_POLICY_CHECK.read_text(encoding="utf-8"))
+
+    assert policy.violations() == []
+
+
+def test_tv_rollout_policy_rejects_quoted_commented_and_template_destructive_gates(
+    monkeypatch,
+) -> None:
+    specification = importlib.util.spec_from_file_location("tv_rollout_policy", ROLLOUT_POLICY_CHECK)
+    assert specification is not None
+    assert specification.loader is not None
+    policy = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(policy)
+
+    contents = {
+        Path("deploy/quoted.env"): 'TV_SYNC_APPLY="true"\n',
+        Path("deploy/commented.env"): "TV_SYNC_APPLY=true # temporary\n",
+        Path("deploy/quoted.yaml"): "TV_SYNC_APPLY: 'true'\n",
+        Path("deploy/template.yaml"): "TV_SYNC_APPLY: ${TV_SYNC_APPLY:-true}\n",
+    }
+    monkeypatch.setattr(policy, "tracked_files", lambda: list(contents))
+    monkeypatch.setattr(policy, "read_text", lambda path: contents[path])
+
+    assert policy.violations() == [
+        "destructive_tv_gate:deploy/quoted.env",
+        "destructive_tv_gate:deploy/commented.env",
+        "destructive_tv_gate:deploy/quoted.yaml",
+        "destructive_tv_gate:deploy/template.yaml",
+    ]

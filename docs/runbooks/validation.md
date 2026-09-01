@@ -14,6 +14,8 @@ version: 0.6.2
 
 ```powershell
 python tests\validate_okf.py
+python scripts\check-tv-rollout-policy.py
+python -m pytest tests -q
 python -m pytest tests\test_tv_destination_plan_docs.py -q
 python -m pytest tests\deployment -q
 python -m py_compile scripts\check-movie-ci.py
@@ -163,6 +165,12 @@ Pop-Location
 Passing local validation proves only the build and test gates. Production
 report-only, adoption, reversible apply, and convergence evidence belongs in
 the rollout ledger after each real host stage.
+
+`scripts/check-tv-rollout-policy.py` scans the tracked runtime tree without
+printing matched content. It blocks mutable Scrob `latest` references,
+credentialed MongoDB URIs, non-empty runtime credential settings, committed
+private-media fixture paths, and any enabled destructive TV gate. It
+complements (rather than replaces) the pinned redacted Gitleaks scans below.
 
 # Secrets
 
