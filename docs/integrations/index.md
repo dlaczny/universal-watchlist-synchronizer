@@ -1,7 +1,8 @@
 # Integrations
 
 - [Letterboxd](letterboxd.md) - Movie watchlist source.
-- [Trakt](trakt.md) - Protected TV watchlist, progress, schedules, and status source.
+- [Trakt](trakt.md) - Historical Trakt migration and rollback evidence; runtime routes are retired.
+- [Scrob](../architecture/tv_sync_read_model.md) - Active TV membership and watched-progress source.
 - [TMDB](tmdb.md) - Movie/TV metadata, artwork, and Poland provider observations.
 - [Plex](plex.md) - Availability source and Plex image proxy origin.
 - [MongoDB](mongodb.md) - Normalized read model and sync history.

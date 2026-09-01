@@ -8,8 +8,8 @@ tags:
   - sonarr
   - plex
   - operations
-timestamp: 2026-08-30T00:00:00Z
-version: 1.14.0
+timestamp: 2026-09-01T00:00:00Z
+version: 1.15.0
 ---
 
 # Safety Boundary
@@ -18,14 +18,18 @@ The approved [Scrob TV source replacement
 design](../superpowers/specs/2026-08-05-scrob-tv-source-replacement-design.md)
 and [implementation
 plan](../superpowers/plans/2026-08-05-scrob-tv-source-replacement.md) govern
-this runbook. Scrob/schema-v3 is the approved target runtime contract, but it
-is not deployed until the later implementation and cutover tasks complete. The
-retained production binary remains Trakt-shaped and read-only; it must not make
-new Trakt calls while the rollback hold is active. After cutover, Scrob is the
-runtime TV source. It is source-only: Scrob destination writes are prohibited, including direct Sonarr/Radarr writes, Plex
+this runbook. Scrob is the active repository runtime TV source and schema v3 is
+the only normal public and worker contract. It is source-only: Scrob destination writes are prohibited,
+including direct Sonarr/Radarr writes, Plex
 Watchlist push, and Plex-Watchlist-to-arr automation. The backend remains the
 only Scrob and TMDB client. The worker remains the sole Sonarr and Plex
 Watchlist writer.
+
+The former Trakt routes return `410 Gone` with
+`code=trakt_integration_retired`, and no Trakt OAuth, client, token-protection,
+or scheduler service is registered. Retained schema-v2 generations, the
+protected `trakt_connections` collection, the prior release, backup, and historical
+evidence remain migration and rollback material only.
 
 The current production state is a rollback hold. Make no new Trakt read, OAuth,
 API, or rollout attempt; keep `TV_SYNC_APPLY=false`; preserve the prior
@@ -33,8 +37,8 @@ API/worker release, retained schema-v2 generation, `trakt_connections`, Mongo
 backup, worker SQLite, and redacted evidence until the Scrob migration and
 rollback window closes.
 
-After cutover, the TV worker consumes one immutable schema-v3 export and
-independently collects Sonarr, Plex TV-library, Plex Watchlist, and SQLite
+The TV worker consumes one immutable schema-v3 export and independently
+collects Sonarr, Plex TV-library, Plex Watchlist, and SQLite
 state before it plans. Schema-v3 is the only normal public and worker export
 contract. Schema-v2 is internal persistence evidence only for protected
 rollback and migration workflows; it must never be supplied to a worker or
@@ -72,8 +76,8 @@ unwatched episode search, and exact Plex Watchlist add/remove. Plex library
 media, legacy backend/worker Plex episode-history ingestion, Plex, Scrob, or
 Trakt history writes, movie state, Android, and Sonarr file, season, or
 whole-series removal are prohibited. Scrob's configured read-only Plex
-completed-watch-history pull is approved and required for automatic progress
-after cutover; it is not a backend or worker Plex-history operation.
+completed-watch-history pull is approved and required for automatic progress;
+it is not a backend or worker Plex-history operation.
 
 # Prepare The Independently Managed Scrob Service
 
@@ -398,11 +402,11 @@ archive, build report, evidence, reconciliation report, HMAC environment, and
 verified Mongo/Scrob backups until the rollback window closes. Do not paste
 their contents into operational notes.
 
-# Inspect The Backend Generation After Scrob Cutover
+# Inspect The Backend Generation
 
 Do not run a TV source sync while the current rollback hold is active. After
-the reviewed Scrob adapter and schema-v3 export are deployed in report-only
-mode, use the host-local sync key without printing it. Sync routes require
+the reviewed repository release is deployed in report-only mode, use the
+host-local sync key without printing it. Sync routes require
 `X-Watchlist-Sync-Key`; browse, status, and exports do not.
 
 ```bash

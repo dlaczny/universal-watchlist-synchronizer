@@ -58,6 +58,51 @@ is_numeric_id() {
   [[ "$1" =~ ^[0-9]+$ ]]
 }
 
+is_production_scrob_base_url() {
+  python3 -c '
+import ipaddress
+import sys
+from urllib.parse import urlsplit
+
+value = sys.stdin.read()
+try:
+    parsed = urlsplit(value)
+    port = parsed.port
+    address = ipaddress.ip_address(parsed.hostname or "")
+except ValueError:
+    raise SystemExit(1)
+
+if (
+    parsed.scheme not in {"http", "https"}
+    or not parsed.netloc
+    or parsed.username is not None
+    or parsed.password is not None
+    or parsed.path not in {"", "/"}
+    or parsed.query
+    or parsed.fragment
+    or port is not None and not 1 <= port <= 65535
+    or address.is_loopback
+    or address.is_unspecified
+    or address.is_link_local
+    or address.is_multicast
+    or address.is_reserved
+):
+    raise SystemExit(1)
+
+if isinstance(address, ipaddress.IPv4Address):
+    networks = (
+        ipaddress.IPv4Network("10.0.0.0/8"),
+        ipaddress.IPv4Network("172.16.0.0/12"),
+        ipaddress.IPv4Network("192.168.0.0/16"),
+    )
+else:
+    networks = (ipaddress.IPv6Network("fc00::/7"),)
+
+if not any(address in network for network in networks):
+    raise SystemExit(1)
+' <<<"$1" >/dev/null 2>&1
+}
+
 worker_boolean() {
   local requested_key="$1" default_value="$2" key value selected
   selected="$default_value"
@@ -91,11 +136,12 @@ validate_scrob_backend_config() {
   api_key="$(backend_value Scrob__ApiKey)" || return 1
   list_id="$(backend_value Scrob__ListId)" || return 1
 
-  [[ "$base_url" =~ ^https?://[^[:space:]]+$ ]] \
-    || fail "Scrob__BaseUrl in backend.env must be an absolute HTTP or HTTPS URL."
+  is_production_scrob_base_url "$base_url" \
+    || fail "Scrob__BaseUrl in backend.env must use a literal non-loopback RFC1918 or ULA authority."
   [[ "$allow_private_http" == "true" || "$allow_private_http" == "false" ]] \
     || fail "Scrob__AllowPrivateLanHttp in backend.env must be true or false."
-  if [[ "$base_url" == http://* && "$allow_private_http" != "true" ]]; then
+  if [[ "$base_url" =~ ^[Hh][Tt][Tt][Pp]:// ]] \
+    && [[ "$allow_private_http" != "true" ]]; then
     fail "Scrob__AllowPrivateLanHttp must be true for an HTTP Scrob URL."
   fi
   [[ -n "$api_key" ]] || fail "Scrob__ApiKey must not be empty in backend.env."

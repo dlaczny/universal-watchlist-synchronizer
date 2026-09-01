@@ -5,8 +5,8 @@ description: Completed production movie foundation and remaining operational, TV
 tags:
   - backlog
   - roadmap
-timestamp: 2026-07-13T09:11:16Z
-version: 0.8.0
+timestamp: 2026-09-01T00:00:00Z
+version: 0.9.0
 ---
 
 # Completed Movie Foundation
@@ -79,12 +79,12 @@ Scrob migration and rollback window.
 
 # TV And Sonarr
 
-- Activate the approved [Scrob TV source replacement
-  design](../superpowers/specs/2026-08-05-scrob-tv-source-replacement-design.md)
+- Complete the staged production rollout of the implemented [Scrob TV source
+  replacement](../superpowers/specs/2026-08-05-scrob-tv-source-replacement-design.md)
   through its [implementation
-  plan](../superpowers/plans/2026-08-05-scrob-tv-source-replacement.md).
-  Scrob is the runtime TV source; it is source-only and the worker remains the
-  sole Sonarr and Plex Watchlist writer.
+  plan](../superpowers/plans/2026-08-05-scrob-tv-source-replacement.md). Scrob
+  is already the repository runtime TV source; it is source-only and the worker
+  remains the sole Sonarr and Plex Watchlist writer.
 - Keep the prior Trakt-backed read model and the 2026-07-24 reversible
   [destination plan](../superpowers/plans/2026-07-24-tv-reversible-destination-sync.md)
   as historical migration and rollback evidence. Do not resume Trakt reads

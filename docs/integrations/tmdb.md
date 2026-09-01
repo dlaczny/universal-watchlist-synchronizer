@@ -6,14 +6,14 @@ tags:
   - tmdb
   - metadata
   - tv
-timestamp: 2026-07-08T00:00:00Z
-version: 0.1.0
+timestamp: 2026-09-01T00:00:00Z
+version: 0.2.0
 ---
 
 # Purpose
 
 TMDB provides movie and TV metadata, artwork, and watch-provider data. It is
-not the Phase 1 TV watchlist source; Trakt owns TV membership and progress.
+not the TV membership or progress source; Scrob owns those source facts.
 
 # Configuration
 
@@ -49,7 +49,8 @@ or buy provider.
 
 # TV Enrichment
 
-The backend enriches a Trakt show only through its exact TMDB ID. It reads show
+The backend enriches each canonical Scrob source show only through its exact
+TMDB ID. It reads show
 metadata and PL watch providers, then relevant numbered-season provider data.
 Provider observations use `available`, `confirmed_unavailable`, `unknown`, or
 `stale`. A TMDB failure retains a prior usable observation as `stale` when
@@ -57,12 +58,15 @@ possible, otherwise publishes `unknown`; it never asserts unavailable from a
 failed request. `POST /api/sync/tmdb/tv` intentionally returns `410 Gone` and
 does not call the former account-watchlist route.
 
-Plex TV inventory matching remains unimplemented in Phase 1.
+The backend does not use Plex as TV enrichment input. The TV worker separately
+collects live Plex state and requires exact compatible GUID evidence before a
+destination action.
 
 # Links
 
 - Data model: [TV Show](../data_models/tv_show.md)
-- Source: [Trakt](trakt.md)
+- Source contract: [TV Sync Read Model](../architecture/tv_sync_read_model.md)
+- Historical source evidence: [Trakt](trakt.md)
 - Integration: [Plex](plex.md)
 - Backlog: [Roadmap](../backlog/roadmap.md)
 

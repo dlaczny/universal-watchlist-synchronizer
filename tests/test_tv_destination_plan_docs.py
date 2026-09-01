@@ -107,7 +107,7 @@ def test_active_tv_docs_activate_the_approved_scrob_source_design() -> None:
         assert "2026-08-05-scrob-tv-source-replacement-design.md" in document
         assert "2026-08-05-scrob-tv-source-replacement.md" in document
 
-    assert "Scrob is the runtime TV source" in normalized(read_model)
+    assert "Scrob is the active repository runtime TV source" in normalized(read_model)
     assert "Historical runtime integration" in trakt
 
 
@@ -189,7 +189,7 @@ def test_current_scrob_hold_disables_apply_and_preserves_writer_isolation() -> N
     assert "worker is the sole Sonarr and Plex Watchlist writer" in current_status
 
 
-def test_scrob_transition_contract_is_future_and_complete() -> None:
+def test_scrob_runtime_contract_is_active_and_complete() -> None:
     read_model = (ROOT / "docs/architecture/tv_sync_read_model.md").read_text(
         encoding="utf-8"
     )
@@ -197,29 +197,98 @@ def test_scrob_transition_contract_is_future_and_complete() -> None:
     source_boundary = markdown_section(read_model, "Source And Publication Boundary")
     publication_flow = markdown_section(read_model, "Publication Flow")
     safety_boundary = markdown_section(runbook, "Safety Boundary")
-    post_cutover = markdown_section(runbook, "Inspect The Backend Generation After Scrob Cutover")
+    assert "# Inspect The Backend Generation\n" in runbook
+    runtime_inspection = markdown_section(runbook, "Inspect The Backend Generation")
 
     normalized_boundary = normalized(source_boundary)
-    assert "approved target runtime contract, but it is not deployed" in normalized_boundary
-    assert "retained production binary remains Trakt-shaped and read-only" in normalized_boundary
-    assert "must not make new Trakt calls" in normalized_boundary
+    assert "Scrob is the active repository runtime TV source" in normalized_boundary
+    assert "retained schema-v2 generations" in normalized_boundary
+    assert "migration and rollback only" in normalized_boundary
     normalized_safety_boundary = normalized(safety_boundary)
-    assert "approved target runtime contract, but it is not deployed" in normalized_safety_boundary
-    assert "retained production binary remains Trakt-shaped and read-only" in normalized_safety_boundary
-    assert "must not make new Trakt calls" in normalized_safety_boundary
+    assert "Scrob is the active repository runtime TV source" in normalized_safety_boundary
+    assert "former Trakt routes return `410 Gone`" in normalized_safety_boundary
+    assert "no Trakt OAuth, client, token-protection, or scheduler service is registered" in normalized_safety_boundary
     for route in (
         "GET /lists/{configured-list-id}",
         "GET /history?page=N&page_size=100&type=episode",
         "GET /history/next-up?include_hidden=true",
     ):
         assert route in source_boundary
-        assert route in post_cutover
-    for document in (source_boundary, post_cutover):
+        assert route in runtime_inspection
+    for document in (source_boundary, runtime_inspection):
         assert "GET /history/continue-watching" in document
         assert "must not use capped" in normalized(document)
     assert "source race" in publication_flow
     assert "candidate is rejected" in publication_flow
     assert "previous published pointer remains readable" in publication_flow
+    for active_section in (source_boundary, publication_flow, safety_boundary):
+        assert "After cutover" not in active_section
+        assert "after cutover" not in active_section
+
+
+def test_active_okf_concepts_do_not_prescribe_retired_trakt_runtime() -> None:
+    local_development = (ROOT / "docs/runbooks/local_development.md").read_text(
+        encoding="utf-8"
+    )
+    ownership = (ROOT / "docs/decisions/backend_owns_integrations.md").read_text(
+        encoding="utf-8"
+    )
+    sync_run = (ROOT / "docs/data_models/sync_run.md").read_text(encoding="utf-8")
+    pipeline = (ROOT / "docs/architecture/sync_pipeline.md").read_text(
+        encoding="utf-8"
+    )
+    priority = (ROOT / "docs/decisions/sync_correctness_priority.md").read_text(
+        encoding="utf-8"
+    )
+    architecture_index = (ROOT / "docs/architecture/index.md").read_text(
+        encoding="utf-8"
+    )
+    integrations_index = (ROOT / "docs/integrations/index.md").read_text(
+        encoding="utf-8"
+    )
+    mongodb = (ROOT / "docs/integrations/mongodb.md").read_text(encoding="utf-8")
+    tmdb = (ROOT / "docs/integrations/tmdb.md").read_text(encoding="utf-8")
+    runbooks_index = (ROOT / "docs/runbooks/index.md").read_text(encoding="utf-8")
+
+    normalized_local = normalized(local_development)
+    for setting in (
+        "Scrob:BaseUrl",
+        "Scrob:AllowPrivateLanHttp",
+        "Scrob:ApiKey",
+        "Scrob:ListId",
+    ):
+        assert setting in local_development
+    assert "ValidateOnStart" in local_development
+    assert "three retired Trakt routes return `410 Gone`" in normalized_local
+    assert "disposable Trakt connection" not in local_development
+    assert "DataProtection__KeyRingPath" not in local_development
+
+    normalized_ownership = normalized(ownership)
+    assert "backend owns Letterboxd, Scrob, TMDB" in normalized_ownership
+    assert "Trakt collection and schema-v2 state remain only as migration and rollback evidence" in normalized_ownership
+    assert "Trakt device/OAuth credentials and the persistent key ring remain server-side" not in ownership
+
+    normalized_sync_run = normalized(sync_run)
+    assert "Scrob source-fingerprint" in normalized_sync_run
+    assert "scheduled full sync" in normalized_sync_run
+    assert "No live Trakt activity cursor or Trakt pagination" in normalized_sync_run
+    assert "A Trakt source, pagination" not in sync_run
+
+    assert "Scrob and TMDB" in pipeline
+    assert "separate Phase 1 TV pipeline reads Trakt" not in pipeline
+    assert "Scrob TV read model" in priority
+    assert "backend-only Trakt TV read model" not in priority
+    assert "Scrob TV generations" in architecture_index
+    assert "Trakt TV generations" not in architecture_index
+    assert "Historical Trakt migration and rollback evidence" in integrations_index
+    assert "Protected TV watchlist, progress, schedules, and status source" not in integrations_index
+    assert "Historical encrypted device/OAuth connection" in mongodb
+    assert "One encrypted device/OAuth connection" not in mongodb
+    assert "Scrob owns those source facts" in tmdb
+    assert "enriches each canonical Scrob source show" in normalized(tmdb)
+    assert "Trakt owns TV membership and progress" not in tmdb
+    assert "Scrob/schema-v3 operation" in runbooks_index
+    assert "Phase 1 Trakt read-model operation" not in runbooks_index
 
 
 def test_scrob_progress_and_destination_rules_keep_their_distinct_boundaries() -> None:

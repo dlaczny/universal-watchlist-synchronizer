@@ -7,28 +7,29 @@ tags:
   - scrob
   - mongodb
   - read-model
-timestamp: 2026-08-15T00:00:00Z
-version: 1.9.0
+timestamp: 2026-09-01T00:00:00Z
+version: 2.0.0
 ---
 
 # Source And Publication Boundary
 
-Scrob/schema-v3 is the approved target runtime contract, but it is not deployed
-until the later implementation and cutover tasks complete. The retained
-production binary remains Trakt-shaped and read-only; it must not make new
-Trakt calls while the rollback hold is active. Schema-v2 generations and their
-historical evidence remain available for migration and rollback only.
+Scrob is the active repository runtime TV source and schema v3 is the only
+normal public and worker contract. The separately recorded production rollout
+may remain under its rollback hold until later operational tasks complete;
+that hold does not restore Trakt as a repository runtime dependency. The
+retained schema-v2 generations, protected Trakt collection, and historical
+evidence remain available for migration and rollback only.
 
-After cutover, the backend-owned TV read model remains non-destructive. Scrob
-is the runtime TV source. Its configured dedicated list supplies membership, its completed
+The backend-owned TV read model remains non-destructive. Scrob's configured
+dedicated list supplies membership, its completed
 episode history supplies watched progress, and its Next Up result supplies
 active-show progress. TMDB supplies schedules, exact-ID metadata, and Poland
 (`PL`) provider observations for each regular season. MongoDB stores bounded
 immutable TV generations and a pointer to the current published generation.
 Clients and the worker read that published generation only.
 
-After cutover, the backend authenticates to Scrob with `X-Api-Key` and reads
-only these source routes: `GET /lists/{configured-list-id}`, fully paginated
+The backend authenticates to Scrob with `X-Api-Key` and reads only these source
+routes: `GET /lists/{configured-list-id}`, fully paginated
 `GET /history?page=N&page_size=100&type=episode`, and
 `GET /history/next-up?include_hidden=true`. It must not use capped
 `GET /history/continue-watching`. The configured list must belong to the API
@@ -62,7 +63,7 @@ needs both the host apply gate and a per-run `--apply` request.
 # Publication Flow
 
 ```text
-after-cutover current published generation validation
+current published generation validation
   -> mandatory generation retention
   -> Scrob list + paginated history + Next Up + prior generation
   -> TMDB schedules and exact-ID enrichment
@@ -73,7 +74,7 @@ after-cutover current published generation validation
   -> browse/detail/status/export readers
 ```
 
-After cutover, the TV coordinator lease covers both retention passes and publication. The
+The TV coordinator lease covers both retention passes and publication. The
 mandatory pass runs after the repository has loaded and validated the current
 published generation, but before Scrob or TMDB source collection, or staging.
 Failure therefore publishes and stages nothing. After
@@ -82,7 +83,7 @@ just crossed a bound; its failure or cancellation is deferred and cannot turn
 the successful publication into a failed result. The next sync retries
 retention in its mandatory pre-stage pass.
 
-After cutover, the source catalog is the union of the configured Scrob-list membership,
+The source catalog is the union of the configured Scrob-list membership,
 completed regular-episode history, Scrob Next Up, and rows retained by the
 previous generation. Before and after full collection, the adapter compares
 the list ID, `updated_at`, item count, membership hash, history total/newest
@@ -91,9 +92,11 @@ the candidate is rejected instead of publishing a mixed snapshot. Any source,
 identity, schedule, pagination, or fingerprint failure stages and publishes
 nothing; the previous published pointer remains readable.
 
-After cutover, the hosted service polls the Scrob source fingerprint every five minutes and
+The hosted service polls the Scrob source fingerprint every five minutes and
 runs a scheduled full generation every six hours. A changed fingerprint may
 request a full generation; an unchanged poll does not publish a duplicate.
+No live Trakt activity cursor or Trakt pagination participates in scheduling
+or collection.
 
 # Generation Retention
 
@@ -141,7 +144,7 @@ backend-verified identity maps it to the same TVDB show.
 
 # Reversible Destination Semantics
 
-After cutover, the backend publishes desired state; the worker independently collects live
+The backend publishes desired state; the worker independently collects live
 Sonarr, Plex Watchlist, Plex TV-library, and SQLite ownership state before it
 plans or applies anything. The worker considers regular numbered seasons only:
 
@@ -242,7 +245,7 @@ generation. `collection=all` includes movies plus active TV rows only;
 `collection=tv` defaults to active and accepts the TV lifecycle filters
 documented in [Backend API](../apis/backend_api.md).
 
-After cutover, `GET /api/export/tv/sync-state` is source-neutral schema version
+`GET /api/export/tv/sync-state` is source-neutral schema version
 3. Schema-v3 is the only normal public and worker export contract. Schema-v2
 is internal persistence evidence only for protected rollback and migration
 workflows; the endpoint rejects a schema-v2 current generation, and schema-v2

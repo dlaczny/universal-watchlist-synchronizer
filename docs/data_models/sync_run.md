@@ -7,8 +7,8 @@ tags:
   - sync
   - mongodb
   - sqlite
-timestamp: 2026-07-11T00:00:00Z
-version: 0.3.1
+timestamp: 2026-09-01T00:00:00Z
+version: 0.4.0
 ---
 
 # Backend State
@@ -29,10 +29,18 @@ manifests remain publish-last.
 
 TV uses separate immutable `tv_sync_manifests`, `tv_shows`, and
 `tv_lifecycle_events`. A candidate is staged, validated, and published last;
-the published pointer is the only browse/export authority. A Trakt source,
-pagination, schedule, identity, or cursor-race failure leaves the old pointer
-unchanged. Provider failures may still publish a complete generation with
-`unknown` or `stale` provider observations.
+the published pointer is the only browse/export authority. Each full collection
+reads the configured Scrob list, all bounded episode-history pages, uncapped
+Next Up, and the prior generation. The Scrob source-fingerprint compares list
+identity/update/count/membership, history total/newest event, and Next Up
+identity before and after collection. A fingerprint race, incomplete page,
+schedule or identity failure leaves the old pointer unchanged. A changed
+fingerprint requests an `activity_full` full sync; every six hours a
+`scheduled_full` scheduled full sync refreshes the source and TMDB even when
+the fingerprint is unchanged. No
+live Trakt activity cursor or Trakt pagination participates in this runtime.
+Provider failures may still publish a complete generation with `unknown` or
+`stale` provider observations.
 
 # Worker State
 

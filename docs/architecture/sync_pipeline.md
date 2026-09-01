@@ -6,8 +6,8 @@ tags:
   - sync
   - backend
   - worker
-timestamp: 2026-07-11T00:00:00Z
-version: 0.3.0
+timestamp: 2026-09-01T00:00:00Z
+version: 0.4.0
 ---
 
 # Production Movie Flow
@@ -57,9 +57,13 @@ version: 0.3.0
 
 `POST /api/sync/all` and the direct-source worker scripts remain compatibility
 or development paths. They are not invoked by the production container. The
-separate Phase 1 TV pipeline reads Trakt and TMDB, validates a complete
-generation, and publishes it last; it does not call Plex, Sonarr, or a worker
-apply path. Android TV work is deferred until explicitly requested.
+separate TV source pipeline reads Scrob and TMDB, validates a complete
+schema-v3 generation, and publishes it last. The worker consumes only that
+published export and independently collects destination state; source
+collection never calls Plex, Sonarr, or a worker apply path. The retired Trakt
+routes return `410 Gone`, and retained Trakt/schema-v2 data is migration and
+rollback evidence only. Android TV work is deferred until explicitly
+requested.
 
 # Links
 

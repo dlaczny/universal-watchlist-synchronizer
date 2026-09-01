@@ -6,8 +6,8 @@ tags:
   - deployment
   - ci
   - homelab
-timestamp: 2026-07-12T00:00:00Z
-version: 0.3.0
+timestamp: 2026-09-01T00:00:00Z
+version: 0.3.1
 ---
 
 # GitHub Validation
@@ -85,10 +85,13 @@ release images.
   mode-`0600` host environment file.
 - The public Actions API requires no token for the polling rate used here.
 - Scripts never enable shell tracing or print environment-file contents.
-- The deployer validates the required Scrob authority, private-HTTP opt-in,
-  API-key presence, and positive list ID without printing their values. Scrob
-  remains an independent Compose project reached through the explicit LAN
-  host authority, not loopback in the backend container.
+- The deployer requires the Scrob authority to be a literal non-loopback
+  RFC1918 or ULA address, validates the private-HTTP opt-in, API-key presence,
+  and positive list ID, and never prints their values. Hostnames, IPv4 `127/8`,
+  IPv6 loopback, unspecified, public, reserved, multicast, and link-local
+  addresses fail before checkout or container work. Scrob remains an
+  independent Compose project reached through the explicit LAN host authority,
+  not loopback in the backend container.
 - Compose hard-overrides backend TV mutation flags to `false`; worker history
   and cleanup flags remain locked false. Existing Trakt key data stays outside
   the current container contract only for prior-release rollback.

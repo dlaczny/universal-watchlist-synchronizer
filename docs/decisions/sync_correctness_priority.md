@@ -7,15 +7,16 @@ tags:
   - sync
   - worker
   - backend
-timestamp: 2026-07-11T00:00:00Z
-version: 0.3.0
+timestamp: 2026-09-01T00:00:00Z
+version: 0.4.0
 ---
 
 # Decision
 
 Keep Android TV feature work deferred until explicitly requested. Prioritize
 correct and explainable movie sync, while allowing the implemented Phase 1
-backend-only Trakt TV read model to publish safe immutable generations.
+backend-only Scrob TV read model to publish safe immutable schema-v3
+generations.
 
 # Implemented Consequences
 
@@ -28,8 +29,12 @@ backend-only Trakt TV read model to publish safe immutable generations.
   separately gated exception.
 - GitHub validates the full movie release without production secrets.
 - Homelab deployment is exact-SHA gated, health checked, and rollback capable.
-- TV source reads use complete publish-last generations; source/cursor failures
-  preserve the old pointer, and provider failure remains `unknown` or `stale`.
+- TV source reads use complete publish-last generations; source-fingerprint
+  races preserve the old pointer, and provider failure remains `unknown` or
+  `stale`.
+- Trakt OAuth, clients, token protection, and scheduling are retired. The three
+  former routes return `410 Gone`; retained Trakt/schema-v2 state has only a
+  bounded migration and rollback purpose.
 - Every TV mutation gate is hard-locked false. Plex history, Trakt history
   writes, Sonarr, and Plex-watchlist TV actions remain later-phase work.
 

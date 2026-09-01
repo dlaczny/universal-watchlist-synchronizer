@@ -1,13 +1,13 @@
 ---
 type: Integration
 title: MongoDB
-description: Persistent movie read model, protected Trakt state, immutable TV generations, Plex inventory, and sync history store.
+description: Persistent movie read model, retained historical Trakt state, immutable Scrob-sourced TV generations, Plex inventory, and sync history store.
 tags:
   - mongodb
   - persistence
   - read-model
-timestamp: 2026-07-08T00:00:00Z
-version: 0.1.0
+timestamp: 2026-09-01T00:00:00Z
+version: 0.2.0
 ---
 
 # Purpose
@@ -22,8 +22,8 @@ export endpoints. Browsing does not depend on live third-party calls.
 | `watchlist_items` | Normalized movie rows and legacy TV migration source only; legacy TV rows are not read after migration. |
 | `plex_library_items` | Latest Plex movie inventory snapshot. |
 | `sync_runs` | Sync status, errors, timestamps, and counts. |
-| `trakt_connections` | One encrypted device/OAuth connection; never a plaintext token store. |
-| `tv_shows` | Immutable per-generation Phase 1 TV show documents. |
+| `trakt_connections` | Historical encrypted device/OAuth connection retained only for migration and prior-release rollback; the active runtime does not read or write it. |
+| `tv_shows` | Immutable per-generation schema-v3 TV show documents plus protected legacy migration rows. |
 | `tv_sync_manifests` | Staged and published generation manifests; publish-last pointer authority. |
 | `tv_lifecycle_events` | Immutable TV lifecycle events with canonical predicate hashes. |
 

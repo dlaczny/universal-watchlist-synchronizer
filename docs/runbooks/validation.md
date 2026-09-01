@@ -6,8 +6,8 @@ tags:
   - validation
   - tests
   - okf
-timestamp: 2026-08-14T00:00:00Z
-version: 0.6.1
+timestamp: 2026-09-01T00:00:00Z
+version: 0.6.2
 ---
 
 # OKF And Deployment Tooling
@@ -139,6 +139,10 @@ deployment must retain `TV_SYNC_APPLY=false`,
 `TV_SYNC_ADOPT_EXISTING_DESTINATIONS=false`, every history/cleanup setting
 false, and no media-root mount. `TV_SYNC_ENABLED` is disabled by default in the
 worker configuration; enabling collection on a host must not turn on apply.
+Deployment tests must also prove the production Scrob authority accepts the
+explicit non-loopback RFC1918/ULA host route while rejecting localhost, all
+loopback forms, unspecified, hostname, public, reserved, multicast, and
+link-local addresses without printing the URL or API key.
 
 When validating a release candidate, run the full gate in this order and retain
 the actual output outside Git:

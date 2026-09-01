@@ -6,8 +6,8 @@ tags:
   - local-development
   - backend
   - worker
-timestamp: 2026-07-11T00:00:00Z
-version: 0.2.0
+timestamp: 2026-09-01T00:00:00Z
+version: 0.3.0
 ---
 
 # Backend
@@ -22,15 +22,25 @@ Use the ignored
 `backend/src/Watchlist.Api/appsettings.Development.Local.json` for local
 credentials. Set `Sync:ApiKey` there when testing authenticated mutation.
 
-For a local Phase 1 TV read-model test, use a disposable Trakt connection and
-an absolute ignored key-ring path. Keep every TV mutation flag false; a TV sync
-only reads and publishes MongoDB state.
+The active TV runtime binds `Scrob` with `ValidateOnStart`. Before starting the
+backend, set `Scrob:BaseUrl`, `Scrob:ApiKey`, and a positive immutable
+`Scrob:ListId` in the ignored local file. For plain HTTP, also set
+`Scrob:AllowPrivateLanHttp=true`. The generic local option validator permits a
+literal loopback or private-LAN address; this does not weaken the production
+deployer, which rejects loopback because the API runs in a separate container.
+Keep the checked-in five-minute source poll, six-hour full-sync interval, and
+bounded limits unless a test explicitly overrides them.
 
 ```powershell
-$env:DataProtection__KeyRingPath=(Resolve-Path .artifacts).Path + "\\tv-keyring"
 $env:TRAKT_HISTORY_SYNC_APPLY="false"
 $env:TV_SYNC_APPLY="false"
 ```
+
+Local TV sync reads Scrob and TMDB and publishes one immutable schema-v3
+generation. It does not require Trakt OAuth or a data-protection key ring. The
+three retired Trakt routes return `410 Gone` with
+`code=trakt_integration_retired`; they are compatibility tombstones, not a
+local authorization workflow.
 
 # Movie Worker
 

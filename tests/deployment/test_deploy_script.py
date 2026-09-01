@@ -4,6 +4,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -156,7 +159,9 @@ def run_fake_deployer(
         "}\n"
         "curl() { printf 'curl %s\\n' \"$*\" >> \"$COMMAND_LOG\"; return 0; }\n"
         "flock() { return 0; }\n"
-        "python3() { return 0; }\n",
+        "python3() {\n"
+        "  if [[ \"${1:-}\" == '-c' ]]; then \"$REAL_PYTHON\" \"$@\"; else return 0; fi\n"
+        "}\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -181,6 +186,7 @@ def run_fake_deployer(
             "LEGACY_COMPOSE_FILE": "",
             "HEALTH_ATTEMPTS": "1",
             "HEALTH_SLEEP_SECONDS": "0",
+            "REAL_PYTHON": bash_path(Path(sys.executable)),
         }
     )
 
@@ -230,6 +236,110 @@ def test_deployer_rejects_missing_scrob_configuration_without_printing_values(
     assert "Scrob__ListId" in result.stderr
     assert secret not in result.stdout
     assert secret not in result.stderr
+    assert not command_log.exists()
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://localhost:7330",
+        "http://127.0.0.1:7330",
+        "http://127.200.10.20:7330",
+        "http://[::1]:7330",
+        "http://[0:0:0:0:0:0:0:1]:7330",
+        "http://[::ffff:127.0.0.1]:7330",
+        "http://0.0.0.0:7330",
+        "http://[::]:7330",
+        "http://scrob:7330",
+        "https://scrob.example.invalid",
+        "http://8.8.8.8:7330",
+        "http://192.0.2.10:7330",
+        "http://224.0.0.1:7330",
+        "http://169.254.20.30:7330",
+        "http://[2001:4860:4860::8888]:7330",
+        "http://[2001:db8::1]:7330",
+        "http://[ff02::1]:7330",
+        "http://[fe80::1]:7330",
+    ],
+)
+def test_deployer_rejects_non_lan_scrob_authority_without_printing_values(
+    tmp_path: Path,
+    base_url: str,
+) -> None:
+    secret = "scrob-secret-must-stay-redacted"
+    result, _, command_log = run_fake_deployer(
+        tmp_path,
+        backend_env=(
+            "Sync__ApiKey=test-only\n"
+            f"Scrob__BaseUrl={base_url}\n"
+            "Scrob__AllowPrivateLanHttp=true\n"
+            f"Scrob__ApiKey={secret}\n"
+            "Scrob__ListId=42\n"
+        ),
+    )
+
+    assert result.returncode != 0
+    assert "Scrob__BaseUrl" in result.stderr
+    assert base_url not in result.stdout
+    assert base_url not in result.stderr
+    assert secret not in result.stdout
+    assert secret not in result.stderr
+    assert not command_log.exists()
+
+
+@pytest.mark.parametrize(
+    ("base_url", "allow_private_http"),
+    [
+        ("http://192.168.50.163:7330", "true"),
+        ("http://10.20.30.40:7330", "true"),
+        ("http://172.31.255.254:7330", "true"),
+        ("https://[fd12:3456:789a::10]:7330", "false"),
+    ],
+)
+def test_deployer_accepts_literal_non_loopback_private_lan_scrob_authority(
+    tmp_path: Path,
+    base_url: str,
+    allow_private_http: str,
+) -> None:
+    result, deploy_root, _ = run_fake_deployer(
+        tmp_path,
+        backend_env=(
+            "Sync__ApiKey=test-only\n"
+            f"Scrob__BaseUrl={base_url}\n"
+            f"Scrob__AllowPrivateLanHttp={allow_private_http}\n"
+            "Scrob__ApiKey=scrob-test-only\n"
+            "Scrob__ListId=42\n"
+        ),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (deploy_root / "state/last-successful.sha").is_file()
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://192.168.50.163:7330",
+        "HTTP://192.168.50.163:7330",
+    ],
+)
+def test_deployer_requires_explicit_opt_in_for_private_lan_http(
+    tmp_path: Path,
+    base_url: str,
+) -> None:
+    result, _, command_log = run_fake_deployer(
+        tmp_path,
+        backend_env=(
+            "Sync__ApiKey=test-only\n"
+            f"Scrob__BaseUrl={base_url}\n"
+            "Scrob__AllowPrivateLanHttp=false\n"
+            "Scrob__ApiKey=scrob-test-only\n"
+            "Scrob__ListId=42\n"
+        ),
+    )
+
+    assert result.returncode != 0
+    assert "Scrob__AllowPrivateLanHttp" in result.stderr
     assert not command_log.exists()
 
 
