@@ -319,6 +319,23 @@ def test_historical_trakt_oauth_material_is_subordinate_and_not_executable_durin
     assert "Do not execute this lifecycle during the current rollback hold" in oauth_section
 
 
+def test_retention_rollback_requires_a_release_compatible_runtime_bundle() -> None:
+    runbook = (ROOT / "docs/runbooks/tv_sync_operations.md").read_text(encoding="utf-8")
+    rollback = runbook.split("## 7. Roll Back Safely", 1)[1].split("\n# Evidence", 1)[0]
+    normalized_rollback = normalized(rollback)
+
+    assert "Trakt__ActivityPollInterval" not in rollback
+    assert "verified pre-v3 Trakt-capable release" in normalized_rollback
+    assert "preserved release-specific Compose file" in normalized_rollback
+    assert "protected release-specific backend configuration" in normalized_rollback
+    assert "matching persistent Data Protection key ring" in normalized_rollback
+    assert (
+        "must not use the current schema-v3 Compose file or backend environment"
+        in normalized_rollback
+    )
+    assert "keep `watchlist-api` stopped and escalate" in normalized_rollback
+
+
 def test_rollout_ledger_records_redacted_production_evidence() -> None:
     rollout_ledger = (ROOT / "docs" / "reports" / "tv_integration_rollout.md").read_text(
         encoding="utf-8"

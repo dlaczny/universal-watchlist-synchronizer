@@ -9,7 +9,7 @@ tags:
   - plex
   - operations
 timestamp: 2026-09-01T00:00:00Z
-version: 1.15.0
+version: 1.15.1
 ---
 
 # Safety Boundary
@@ -1206,129 +1206,42 @@ SHA, the pre-quiescence inventory, the quiesced dump pointer, current pointer
 and counts, redacted retention logs, Atlas usage, and the restricted dump
 outside Git. Do not include credentials or private show content.
 
-After preserving evidence, use a rollback hold to recreate `watchlist-api`
-from the exact previous image SHA recorded before deployment. The hold uses the
-real `Trakt:ActivityPollInterval` option to delay the hosted service's first
-poll for 24 hours, replaces the sync API key with an unshared random value so
-manual mutation routes return `401`, and disables automatic container restart.
-This is a bounded incident hold, not a scheduler-disable feature:
+After preserving evidence, classify the exact previous image SHA before trying
+to start it. An image tag by itself is not a rollback unit: its release-specific
+Compose file, protected configuration, persistent state mounts, and source
+contract must travel together.
 
-```bash
-set -Eeuo pipefail
+- For a schema-v3 Scrob-compatible release, use only that release's separately
+  reviewed deployment bundle and protected Scrob configuration. It has no
+  Trakt scheduler setting and this repository does not provide an unconditional
+  TV scheduler-disable flag. Do not invent a Trakt override or start the API
+  merely to inspect reads; a healthy start can publish a generation.
+- A verified pre-v3 Trakt-capable release is a historical compatibility
+  rollback only. It requires the preserved release-specific Compose file, the
+  protected release-specific backend configuration containing its Trakt
+  credentials, the matching persistent Data Protection key ring mounted at the
+  path expected by that release, and its compatible Mongo state. It must not
+  use the current schema-v3 Compose file or backend environment: those
+  intentionally omit Trakt credentials and the key-ring mount.
 
-cd /opt/watchlist-prod/repository
-export WATCHLIST_CONFIG_DIR=/opt/watchlist-prod/config
-export WATCHLIST_DATA_DIR=/opt/watchlist-prod/data
-export WATCHLIST_RELEASE="<recorded-previous-release-sha>"
-[[ "$WATCHLIST_RELEASE" =~ ^[0-9a-f]{40}$ ]]
+Verify those artifacts from the recorded release and restricted host storage
+without printing secrets. If any required release artifact, credential,
+key-ring data, mount, source dependency, or compatibility proof is missing,
+keep `watchlist-api` stopped and escalate. The repository intentionally
+contains no generic command that combines a historical image with the current
+deployment bundle. Any exception requires a separately reviewed incident plan
+that proves source generation cannot run during inspection and keeps automatic
+restart and every external caller disabled.
 
-WATCHLIST_ROLLBACK_HOLD="$WATCHLIST_CONFIG_DIR/tv-retention-rollback-hold.yml"
-[[ ! -e "$WATCHLIST_ROLLBACK_HOLD" ]]
-umask 077
-ROLLBACK_SYNC_KEY="$(
-  python3 -c 'import secrets; print(secrets.token_urlsafe(48))'
-)"
-{
-  printf '%s\n' 'services:' '  watchlist-api:' '    restart: "no"'
-  printf '%s\n' '    environment:'
-  printf '      Sync__ApiKey: "%s"\n' "$ROLLBACK_SYNC_KEY"
-  printf '%s\n' '      Trakt__ActivityPollInterval: "1.00:00:00"'
-} >"$WATCHLIST_ROLLBACK_HOLD"
-chmod 0600 "$WATCHLIST_ROLLBACK_HOLD"
-unset ROLLBACK_SYNC_KEY
-
-rollback_hold_failure() {
-  local status="${1:-$?}"
-  trap - EXIT INT TERM
-  docker compose -f deploy/production/compose.yaml \
-    -f "$WATCHLIST_ROLLBACK_HOLD" stop watchlist-api || true
-  rm -f -- "$WATCHLIST_ROLLBACK_HOLD"
-  exit "$status"
-}
-trap 'rollback_hold_failure $?' EXIT
-trap 'rollback_hold_failure 130' INT
-trap 'rollback_hold_failure 143' TERM
-
-docker compose -f deploy/production/compose.yaml stop watchlist-api
-docker image inspect "watchlist-api:$WATCHLIST_RELEASE" >/dev/null
-docker compose -f deploy/production/compose.yaml \
-  -f "$WATCHLIST_ROLLBACK_HOLD" \
-  up -d --no-build --no-deps --force-recreate watchlist-api
-[[ "$(
-  docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' \
-    watchlist-prod-api
-)" == "no" ]]
-[[ "$(
-  docker exec watchlist-prod-api \
-    printenv Trakt__ActivityPollInterval
-)" == "1.00:00:00" ]]
-curl -fsS http://127.0.0.1:5000/healthz
-curl -fsS "http://127.0.0.1:5000/api/watchlist?collection=tv"
-curl -fsS http://127.0.0.1:5000/api/sync/status
-curl -fsS http://127.0.0.1:5000/api/export/tv/sync-state
-
-trap - EXIT INT TERM
-printf '%s\n' \
-  'Rollback hold is active; keep its protected override file in place.'
-```
-
-Do not issue a sync POST or distribute the hold key. Validate the published
-pointer and all read endpoints against the preserved evidence, inspect
-redacted logs, and finish the incident decision within 24 hours. A process
-restart resets the 24-hour first-poll delay but does not authorize extending
-the hold indefinitely. If the previous binary or its reads are unhealthy, stop
-`watchlist-api`, leave every caller disabled, and escalate; do not let Compose
-restart it automatically. A binary rollback cannot undo successful or
-partially completed retention deletes.
-
-Only after an operator explicitly accepts the preserved data state may normal
-hosted scheduling and the original protected sync key be restored. Stop the
-held container first, delete the protected override, recreate from the base
-Compose file, and monitor at least the first two five-minute hosted-service
-poll opportunities. If a pointer change lacks a corresponding successful
-redacted sync record, or any retention/read invariant fails, immediately stop
-`watchlist-api` and return to incident escalation. Keep all external sync
-callers disabled until the monitoring loop succeeds:
-
-```bash
-set -Eeuo pipefail
-
-cd /opt/watchlist-prod/repository
-export WATCHLIST_CONFIG_DIR=/opt/watchlist-prod/config
-export WATCHLIST_DATA_DIR=/opt/watchlist-prod/data
-export WATCHLIST_RELEASE="<recorded-previous-release-sha>"
-[[ "$WATCHLIST_RELEASE" =~ ^[0-9a-f]{40}$ ]]
-WATCHLIST_ROLLBACK_HOLD="$WATCHLIST_CONFIG_DIR/tv-retention-rollback-hold.yml"
-[[ -f "$WATCHLIST_ROLLBACK_HOLD" ]]
-
-normal_schedule_failure() {
-  local status="${1:-$?}"
-  trap - EXIT INT TERM
-  docker compose -f deploy/production/compose.yaml \
-    stop watchlist-api || true
-  exit "$status"
-}
-trap 'normal_schedule_failure $?' EXIT
-trap 'normal_schedule_failure 130' INT
-trap 'normal_schedule_failure 143' TERM
-
-docker compose -f deploy/production/compose.yaml \
-  -f "$WATCHLIST_ROLLBACK_HOLD" stop watchlist-api
-rm -f -- "$WATCHLIST_ROLLBACK_HOLD"
-docker compose -f deploy/production/compose.yaml \
-  up -d --no-build --no-deps --force-recreate watchlist-api
-curl -fsS http://127.0.0.1:5000/healthz
-for opportunity in 1 2; do
-  sleep 310
-  curl -fsS http://127.0.0.1:5000/healthz >/dev/null
-  docker logs --since 6m watchlist-prod-api
-  curl -fsS http://127.0.0.1:5000/api/export/tv/sync-state >/dev/null
-done
-
-trap - EXIT INT TERM
-printf '%s\n' \
-  'Normal hosted schedule survived two observed poll opportunities.'
-```
+A binary rollback cannot undo successful or partially completed retention
+deletes. Validate the published pointer and retained state against the
+preserved evidence offline where possible. Only after an operator explicitly
+accepts that state may the exact release-compatible deployment bundle restore
+hosted scheduling and its protected sync key. Monitor the first two scheduling
+opportunities using redacted status and generation identifiers. If a pointer
+change lacks a corresponding successful redacted sync record, or any
+retention/read invariant fails, stop `watchlist-api` and return to incident
+escalation. Keep all external sync callers disabled until that review succeeds.
 
 Validate the dump in the disposable isolated database first, as required
 above. Restoring any dump to production requires explicit supervised
