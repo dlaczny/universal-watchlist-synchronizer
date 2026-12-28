@@ -18,7 +18,7 @@
     <string name="filter_available">Dostępne</string>
     <string name="filter_series">Seriale</string>
     <string name="status_series_unavailable">Nie ma na Twoich VOD</string>
-    <string name="filter_all">Wszystkie filmy</string>
+    <string name="filter_all">Cała lista</string>
     <string name="filter_streaming">Na VOD</string>
     <string name="filter_plex_only">Tylko w Plexie</string>
     <string name="filter_unavailable">Niedostępne</string>
