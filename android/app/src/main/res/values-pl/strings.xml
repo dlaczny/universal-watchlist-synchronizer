@@ -162,4 +162,8 @@
     <string name="watched_question">Obejrzany %1$s?</string>
     <string name="watched_yes">Tak, zapisz</string>
     <string name="watched_no">Jeszcze nie</string>
+    <string name="series_download_size">(%1$d odc., ok. %2$d GB)</string>
+    <string name="series_download_too_far">Pobierzesz najwyżej jeden sezon do przodu względem obejrzanych.</string>
+    <string name="series_offer">Pobrać sezon %1$d?</string>
+    <string name="series_offer_no">Nie teraz</string>
 </resources>

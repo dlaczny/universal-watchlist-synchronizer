@@ -21,6 +21,7 @@ import java.util.concurrent.Executors;
 
 /** Full-screen seasons and episodes of a series, to mark episodes as watched and to download a season. */
 final class SeriesDialog extends Dialog {
+    private static final long STATUS_INTERVAL_MS = 10_000;
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
@@ -45,6 +46,8 @@ final class SeriesDialog extends Dialog {
     private List<SeriesInfo.Episode> undoable = new ArrayList<>();
     private SeriesInfo series;
     private boolean saving;
+    private final DownloadStatusView statusView;
+    private final Runnable readStatus = this::readStatus;
     private final Set<Integer> requested = new HashSet<>();
     private SeriesInfo.Season season;
     private SeasonDownloads downloads;
@@ -98,12 +101,16 @@ final class SeriesDialog extends Dialog {
         saveSelected = addBarButton(bar, Ui.ACCENT, Ui.BACKGROUND, () -> mark(selected, false));
         undo = addBarButton(bar, Ui.ACCENT, Ui.BACKGROUND, () -> mark(undoable, true));
         undo.setText(R.string.watched_undo);
+        download = addBarButton(bar, Ui.SURFACE_HIGH, Ui.TEXT, this::request);
         markSeason = addBarButton(bar, Ui.SURFACE_HIGH, Ui.TEXT, () -> mark(SeriesInfo.unwatched(season, today), false));
         markSeason.setText(R.string.watched_season);
-        download = addBarButton(bar, Ui.SURFACE_HIGH, Ui.TEXT, this::request);
         message = Ui.text(activity, 15, Ui.TEXT_MUTED, false);
         message.setPadding(edge, dp(8), edge, dp(8));
         root.addView(message);
+
+        statusView = new DownloadStatusView(activity, television);
+        statusView.setPadding(edge, 0, edge, dp(8));
+        root.addView(statusView);
 
         episodes = column();
         episodes.setPadding(edge, 0, edge, dp(24));
@@ -118,8 +125,11 @@ final class SeriesDialog extends Dialog {
         for (SeriesInfo.Season option : series.seasons) {
             TextView chip = addChip(option);
             if (option == current) {
-                chip.requestFocus();
-                chipScroll.post(() -> chipScroll.scrollTo(Math.max(0, chip.getLeft() - edge), 0));
+                // After the first layout, or the remote would start on the first season.
+                chipScroll.post(() -> {
+                    chipScroll.scrollTo(Math.max(0, chip.getLeft() - edge), 0);
+                    chip.requestFocus();
+                });
             }
         }
         select(current);
@@ -129,6 +139,7 @@ final class SeriesDialog extends Dialog {
     @Override
     protected void onStop() {
         closed = true;
+        mainHandler.removeCallbacks(readStatus);
         executor.shutdown();
         super.onStop();
     }
@@ -185,7 +196,9 @@ final class SeriesDialog extends Dialog {
         }
         episodeScroll.scrollTo(0, 0);
         message.setText("");
+        statusView.setVisibility(View.GONE);
         showEpisodes(false);
+        readStatus();
     }
 
     /** Draws the season again, and keeps the remote on the same episode when asked to. */
@@ -304,6 +317,8 @@ final class SeriesDialog extends Dialog {
             series = details.series();
             season = find(season.number);
             listener.onChanged(details);
+            // The watched episodes decide which season may be requested.
+            loadDownloads();
         }
         message.setText(change.isSaved() && takeBack
                 ? getContext().getString(R.string.watched_undone)
@@ -325,6 +340,42 @@ final class SeriesDialog extends Dialog {
             onMain(() -> {
                 downloads = result;
                 showDownload();
+                readStatus();
+            });
+        });
+    }
+
+    /** Follows a requested season while this screen is open. */
+    private void readStatus() {
+        mainHandler.removeCallbacks(readStatus);
+        int number = season.number;
+        SeasonDownloads.Season state = downloads == null ? null : downloads.season(number);
+        if (closed || !requested.contains(number) && (state == null || state.complete || !state.monitored)) {
+            return;
+        }
+        executor.execute(() -> {
+            DownloadStatus loaded;
+            try {
+                loaded = apiClient.getSeasonStatus(series.tmdbId, number);
+            } catch (Exception exception) {
+                // Keep what is shown and try again later.
+                loaded = null;
+            }
+            DownloadStatus status = loaded;
+            onMain(() -> {
+                if (season.number != number) {
+                    return;
+                }
+                if (status != null) {
+                    statusView.show(status);
+                    if (status.isRequested()) {
+                        message.setText("");
+                    }
+                }
+                if (status == null || status.isActive()) {
+                    mainHandler.removeCallbacks(readStatus);
+                    mainHandler.postDelayed(readStatus, STATUS_INTERVAL_MS);
+                }
             });
         });
     }
@@ -351,15 +402,28 @@ final class SeriesDialog extends Dialog {
         markSeason.setEnabled(!saving);
 
         boolean done = requested.contains(season.number);
-        boolean offer = done || requesting || state != null && !state.complete && season.airedEpisodes > 0;
+        boolean missing = state != null && !state.complete && season.airedEpisodes > 0;
+        boolean allowed = ready && season.number <= downloads.maxSeason;
+        boolean offer = done || requesting || missing && allowed;
         download.setVisibility(offer && selected == null ? View.VISIBLE : View.GONE);
         download.setEnabled(!done && !requesting);
         download.setText(done
                 ? getContext().getString(R.string.action_download_requested)
-                : getContext().getString(R.string.series_download, season.number));
+                : downloadLabel());
+        if (missing && !allowed && selected == null && message.length() == 0) {
+            message.setText(R.string.series_download_too_far);
+        }
         if (downloads != null && "not_configured".equals(downloads.status)) {
             message.setText(R.string.series_download_not_configured);
         }
+    }
+
+    private String downloadLabel() {
+        String label = getContext().getString(R.string.series_download, season.number);
+        int gigabytes = downloads == null ? 0 : downloads.missingGigabytes(season.number, season.airedEpisodes);
+        return gigabytes == 0
+                ? label
+                : label + " " + getContext().getString(R.string.series_download_size, season.airedEpisodes, gigabytes);
     }
 
     private void request() {
@@ -395,12 +459,16 @@ final class SeriesDialog extends Dialog {
             case "not_configured":
                 text = R.string.series_download_not_configured;
                 break;
+            case "too_far_ahead":
+                text = R.string.series_download_too_far;
+                break;
             default:
                 text = R.string.series_download_failed;
         }
         showDownload();
         if (season.number == number) {
             message.setText(text);
+            readStatus();
         }
     }
 

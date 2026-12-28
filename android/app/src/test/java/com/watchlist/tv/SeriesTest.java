@@ -17,6 +17,33 @@ public class SeriesTest {
             + "\"title\":\"Pilot\",\"airedAt\":\"2020-02-03T00:00:00+00:00\",\"watched\":false,\"watchedAt\":null}";
 
     @Test
+    public void seasonToOffer_comesNearTheEndOfASeason() {
+        SeriesInfo.Episode seen = new SeriesInfo.Episode(1, 1, "", "2026-01-01", true);
+        SeriesInfo.Episode left = new SeriesInfo.Episode(1, 2, "", "2026-01-08", false);
+        SeriesInfo.Episode later = new SeriesInfo.Episode(2, 1, "", "2026-02-01", false);
+        List<SeriesInfo.Season> seasons = List.of(
+                new SeriesInfo.Season(1, 2, 1, List.of(seen, left)),
+                new SeriesInfo.Season(2, 1, 0, List.of(later)));
+
+        assertEquals(2, new SeriesInfo(1, 3, 1, left, "", true, false, null, seasons).seasonToOffer("2026-12-28"));
+        assertEquals(2, new SeriesInfo(1, 3, 2, later, "", true, false, null, seasons).seasonToOffer("2026-12-28"));
+        assertEquals(0, new SeriesInfo(1, 3, 0, left, "", false, true, null, seasons).seasonToOffer("2026-12-28"));
+    }
+
+    @Test
+    public void seasonDownloads_offerOnlyAllowedMissingSeasons() throws Exception {
+        SeasonDownloads downloads = SeasonDownloads.parse("{\"maxSeason\":2,\"estimatedEpisodeBytes\":1500000000,\"seasons\":["
+                + "{\"seasonNumber\":1,\"monitored\":true,\"complete\":false},"
+                + "{\"seasonNumber\":2,\"downloadedEpisodes\":2,\"complete\":false},"
+                + "{\"seasonNumber\":3,\"complete\":false}]}");
+
+        assertFalse(downloads.canOffer(1));
+        assertTrue(downloads.canOffer(2));
+        assertFalse(downloads.canOffer(3));
+        assertEquals(12, downloads.missingGigabytes(2, 10));
+    }
+
+    @Test
     public void unwatched_leavesOutWatchedAndFutureEpisodes() {
         SeriesInfo.Episode seen = new SeriesInfo.Episode(1, 1, "", "2026-01-01", true);
         SeriesInfo.Episode missed = new SeriesInfo.Episode(1, 2, "", "2026-01-08", false);
