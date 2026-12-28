@@ -19,12 +19,15 @@ public class SeriesTest {
     @Test
     public void parseItems_readsProgress() throws Exception {
         WatchlistItem item = WatchlistApiClient.parseItems("[{" + TITLE + ",\"tv\":{\"tmdbId\":5,"
+                + "\"sourceMembership\":{\"scrobWatchlist\":false,\"scrobNextUp\":true},"
+                + "\"libraryAdded\":{\"addedAt\":\"2026-01-03\",\"seasonNumber\":2,\"episodeNumber\":3,\"episodeCount\":1},"
                 + "\"airedEpisodes\":20,\"completedEpisodes\":12,\"nextEpisode\":" + NEXT
                 + ",\"lastWatchedAt\":\"2026-01-02T00:00:00+00:00\"}}]").get(0);
 
         assertEquals("S2E3  \u2022  Pilot", item.series().next.label());
         assertEquals(12, item.series().watchedEpisodes);
-        assertTrue(item.series().isStarted());
+        assertTrue(item.series().isListed());
+        assertEquals(3, item.series().added.episode);
     }
 
     @Test
@@ -56,20 +59,23 @@ public class SeriesTest {
     @Test
     public void catalog_keepsFilmsAndSeriesApart() {
         WatchlistItem film = item("film", null, "HBO Max");
-        WatchlistItem older = item("older", series(3, "2025-01-01"), "HBO Max");
-        WatchlistItem newer = item("newer", series(3, "2026-01-01"));
-        WatchlistItem hidden = item("hidden", series(0, ""));
-        WatchlistItem ready = item("ready", series(0, ""), "Netflix");
-        List<WatchlistItem> items = List.of(hidden, older, film, newer, ready);
+        WatchlistItem older = item("older", series(true, false, "2025-01-01"), "HBO Max");
+        WatchlistItem newer = item("newer", series(true, true, "2026-01-01"));
+        WatchlistItem missing = item("missing", series(false, true, ""));
+        WatchlistItem ready = item("ready", series(false, true, ""), "Netflix");
+        WatchlistItem dropped = item("dropped", series(false, false, "2026-02-01"), "Netflix");
+        List<WatchlistItem> items = List.of(missing, older, film, newer, dropped, ready);
 
         assertEquals("film", ids(items, Catalog.FILTER_ALL));
         assertEquals("film", ids(items, Catalog.HBO));
+        assertEquals("newer,older,ready,missing", ids(items, Catalog.SERIES));
         assertEquals("newer,older", ids(items, Catalog.SERIES_CONTINUE));
-        assertEquals("ready,hidden", ids(items, Catalog.SERIES_NEW));
-        assertEquals(
-                List.of(Catalog.FILTER_ALL, Catalog.SERIES_CONTINUE, Catalog.SERIES_NEW, Catalog.FILTER_STREAMING, Catalog.HBO),
-                Catalog.filters(items));
+        assertEquals("newer,ready,missing", ids(items, Catalog.SERIES_WATCHLIST));
+        assertEquals("older,ready", ids(items, Catalog.SERIES_AVAILABLE));
+        assertEquals(4, Catalog.seriesFilters(items).size());
+        assertEquals(List.of(Catalog.FILTER_AVAILABLE, Catalog.FILTER_STREAMING, Catalog.HBO, Catalog.FILTER_ALL), Catalog.filters(items));
         assertEquals(1, Catalog.titlesLosingEveryService(items, List.of()));
+        assertFalse(Catalog.search(items, "dropped").isEmpty());
         assertFalse(Catalog.search(items, "newer").isEmpty());
     }
 
@@ -81,8 +87,8 @@ public class SeriesTest {
         return String.join(",", ids);
     }
 
-    private static SeriesInfo series(int watched, String lastWatchedAt) {
-        return new SeriesInfo(1, 10, watched, null, lastWatchedAt, List.of());
+    private static SeriesInfo series(boolean inProgress, boolean onWatchlist, String lastWatchedAt) {
+        return new SeriesInfo(1, 10, 3, null, lastWatchedAt, inProgress, onWatchlist, null, List.of());
     }
 
     private static WatchlistItem item(String id, SeriesInfo series, String... services) {

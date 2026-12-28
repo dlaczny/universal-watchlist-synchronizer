@@ -40,6 +40,7 @@ public sealed class JustWatchCatalogClient(
             externalIds { tmdbId }
             scoring { imdbScore tomatoMeter }
           }
+          english: content(country: $country, language: "en") { title }
           offers(country: $country, platform: WEB) {
             monetizationType
             package { packageId clearName }
@@ -244,7 +245,7 @@ public sealed class JustWatchCatalogClient(
 
         return new StreamingCatalogMovie(
             tmdbId,
-            title,
+            GetEnglishTitle(node) ?? title,
             GetString(content, "originalTitle"),
             (int?)GetNumber(content, "originalReleaseYear"),
             GetString(content, "shortDescription"),
@@ -264,7 +265,19 @@ public sealed class JustWatchCatalogClient(
                 {
                     ProviderName = StreamingServices.Find(link.ProviderId)?.Name ?? link.ProviderName
                 })
-                .ToArray());
+                .ToArray())
+        {
+            LocalizedTitle = title
+        };
+    }
+
+    private static string? GetEnglishTitle(JsonElement node)
+    {
+        string? title = node.TryGetProperty("english", out JsonElement english)
+            && english.ValueKind == JsonValueKind.Object
+                ? GetString(english, "title")
+                : null;
+        return string.IsNullOrWhiteSpace(title) ? null : title;
     }
 
     private static MovieRatings ToRatings(JsonElement content)

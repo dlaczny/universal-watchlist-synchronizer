@@ -111,6 +111,7 @@ shelf keys, and a nullable `saga: { id, name, releaseDate }`.
 | `GET /api/settings/streaming-services` | Known services: `[{ providerId, name, selected }]`. |
 | `PUT /api/settings/streaming-services` | Saves `{ providerIds: [] }`, asks Radarr to read its lists, and returns the services. |
 | `POST /api/requests/movies` | Adds `{ tmdbId }` to [Radarr](../integrations/radarr.md) and starts a search. |
+| `GET /api/requests/movies/{tmdbId}` | Reads how far a request is: `status` (`none`, `searching`, `waiting`, `downloading`, `importing`, `downloaded`, `not_configured`, `unavailable`), `progress` in percent, `minutesLeft`, `stalled`. |
 
 Search accepts 2 to 100 characters, otherwise `400`, and returns `503` when its
 source does not answer. A movie already on the watchlist or in Plex comes back as

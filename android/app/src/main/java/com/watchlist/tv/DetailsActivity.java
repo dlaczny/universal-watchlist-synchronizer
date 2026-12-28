@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 public final class DetailsActivity extends Activity {
     public static final String EXTRA_ITEM = "com.watchlist.tv.ITEM";
 
+    private static final long STATUS_INTERVAL_MS = 10_000;
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
@@ -46,6 +47,11 @@ public final class DetailsActivity extends Activity {
     private LinearLayout servicesView;
     private TextView progressView;
     private LinearLayout actionsView;
+    private DownloadStatusView downloadView;
+    /** Movie whose download state this screen follows, or null. */
+    private Integer followedMovie;
+    private boolean started;
+    private final Runnable readStatus = this::readStatus;
     private TextView messageView;
     private TextView overviewView;
 
@@ -76,6 +82,20 @@ public final class DetailsActivity extends Activity {
         } else {
             fetchDetails();
         }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        started = true;
+        readStatus();
+    }
+
+    @Override
+    protected void onStop() {
+        started = false;
+        mainHandler.removeCallbacks(readStatus);
+        super.onStop();
     }
 
     @Override
@@ -123,6 +143,7 @@ public final class DetailsActivity extends Activity {
         progressView.setVisibility(View.GONE);
         actionsView = new LinearLayout(this);
         actionsView.setOrientation(television ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        downloadView = new DownloadStatusView(this, television);
         messageView = Ui.text(this, 15, Ui.TEXT_MUTED, false);
         messageView.setVisibility(View.GONE);
         overviewView = Ui.text(this, television ? 17 : 16, Color.rgb(222, 229, 237), false);
@@ -153,6 +174,7 @@ public final class DetailsActivity extends Activity {
         column.addView(progressView, spaced(14));
         column.addView(overviewView, spaced(18));
         column.addView(actionsView, spaced(24));
+        column.addView(downloadView, spaced(12));
         column.addView(messageView, spaced(12));
         row.addView(column, new LinearLayout.LayoutParams(0, WRAP, 1));
         root.addView(row, match());
@@ -184,6 +206,7 @@ public final class DetailsActivity extends Activity {
         column.addView(ratingsView, spaced(8));
         column.addView(progressView, spaced(14));
         column.addView(actionsView, spaced(22));
+        column.addView(downloadView, spaced(6));
         column.addView(messageView, spaced(6));
         column.addView(overviewView, spaced(14));
         page.addView(column, new FrameLayout.LayoutParams(MATCH, WRAP));
@@ -302,11 +325,55 @@ public final class DetailsActivity extends Activity {
             });
             addButton(seasons);
         }
-        if (item.isOutsideLibrary() && details.streamingLinks().isEmpty() && item.facts().tmdbId != null) {
-            addDownloadAction(item.facts().tmdbId);
+        if (!Catalog.isSeries(item)
+                && !details.isInLibrary()
+                && details.streamingLinks().isEmpty()
+                && item.facts().tmdbId != null) {
+            if (item.isOutsideLibrary()) {
+                addDownloadAction(item.facts().tmdbId);
+            }
+            followedMovie = item.facts().tmdbId;
+            readStatus();
         }
         if (television && actionsView.getChildCount() > 0) {
             actionsView.getChildAt(0).requestFocus();
+        }
+    }
+
+    /** Shows the download state and keeps it current while the screen is visible. */
+    private void readStatus() {
+        mainHandler.removeCallbacks(readStatus);
+        if (followedMovie == null || !started) {
+            return;
+        }
+        int tmdbId = followedMovie;
+        apiExecutor.execute(() -> {
+            DownloadStatus status;
+            try {
+                status = apiClient.getMovieStatus(tmdbId);
+            } catch (Exception exception) {
+                // Keep what is shown and try again later.
+                status = null;
+            }
+            DownloadStatus result = status;
+            onMain(() -> {
+                if (result != null) {
+                    showDownloadStatus(result);
+                }
+                if (started && (result == null || result.isActive())) {
+                    mainHandler.removeCallbacks(readStatus);
+                    mainHandler.postDelayed(readStatus, STATUS_INTERVAL_MS);
+                }
+            });
+        });
+    }
+
+    private void showDownloadStatus(DownloadStatus status) {
+        downloadView.show(status);
+        if (status.isRequested() && item.isOutsideLibrary()) {
+            // The state replaces the button and the note that the title is nowhere.
+            actionsView.removeAllViews();
+            showMessage("");
         }
     }
 
@@ -333,12 +400,10 @@ public final class DetailsActivity extends Activity {
         switch (status) {
             case "added":
             case "search_started":
-                button.setText(R.string.action_download_requested);
-                showMessage(getString(R.string.download_started));
-                break;
             case "already_downloaded":
                 button.setText(R.string.action_download_requested);
-                showMessage(getString(R.string.download_exists));
+                showMessage(getString(R.string.download_started));
+                readStatus();
                 break;
             case "not_configured":
                 button.setEnabled(true);

@@ -18,20 +18,37 @@ public final class SeriesInfo implements Serializable {
     final Episode next;
     /** ISO time of the newest watched episode, or an empty text. */
     final String lastWatchedAt;
+    /** Whether Trakt lists the series under "continue watching". */
+    final boolean inProgress;
+    final boolean onWatchlist;
+    /** Newest episodes in Plex, or null when Plex has none. */
+    final Added added;
     final List<Season> seasons;
 
     SeriesInfo(
-            int tmdbId, int airedEpisodes, int watchedEpisodes, Episode next, String lastWatchedAt, List<Season> seasons) {
+            int tmdbId,
+            int airedEpisodes,
+            int watchedEpisodes,
+            Episode next,
+            String lastWatchedAt,
+            boolean inProgress,
+            boolean onWatchlist,
+            Added added,
+            List<Season> seasons) {
         this.tmdbId = tmdbId;
         this.airedEpisodes = airedEpisodes;
         this.watchedEpisodes = watchedEpisodes;
         this.next = next;
         this.lastWatchedAt = lastWatchedAt;
+        this.inProgress = inProgress;
+        this.onWatchlist = onWatchlist;
+        this.added = added;
         this.seasons = seasons;
     }
 
-    boolean isStarted() {
-        return watchedEpisodes > 0;
+    /** Finished and dropped series stay out of the lists; only the search finds them. */
+    boolean isListed() {
+        return inProgress || onWatchlist;
     }
 
     /** Season with the episode to watch now, or the newest one that has aired. */
@@ -63,17 +80,44 @@ public final class SeriesInfo implements Serializable {
             }
         }
         JSONObject next = tv.optJSONObject("nextEpisode");
+        JSONObject membership = tv.optJSONObject("sourceMembership");
+        JSONObject added = tv.optJSONObject("libraryAdded");
         return new SeriesInfo(
                 tv.getInt("tmdbId"),
                 tv.optInt("airedEpisodes"),
                 tv.optInt("completedEpisodes"),
                 next == null ? null : Episode.parse(next),
                 text(tv, "lastWatchedAt"),
+                membership != null && membership.optBoolean("scrobNextUp"),
+                membership != null && membership.optBoolean("scrobWatchlist"),
+                added == null ? null : new Added(
+                        added.getString("addedAt"),
+                        added.getInt("seasonNumber"),
+                        added.getInt("episodeNumber"),
+                        added.getInt("episodeCount")),
                 seasons);
     }
 
     private static String text(JSONObject object, String name) throws JSONException {
         return object.has(name) && !object.isNull(name) ? object.getString(name) : "";
+    }
+
+    static final class Added implements Serializable {
+        private static final long serialVersionUID = 1L;
+
+        /** ISO time. */
+        final String addedAt;
+        final int season;
+        final int episode;
+        /** Episodes of the season that were added within a day; one means a single episode. */
+        final int episodeCount;
+
+        Added(String addedAt, int season, int episode, int episodeCount) {
+            this.addedAt = addedAt;
+            this.season = season;
+            this.episode = episode;
+            this.episodeCount = episodeCount;
+        }
     }
 
     static final class Season implements Serializable {

@@ -123,6 +123,9 @@ final class Ui {
     }
 
     static int unavailableReason(WatchlistItem item) {
+        if (Catalog.isSeries(item)) {
+            return R.string.status_series_unavailable;
+        }
         return "unreleased".equals(item.availabilityStatus()) || item.vodReleaseKnown() && !item.releasedOnVod()
                 ? R.string.status_not_released
                 : R.string.status_unavailable;
@@ -168,12 +171,18 @@ final class Ui {
                 return context.getString(R.string.mood_true_story);
             case "mood:short_evening":
                 return context.getString(R.string.mood_short_evening);
+            case Catalog.FILTER_AVAILABLE:
+                return context.getString(R.string.filter_available);
             case Catalog.FILTER_ALL:
                 return context.getString(R.string.filter_all);
             case Catalog.SERIES_CONTINUE:
                 return context.getString(R.string.series_continue);
-            case Catalog.SERIES_NEW:
-                return context.getString(R.string.series_new);
+            case Catalog.SERIES:
+                return context.getString(R.string.filter_series);
+            case Catalog.SERIES_WATCHLIST:
+                return context.getString(R.string.series_watchlist);
+            case Catalog.SERIES_AVAILABLE:
+                return context.getString(R.string.filter_available);
             case Catalog.FILTER_STREAMING:
                 return context.getString(R.string.filter_streaming);
             case Catalog.FILTER_PLEX_ONLY:

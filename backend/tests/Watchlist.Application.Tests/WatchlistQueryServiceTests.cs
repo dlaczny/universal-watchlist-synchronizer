@@ -682,7 +682,7 @@ public sealed class WatchlistQueryServiceTests
     {
         SeriesLibrary library = new(
             "server-1",
-            new Dictionary<LibraryEpisode, LibraryItem> { [new(12345, 1, 1)] = new("77") });
+            new Dictionary<LibraryEpisode, LibraryItem> { [new(12345, 1, 1)] = new("77", AddedAt: AddedAt) });
         WatchlistQueryService service = new(
             new StubWatchlistReadRepository([]),
             new StubPlexMovieInventoryRepository(),
@@ -712,6 +712,7 @@ public sealed class WatchlistQueryServiceTests
                 ["tv-tmdb-12345"] = "available_on_plex",
                 ["tv-tmdb-2"] = "unknown_match"
             });
+        items.Single(item => item.Id == "tv-tmdb-12345").Tv!.LibraryAdded.Should().Be(new LibraryAddedDto(AddedAt, 1, 1, 1));
         details!.LibraryMembership.Should().Be("watchlist_and_plex");
         details.PlexUrl.Should().Be("plex://libraries/server-1/unmatched/%2Flibrary%2Fmetadata%2F77");
         details.PlezyUrl.Should().Be("plezy://play?server=server-1&id=77");

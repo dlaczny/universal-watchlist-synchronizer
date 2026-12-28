@@ -123,7 +123,10 @@ internal sealed class SeededMovieSearchClient : IMovieSearchClient
         return Task.FromResult<IReadOnlyList<StreamingCatalogMovie>?>(
         [
             new(5, "Nieznany film", "Unknown", 2001, null, null, null, null, [], MovieRatings.None, []),
-            new(646, "Doktor No", "Dr. No", 1962, null, null, null, null, [], MovieRatings.None, [])
+            new(646, "Dr. No", "Dr. No", 1962, null, null, null, null, [], MovieRatings.None, [])
+            {
+                LocalizedTitle = "Doktor No"
+            }
         ]);
     }
 }

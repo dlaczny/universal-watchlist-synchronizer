@@ -10,7 +10,10 @@ using Watchlist.Domain;
 
 namespace Watchlist.Infrastructure;
 
-/// <summary>Finds movies by localized or original title through TMDB.</summary>
+/// <summary>
+/// Finds movies by English, localized, or original title through TMDB. Titles and posters are
+/// English; descriptions are in the search language when TMDB has one.
+/// </summary>
 public sealed class TmdbMovieSearchClient(
     HttpClient httpClient,
     IOptions<TmdbOptions> options,
@@ -54,16 +57,16 @@ public sealed class TmdbMovieSearchClient(
 
         try
         {
-            using HttpRequestMessage request = new(
-                HttpMethod.Get,
-                $"{options.Value.BaseUrl.TrimEnd('/')}/search/movie?include_adult=false"
-                    + $"&language={Uri.EscapeDataString(searchOptions.Value.Language)}"
-                    + $"&query={Uri.EscapeDataString(query)}");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.Value.AccessToken);
-            using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
-            response.EnsureSuccessStatusCode();
-            SearchResponse? found = await response.Content.ReadFromJsonAsync<SearchResponse>(cancellationToken);
-            return found?.Results?.Select(ToMovie).ToArray();
+            Task<IReadOnlyList<SearchResult>> english = FindAsync(query, "en-US", cancellationToken);
+            Task<IReadOnlyList<SearchResult>> localized =
+                FindAsync(query, searchOptions.Value.Language, cancellationToken);
+            await Task.WhenAll(english, localized);
+            Dictionary<int, SearchResult> translations = (await localized)
+                .DistinctBy(movie => movie.Id)
+                .ToDictionary(movie => movie.Id);
+            return (await english)
+                .Select(movie => ToMovie(movie, translations.GetValueOrDefault(movie.Id)))
+                .ToArray();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -78,8 +81,26 @@ public sealed class TmdbMovieSearchClient(
         }
     }
 
-    private static StreamingCatalogMovie ToMovie(SearchResult movie)
+    private async Task<IReadOnlyList<SearchResult>> FindAsync(
+        string query,
+        string language,
+        CancellationToken cancellationToken)
     {
+        using HttpRequestMessage request = new(
+            HttpMethod.Get,
+            $"{options.Value.BaseUrl.TrimEnd('/')}/search/movie?include_adult=false"
+                + $"&language={Uri.EscapeDataString(language)}"
+                + $"&query={Uri.EscapeDataString(query)}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.Value.AccessToken);
+        using HttpResponseMessage response = await httpClient.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        SearchResponse? found = await response.Content.ReadFromJsonAsync<SearchResponse>(cancellationToken);
+        return found?.Results ?? [];
+    }
+
+    private static StreamingCatalogMovie ToMovie(SearchResult movie, SearchResult? translation)
+    {
+        string? overview = string.IsNullOrWhiteSpace(translation?.Overview) ? movie.Overview : translation.Overview;
         return new StreamingCatalogMovie(
             movie.Id,
             movie.Title,
@@ -87,7 +108,7 @@ public sealed class TmdbMovieSearchClient(
             DateOnly.TryParse(movie.ReleaseDate, CultureInfo.InvariantCulture, out DateOnly released)
                 ? released.Year
                 : null,
-            string.IsNullOrWhiteSpace(movie.Overview) ? null : movie.Overview,
+            string.IsNullOrWhiteSpace(overview) ? null : overview,
             movie.PosterPath is null ? null : $"{ImageBaseUrl}/w500{movie.PosterPath}",
             movie.BackdropPath is null ? null : $"{ImageBaseUrl}/w1280{movie.BackdropPath}",
             null,
@@ -96,7 +117,10 @@ public sealed class TmdbMovieSearchClient(
                 .Select(id => GenreNames[id])
                 .ToArray(),
             MovieRatings.None,
-            []);
+            [])
+        {
+            LocalizedTitle = translation?.Title
+        };
     }
 
     private sealed record SearchResponse(

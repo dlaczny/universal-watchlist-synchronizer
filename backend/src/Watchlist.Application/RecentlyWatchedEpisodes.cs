@@ -43,7 +43,10 @@ public sealed class RecentlyWatchedEpisodes(TimeProvider timeProvider)
                 Seasons = seasons,
                 CompletedEpisodes = show.CompletedEpisodes + difference,
                 // Worked out again from the changed episodes.
-                NextEpisode = null
+                NextEpisode = null,
+                SourceMembership = show.SourceMembership is { } membership
+                    ? membership with { ScrobNextUp = true }
+                    : null
             };
     }
 

@@ -82,6 +82,9 @@ public sealed class PlexLibraryClient(
                         RequiredAttribute(video, "ratingKey"),
                         watched && OptionalIntAttribute(video, "lastViewedAt") is int seconds
                             ? DateTimeOffset.FromUnixTimeSeconds(seconds)
+                            : null,
+                        OptionalIntAttribute(video, "addedAt") is int added
+                            ? DateTimeOffset.FromUnixTimeSeconds(added)
                             : null);
                 }
             }

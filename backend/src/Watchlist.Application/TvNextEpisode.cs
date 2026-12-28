@@ -26,6 +26,14 @@ public static class TvNextEpisode
         int lastWatched = Array.FindLastIndex(aired, episode => episode.Watched);
         TvEpisodeProgress? next = aired.Skip(lastWatched + 1).FirstOrDefault()
             ?? aired.FirstOrDefault(episode => !episode.Watched);
-        return next is null ? show : show with { NextEpisode = next };
+        if (next is not null)
+        {
+            return show with { NextEpisode = next };
+        }
+
+        // Nothing is left to continue with.
+        return show.SourceMembership is { ScrobNextUp: true } membership
+            ? show with { SourceMembership = membership with { ScrobNextUp = false } }
+            : show;
     }
 }

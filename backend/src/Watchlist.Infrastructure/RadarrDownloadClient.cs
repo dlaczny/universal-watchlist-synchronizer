@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -68,6 +69,89 @@ public sealed class RadarrDownloadClient(
             LogFailure(exception);
             return MovieDownloadResult.Unavailable;
         }
+    }
+
+    public async Task<DownloadStatus> GetStatusAsync(int tmdbId, CancellationToken cancellationToken)
+    {
+        if (!IsConfigured)
+        {
+            return new DownloadStatus(DownloadStates.NotConfigured);
+        }
+
+        try
+        {
+            JsonNode? movie = (await SendAsync(
+                HttpMethod.Get,
+                $"movie?tmdbId={tmdbId}",
+                null,
+                cancellationToken))?.AsArray().FirstOrDefault();
+            if (movie is null)
+            {
+                return new DownloadStatus(DownloadStates.None);
+            }
+
+            if (movie["hasFile"]?.GetValue<bool>() == true)
+            {
+                return new DownloadStatus(DownloadStates.Downloaded);
+            }
+
+            int id = movie["id"]!.GetValue<int>();
+            JsonNode? download = (await SendAsync(
+                HttpMethod.Get,
+                $"queue/details?movieId={id}",
+                null,
+                cancellationToken))?.AsArray().FirstOrDefault();
+            if (download is not null)
+            {
+                return ToStatus(download);
+            }
+
+            if (movie["monitored"]?.GetValue<bool>() != true)
+            {
+                return new DownloadStatus(DownloadStates.None);
+            }
+
+            JsonArray? commands = (await SendAsync(HttpMethod.Get, "command", null, cancellationToken))?.AsArray();
+            bool searching = commands?.Any(command =>
+                command?["name"]?.GetValue<string>() == "MoviesSearch"
+                && command["status"]?.GetValue<string>() is "queued" or "started"
+                && command["body"]?["movieIds"]?.AsArray().Any(movieId => movieId?.GetValue<int>() == id) == true)
+                == true;
+            return new DownloadStatus(searching ? DownloadStates.Searching : DownloadStates.Waiting);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            LogFailure(exception);
+            return new DownloadStatus(DownloadStates.Unavailable);
+        }
+    }
+
+    private static DownloadStatus ToStatus(JsonNode download)
+    {
+        double size = download["size"]?.GetValue<double>() ?? 0;
+        double left = download["sizeleft"]?.GetValue<double>() ?? 0;
+        bool stalled = download["trackedDownloadStatus"]?.GetValue<string>() is "warning" or "error"
+            || download["status"]?.GetValue<string>() is "warning" or "failed";
+        if (size > 0 && left <= 0)
+        {
+            return new DownloadStatus(DownloadStates.Importing, Stalled: stalled);
+        }
+
+        int? minutes = TimeSpan.TryParse(
+            download["timeleft"]?.GetValue<string>(),
+            CultureInfo.InvariantCulture,
+            out TimeSpan time)
+                ? (int)Math.Ceiling(time.TotalMinutes)
+                : null;
+        return new DownloadStatus(
+            DownloadStates.Downloading,
+            size > 0 ? (int)Math.Clamp(100 * (size - left) / size, 0, 100) : 0,
+            minutes,
+            stalled);
     }
 
     public async Task RefreshListsAsync(CancellationToken cancellationToken)

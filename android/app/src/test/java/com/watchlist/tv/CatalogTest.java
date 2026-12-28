@@ -26,6 +26,7 @@ public class CatalogTest {
     public void filter_selectsTitlesInSourceOrder() {
         assertEquals("none,hbo,both", ids(Catalog.filter(items, Catalog.FILTER_ALL)));
         assertEquals("hbo,both", ids(Catalog.filter(items, Catalog.FILTER_STREAMING)));
+        assertEquals("plex,hbo,both", ids(Catalog.filter(items, Catalog.FILTER_AVAILABLE)));
         assertEquals("both", ids(Catalog.filter(items, Catalog.PRIME)));
         assertEquals("plex,both", ids(Catalog.filter(items, Catalog.PLEX)));
         assertEquals("plex", ids(Catalog.filter(items, Catalog.FILTER_PLEX_ONLY)));
@@ -35,8 +36,8 @@ public class CatalogTest {
     @Test
     public void filters_leavesOutServicesWithoutTitles() {
         assertEquals(
-                List.of(Catalog.FILTER_ALL, Catalog.FILTER_STREAMING, Catalog.HBO, Catalog.PRIME, Catalog.PLEX,
-                        Catalog.FILTER_UNAVAILABLE, Catalog.FILTER_PLEX_ONLY),
+                List.of(Catalog.FILTER_AVAILABLE, Catalog.FILTER_STREAMING, Catalog.HBO, Catalog.PRIME, Catalog.PLEX,
+                        Catalog.FILTER_PLEX_ONLY, Catalog.FILTER_ALL, Catalog.FILTER_UNAVAILABLE),
                 Catalog.filters(items));
         assertEquals(
                 List.of(Catalog.SKYSHOWTIME, "netflix"),

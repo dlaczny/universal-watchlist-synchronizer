@@ -15,6 +15,9 @@
     <string name="mood_mind_bending">Mieszające w głowie</string>
     <string name="mood_true_story">Na faktach</string>
     <string name="mood_short_evening">Krótkie i dobre</string>
+    <string name="filter_available">Dostępne</string>
+    <string name="filter_series">Seriale</string>
+    <string name="status_series_unavailable">Nie ma na Twoich VOD</string>
     <string name="filter_all">Wszystkie filmy</string>
     <string name="filter_streaming">Na VOD</string>
     <string name="filter_plex_only">Tylko w Plexie</string>
@@ -81,7 +84,14 @@
     <string name="message_outside_library">Nie ma go na Twojej liście ani w Plexie.</string>
     <string name="download_requesting">Wysyłam do Radarra…</string>
     <string name="download_started">Radarr szuka tego filmu. Po pobraniu pojawi się w Plexie.</string>
-    <string name="download_exists">Radarr ma już ten film.</string>
+    <string name="download_state_searching">Zlecone. Szukam pliku…</string>
+    <string name="download_state_waiting">Zlecone. Nie ma jeszcze pliku, Radarr szuka dalej.</string>
+    <string name="download_state_progress">Pobieranie: %1$d%%</string>
+    <string name="download_state_progress_time">Pobieranie: %1$d%%, zostało około %2$s</string>
+    <string name="download_state_stalled">Pobieranie utknęło na %1$d%%. Zajrzyj do Radarra.</string>
+    <string name="download_state_importing">Pobrane. Przenoszę do biblioteki…</string>
+    <string name="download_state_import_problem">Pobrane, ale Radarr nie mógł przenieść pliku do biblioteki.</string>
+    <string name="download_state_done">Pobrane. Pojawi się w aplikacji po następnej synchronizacji z Plexem.</string>
     <string name="download_not_configured">Pobieranie nie jest jeszcze ustawione na domowym serwerze.</string>
     <string name="download_failed">Radarr nie przyjął zlecenia. Spróbuj później.</string>
     <string name="services_title">Moje serwisy VOD</string>
@@ -119,7 +129,8 @@
     <string name="genre_war">Wojenny</string>
     <string name="genre_western">Western</string>
     <string name="series_continue">Oglądaj dalej</string>
-    <string name="series_new">Seriale do zaczęcia</string>
+    <string name="series_watchlist">Do obejrzenia</string>
+    <string name="row_series_watchlist">Seriale do obejrzenia</string>
     <string name="series_next">Następny: %1$s</string>
     <string name="series_watched">Obejrzane: %1$d z %2$d</string>
     <string name="series_downloaded">pobrane: %1$d z %2$d</string>

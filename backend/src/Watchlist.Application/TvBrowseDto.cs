@@ -19,4 +19,7 @@ public sealed record TvBrowseDto(
     TvProviderAvailabilityDto? RelevantSeasonAvailability)
 {
     public DateTimeOffset? LastWatchedAt { get; init; }
+
+    /// <summary>Newest episodes in the library, or null when it has none.</summary>
+    public LibraryAddedDto? LibraryAdded { get; init; }
 }

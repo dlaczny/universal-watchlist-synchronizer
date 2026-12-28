@@ -61,6 +61,46 @@ public sealed class RadarrDownloadClientTests
             .Should().Be(MovieDownloadResult.NotConfigured);
     }
 
+    [Theory]
+    [InlineData("[]", "[]", "[]", "none", null, null, false)]
+    [InlineData("""[{"id":7,"hasFile":true}]""", "[]", "[]", "downloaded", null, null, false)]
+    [InlineData("""[{"id":7,"monitored":false}]""", "[]", "[]", "none", null, null, false)]
+    [InlineData("""[{"id":7,"monitored":true}]""", "[]", "[]", "waiting", null, null, false)]
+    [InlineData(
+        """[{"id":7,"monitored":true}]""",
+        "[]",
+        """[{"name":"RssSync","status":"started","body":{}},{"name":"MoviesSearch","status":"started","body":{"movieIds":[7]}}]""",
+        "searching", null, null, false)]
+    [InlineData(
+        """[{"id":7,"monitored":true}]""",
+        """[{"size":2130137764,"sizeleft":1065068882,"timeleft":"00:35:09","status":"downloading","trackedDownloadStatus":"ok"}]""",
+        "[]", "downloading", 50, 36, false)]
+    [InlineData(
+        """[{"id":7,"monitored":true}]""",
+        """[{"size":100,"sizeleft":90,"status":"warning","trackedDownloadStatus":"warning"}]""",
+        "[]", "downloading", 10, null, true)]
+    [InlineData(
+        """[{"id":7,"monitored":true}]""",
+        """[{"size":100,"sizeleft":0,"status":"completed","trackedDownloadStatus":"ok"}]""",
+        "[]", "importing", null, null, false)]
+    public async Task GetStatusAsync_ReportsHowFarTheMovieIs(
+        string movies, string queue, string commands, string status, int? progress, int? minutes, bool stalled)
+    {
+        DownloadStatus result = await CreateClient(new QueueHandler(movies, queue, commands))
+            .GetStatusAsync(603, CancellationToken.None);
+
+        result.Should().Be(new DownloadStatus(status, progress, minutes, stalled));
+    }
+
+    [Fact]
+    public async Task GetStatusAsync_WhenRadarrFailsOrHasNoKey_ReportsIt()
+    {
+        (await CreateClient(new QueueHandler([null])).GetStatusAsync(603, CancellationToken.None))
+            .Status.Should().Be("unavailable");
+        (await CreateClient(new QueueHandler(), string.Empty).GetStatusAsync(603, CancellationToken.None))
+            .Status.Should().Be("not_configured");
+    }
+
     [Fact]
     public async Task RefreshListsAsync_StartsListSyncAndIgnoresFailures()
     {

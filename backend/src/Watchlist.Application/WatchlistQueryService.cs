@@ -79,7 +79,7 @@ public sealed class WatchlistQueryService(
                     .Where(entry => query.Availability.Contains(entry.InLibrary
                         ? AvailabilityStatus.AvailableOnPlex
                         : AvailabilityStatus.UnknownMatch))
-                    .Select(entry => ToTvDto(entry.Show, selection, entry.InLibrary)));
+                    .Select(entry => ToTvDto(entry.Show, selection, library)));
             }
         }
 
@@ -119,7 +119,7 @@ public sealed class WatchlistQueryService(
             return tvShow is null ? null : ToTvDto(
                 tvShow,
                 await GetSelectionAsync(cancellationToken),
-                FindLibraryItem(await GetSeriesLibraryAsync(cancellationToken), tvShow) is not null);
+                await GetSeriesLibraryAsync(cancellationToken));
         }
 
         if (HasPublishedTvIdPrefix(id))
@@ -335,8 +335,9 @@ public sealed class WatchlistQueryService(
         };
     }
 
-    private static WatchlistItemDto ToTvDto(TvShow show, IReadOnlyList<int>? selection, bool inLibrary)
+    private static WatchlistItemDto ToTvDto(TvShow show, IReadOnlyList<int>? selection, SeriesLibrary library)
     {
+        bool inLibrary = FindLibraryItem(library, show) is not null;
         return new WatchlistItemDto(
             show.Id,
             "tv",
@@ -358,7 +359,7 @@ public sealed class WatchlistQueryService(
             show.AddedAt,
             show.UpdatedAt)
         {
-            Tv = ToTvBrowseDto(show)
+            Tv = ToTvBrowseDto(show) with { LibraryAdded = library.FindAdded(GetRequiredTmdbId(show)) }
         };
     }
 
