@@ -42,12 +42,33 @@ are `404 not_found`, `503 not_configured`, and `502 unavailable`.
   profile.
 - Nothing is ever removed from Sonarr.
 
+# Automatic Seasons
+
+With `Sonarr:AutomaticSeasons=true` the backend checks every five minutes for series
+that were added to the Trakt watchlist. The first run only remembers the current
+watchlist, so series that are already there never start by themselves.
+
+- An added series gets the season of its next episode. When at most two aired
+  episodes of that season are left, it also gets the next season.
+- The limit of one season ahead stays. Each season is requested once. A series that
+  leaves both Trakt lists is left alone, and adding it again does not restart it.
+- A season that a chosen streaming service has, even in part, is not requested, nor
+  is one whose missing episodes are all in Plex.
+- Without data for a season, the availability of the series counts. Without that too,
+  it waits a day and then takes it as not streamable.
+- It waits while Plex or Sonarr cannot be read,
+  less than 200 GB is free, or five seasons were requested within a day.
+
+`GET /api/requests/series/automation` shows the followed series and what is due, and
+changes nothing.
+
 # Configuration
 
 | Setting | Default |
 |---|---|
 | `Sonarr:BaseUrl` | empty (requests are off) |
 | `Sonarr:ApiKey` | empty (requests are off) |
+| `Sonarr:AutomaticSeasons` | `false`; the home stack turns it on, and `SONARR_AUTOMATIC_SEASONS=false` turns it off |
 | `Sonarr:QualityProfileId` | the most common profile |
 
 # Links

@@ -151,7 +151,7 @@
     <string name="watched_choose_help">Zaznacz obejrzane odcinki, także w innych sezonach.</string>
     <string name="watched_save_selected">Zapisz zaznaczone (%1$d)</string>
     <string name="watched_season">Oznacz cały sezon</string>
-    <string name="watched_next">Oznacz %1$s jako obejrzany</string>
+    <string name="watched_next">Obejrzany %1$s</string>
     <string name="watched_undo">Cofnij</string>
     <string name="watched_saving">Zapisuję w Trakcie…</string>
     <string name="watched_saved">Zapisano w Trakcie. Odcinki: %1$d.</string>
@@ -166,4 +166,5 @@
     <string name="series_download_too_far">Pobierzesz najwyżej jeden sezon do przodu względem obejrzanych.</string>
     <string name="series_offer">Pobrać sezon %1$d?</string>
     <string name="series_offer_no">Nie teraz</string>
+    <string name="series_no_link">Brak linku do %1$s w Twoich serwisach.</string>
 </resources>

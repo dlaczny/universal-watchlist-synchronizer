@@ -288,7 +288,7 @@ public final class DetailsActivity extends Activity {
         ratingsView.setText(ratings);
         ratingsView.setVisibility(ratings.isEmpty() ? View.GONE : View.VISIBLE);
         Ui.showServices(servicesView, item);
-        renderProgress(details.series());
+        renderProgress(details);
         overviewView.setText(details.overview() == null || details.overview().isEmpty()
                 ? getString(R.string.message_no_description)
                 : details.overview());
@@ -296,15 +296,23 @@ public final class DetailsActivity extends Activity {
         imageLoader.load(posterView, details.posterUrl(), dp(television ? 230 : 116), null);
     }
 
-    private void renderProgress(SeriesInfo series) {
+    private void renderProgress(WatchlistItemDetails details) {
+        SeriesInfo series = details.series();
         progressView.setVisibility(series == null ? View.GONE : View.VISIBLE);
         if (series == null) {
             return;
         }
         String watched = getString(R.string.series_watched, series.watchedEpisodes, series.airedEpisodes);
-        progressView.setText(series.next == null
-                ? watched
-                : getString(R.string.series_next, series.next.label()) + "\n" + watched);
+        if (series.next == null) {
+            progressView.setText(watched);
+            return;
+        }
+        String text = getString(R.string.series_next, series.next.label()) + "\n" + watched;
+        // A service may have only some seasons, so its badge alone does not mean the next episode is there.
+        if (!details.isInLibrary() && details.streamingLinks().isEmpty() && !Catalog.services(item).isEmpty()) {
+            text += "\n" + getString(R.string.series_no_link, series.next.code());
+        }
+        progressView.setText(text);
     }
 
     private void renderActions(WatchlistItemDetails details) {

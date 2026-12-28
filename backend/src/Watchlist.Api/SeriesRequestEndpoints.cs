@@ -1,4 +1,6 @@
+using Microsoft.Extensions.Options;
 using Watchlist.Application;
+using Watchlist.Infrastructure;
 
 namespace Watchlist.Api;
 
@@ -6,6 +8,39 @@ public static class SeriesRequestEndpoints
 {
     public static IEndpointRouteBuilder MapSeriesRequestEndpoints(this IEndpointRouteBuilder endpoints)
     {
+        // Read-only view of the automatic requests.
+        endpoints.MapGet("/api/requests/series/automation", async (
+            ISeasonAutomationRepository repository,
+            SeasonAutomationService automation,
+            IOptions<SonarrOptions> options,
+            CancellationToken cancellationToken) =>
+        {
+            SeasonAutomationState? state = await repository.GetAsync(cancellationToken);
+            return Results.Ok(new
+            {
+                enabled = options.Value.AutomaticSeasons,
+                started = state is not null,
+                ignoredSeries = (state?.SeenSeries.Count ?? 0) - (state?.Followed.Count ?? 0),
+                followed = state?.Followed.Select(series => new
+                {
+                    series.TmdbId,
+                    seasons = series.Seasons.Select(season => new
+                    {
+                        season.SeasonNumber,
+                        season.RequestedAt,
+                        result = season.Result.ToString()
+                    })
+                }) ?? [],
+                due = (await automation.PlanAsync(cancellationToken)).Select(season => new
+                {
+                    season.TmdbId,
+                    season.Title,
+                    season.SeasonNumber,
+                    decision = season.Decision.ToString()
+                })
+            });
+        });
+
         endpoints.MapGet("/api/requests/series/{tmdbId:int}", async (
             int tmdbId,
             SeriesRequestService requests,
