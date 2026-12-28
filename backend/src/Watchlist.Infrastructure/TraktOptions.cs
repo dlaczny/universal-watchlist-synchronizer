@@ -7,6 +7,9 @@ public sealed class TraktOptions
     /// <summary>Uses the connected Trakt account as the TV source instead of Scrob.</summary>
     public bool Enabled { get; init; }
 
+    /// <summary>Saves episodes that were watched in Plex to the account.</summary>
+    public bool SavePlexHistory { get; init; }
+
     public string BaseUrl { get; init; } = "https://api.trakt.tv";
 
     public string AuthBaseUrl { get; init; } = "https://auth.trakt.tv";

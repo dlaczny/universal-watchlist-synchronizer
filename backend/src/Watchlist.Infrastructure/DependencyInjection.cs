@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 using Watchlist.Application;
@@ -199,14 +200,21 @@ public static class DependencyInjection
                 || Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out _), "Plex:BaseUrl must be absolute.")
             .ValidateOnStart();
 
-        services.AddHttpClient<IPlexLibraryClient, PlexLibraryClient>((serviceProvider, httpClient) =>
+        services.AddHttpClient<IPlexLibraryClient, PlexLibraryClient>(ConfigurePlexClient);
+        services.AddHttpClient<ISeriesLibraryClient, PlexLibraryClient>(ConfigurePlexClient);
+        services.AddSingleton<ISeriesLibraryCache>(provider => new SeriesLibraryCache(
+            provider.GetRequiredService<ISeriesLibraryClient>,
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<SeriesLibraryCache>>()));
+
+        static void ConfigurePlexClient(IServiceProvider serviceProvider, HttpClient httpClient)
         {
             PlexOptions options = serviceProvider.GetRequiredService<IOptions<PlexOptions>>().Value;
             if (!string.IsNullOrWhiteSpace(options.BaseUrl))
             {
                 httpClient.BaseAddress = new Uri(options.BaseUrl);
             }
-        });
+        }
         services.AddSingleton<IPlexMovieInventoryRepository, MongoPlexMovieInventoryRepository>();
         services.AddScoped<IPlexMovieSyncService, PlexMovieSyncService>();
         services.AddScoped<IMovieSyncService, MovieSyncService>();
@@ -234,6 +242,8 @@ public static class DependencyInjection
             httpClient.MaxResponseContentBufferSize = 4 * 1024 * 1024;
         });
         services.AddSingleton<IStreamingLinkClient, JustWatchStreamingLinkClient>();
+        services.AddSingleton<RecentlyWatchedEpisodes>();
+        services.AddSingleton<ISeriesLinkClient, JustWatchSeriesLinkClient>();
         services.AddHttpClient<IMovieSearchClient, TmdbMovieSearchClient>(httpClient =>
             httpClient.Timeout = TimeSpan.FromSeconds(10));
         services.AddOptions<RadarrOptions>()

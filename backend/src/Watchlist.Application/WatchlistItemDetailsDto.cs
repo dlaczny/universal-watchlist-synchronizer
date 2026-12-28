@@ -36,6 +36,10 @@ public sealed record WatchlistItemDetailsDto(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? PlexUrl { get; init; }
 
+    /// <summary>Link that plays the next episode in Plezy.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PlezyUrl { get; init; }
+
     public IReadOnlyList<StreamingLinkDto> StreamingLinks { get; init; } = [];
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

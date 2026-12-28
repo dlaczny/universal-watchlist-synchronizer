@@ -17,10 +17,8 @@
     <string name="mood_short_evening">Krótkie i dobre</string>
     <string name="filter_available">Dostępne</string>
     <string name="filter_series">Seriale</string>
-    <string name="series_progress">Obejrzane odcinki: %1$d z %2$d</string>
-    <string name="series_next">następny: sezon %1$d, odcinek %2$d</string>
     <string name="status_series_unavailable">Nie ma na Twoich VOD</string>
-    <string name="filter_all">Cała lista</string>
+    <string name="filter_all">Wszystkie filmy</string>
     <string name="filter_streaming">Na VOD</string>
     <string name="filter_plex_only">Tylko w Plexie</string>
     <string name="filter_unavailable">Niedostępne</string>
@@ -32,7 +30,7 @@
         <item quantity="many">%1$d tytułów</item>
         <item quantity="other">%1$d tytułu</item>
     </plurals>
-    <string name="search_hint">Tytuł filmu</string>
+    <string name="search_hint">Tytuł filmu lub serialu</string>
     <string name="search_prompt">Szukaj na swojej liście, w Plexie i na swoich VOD.</string>
     <string name="search_no_results">Brak wyników dla „%1$s”.</string>
     <string name="action_details">Szczegóły</string>
@@ -130,4 +128,20 @@
     <string name="genre_thriller">Thriller</string>
     <string name="genre_war">Wojenny</string>
     <string name="genre_western">Western</string>
+    <string name="series_continue">Oglądaj dalej</string>
+    <string name="series_watchlist">Do obejrzenia</string>
+    <string name="row_series_watchlist">Seriale do obejrzenia</string>
+    <string name="series_next">Następny: %1$s</string>
+    <string name="series_watched">Obejrzane: %1$d z %2$d</string>
+    <string name="series_downloaded">pobrane: %1$d z %2$d</string>
+    <string name="series_seasons">Sezony i odcinki</string>
+    <string name="series_season">Sezon %1$d</string>
+    <string name="series_episode">Odcinek %1$d</string>
+    <string name="series_download">Pobierz sezon %1$d</string>
+    <string name="series_download_requesting">Wysyłam do Sonarra…</string>
+    <string name="series_download_started">Sonarr szuka tego sezonu. Po pobraniu odcinki pojawią się w Plexie.</string>
+    <string name="series_download_exists">Sonarr ma już ten sezon.</string>
+    <string name="series_download_not_configured">Pobieranie seriali nie jest jeszcze ustawione na domowym serwerze.</string>
+    <string name="series_download_failed">Sonarr nie przyjął zlecenia. Spróbuj później.</string>
+    <string name="trakt_notice">Seriale pochodzą z Twojego konta Trakt. Aplikacja korzysta z Trakta, ale Trakt jej nie popiera ani nie certyfikuje.</string>
 </resources>

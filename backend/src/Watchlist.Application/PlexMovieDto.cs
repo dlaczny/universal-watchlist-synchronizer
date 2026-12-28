@@ -21,4 +21,7 @@ public sealed record PlexMovieDto(
     public int? RuntimeMinutes { get; init; }
 
     public bool Watched { get; init; }
+
+    /// <summary>When Plex got the movie.</summary>
+    public DateTimeOffset? AddedAt { get; init; }
 }

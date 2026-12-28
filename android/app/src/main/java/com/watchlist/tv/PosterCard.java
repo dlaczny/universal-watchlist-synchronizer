@@ -21,6 +21,7 @@ final class PosterCard extends LinearLayout {
     private final ImageView artwork;
     private final TextView missingArtwork;
     private final LinearLayout badges;
+    private final TextView episode;
     private final TextView title;
     private boolean highlighted;
 
@@ -65,6 +66,15 @@ final class PosterCard extends LinearLayout {
         badgeParams.setMargins(inset, inset, inset, inset);
         frame.addView(badges, badgeParams);
 
+        episode = Ui.singleLine(Ui.text(context, 12, Ui.TEXT, true));
+        episode.setPadding(inset, Ui.dp(context, 2), inset, Ui.dp(context, 3));
+        episode.setBackground(Ui.rounded(context, Ui.transparent(Ui.BACKGROUND, 215), 6));
+        episode.setVisibility(GONE);
+        FrameLayout.LayoutParams episodeParams = new FrameLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        episodeParams.setMargins(inset, inset, inset, inset);
+        frame.addView(episode, episodeParams);
+
         title = Ui.singleLine(Ui.text(context, 13, Ui.TEXT_MUTED, false));
         title.setPadding(Ui.dp(context, 2), Ui.dp(context, 7), 0, Ui.dp(context, 4));
         addView(title);
@@ -76,6 +86,9 @@ final class PosterCard extends LinearLayout {
         missingArtwork.setText(item.title());
         imageLoader.load(artwork, item.posterUrl(), widthPx, null);
 
+        SeriesInfo.Episode next = item.series() == null ? null : item.series().next;
+        showEpisode(next == null ? "" : next.code());
+
         badges.removeAllViews();
         List<String> services = Catalog.services(item);
         for (String service : services.subList(0, Math.min(3, services.size()))) {
@@ -83,6 +96,12 @@ final class PosterCard extends LinearLayout {
             params.topMargin = Ui.dp(getContext(), 4);
             badges.addView(Ui.serviceBadge(getContext(), service), params);
         }
+    }
+
+    /** Short text in the corner of the poster, such as S2E4. */
+    void showEpisode(String text) {
+        episode.setText(text);
+        episode.setVisibility(text.isEmpty() ? GONE : VISIBLE);
     }
 
     /** Turns the card into a link to the full list. */

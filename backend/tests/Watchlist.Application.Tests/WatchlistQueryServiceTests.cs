@@ -610,6 +610,122 @@ public sealed class WatchlistQueryServiceTests
                 DateTimeOffset.Parse("2026-07-19T11:00:00Z")),
         new string('b', 64));
 
+    [Fact]
+    public async Task GetItemDetailsAsync_WhenSeriesIsOnChosenService_LinksTheNextEpisode()
+    {
+        RecordingSeriesLinkClient links = new();
+        WatchlistQueryService service = CreateSeriesService(links, selection: [8]);
+
+        WatchlistItemDetailsDto? result = await service
+            .GetItemDetailsAsync("tv-tmdb-12345", CancellationToken.None);
+
+        result!.OwnedServiceAvailability.Should().Equal("Netflix");
+        result.StreamingLinks.Should().ContainSingle().Which.WebUrl.Should().Be("https://netflix.example/1/1");
+        links.Requests.Should().ContainSingle().Which.OwnedProviderIds.Should().Equal(8);
+    }
+
+    [Fact]
+    public async Task GetItemDetailsAsync_WhenSeriesServiceIsNotChosen_HidesItAndAsksForNoLinks()
+    {
+        RecordingSeriesLinkClient links = new();
+        WatchlistQueryService service = CreateSeriesService(links, selection: [1899]);
+
+        WatchlistItemDetailsDto? result = await service
+            .GetItemDetailsAsync("tv-tmdb-12345", CancellationToken.None);
+
+        result!.OwnedServiceAvailability.Should().BeEmpty();
+        result.StreamingLinks.Should().BeEmpty();
+        links.Requests.Should().BeEmpty();
+    }
+
+    private static WatchlistQueryService CreateSeriesService(ISeriesLinkClient links, IReadOnlyList<int> selection)
+    {
+        return new WatchlistQueryService(
+            new StubWatchlistReadRepository([]),
+            new StubPlexMovieInventoryRepository(),
+            new StubTvShowReadRepository([CreateTvShow("tv-tmdb-12345", TvLifecycleState.Active)]),
+            new StubServiceSelection(selection),
+            seriesLinkClient: links);
+    }
+
+    private sealed class StubServiceSelection(IReadOnlyList<int> selection) : IStreamingServiceSelectionRepository
+    {
+        public Task<IReadOnlyList<int>?> GetAsync(CancellationToken cancellationToken)
+        {
+            return Task.FromResult<IReadOnlyList<int>?>(selection);
+        }
+
+        public Task SaveAsync(IReadOnlyList<int> providerIds, CancellationToken cancellationToken)
+        {
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class RecordingSeriesLinkClient : ISeriesLinkClient
+    {
+        public List<StreamingLinkRequest> Requests { get; } = [];
+
+        public Task<IReadOnlyList<StreamingLink>> GetSeriesLinksAsync(
+            StreamingLinkRequest request,
+            int? seasonNumber,
+            int? episodeNumber,
+            CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Task.FromResult<IReadOnlyList<StreamingLink>>(
+                [new StreamingLink(8, "Netflix", $"https://netflix.example/{seasonNumber}/{episodeNumber}", null, null)]);
+        }
+    }
+
+    [Fact]
+    public async Task GetItemsAsync_WhenNextEpisodeIsInPlex_MarksSeriesAndLinksTheEpisode()
+    {
+        SeriesLibrary library = new(
+            "server-1",
+            new Dictionary<LibraryEpisode, LibraryItem> { [new(12345, 1, 1)] = new("77", AddedAt: AddedAt) });
+        WatchlistQueryService service = new(
+            new StubWatchlistReadRepository([]),
+            new StubPlexMovieInventoryRepository(),
+            new StubTvShowReadRepository(
+            [
+                CreateTvShow("tv-tmdb-12345", TvLifecycleState.Active),
+                CreateTvShow("tv-tmdb-2", TvLifecycleState.Active)
+            ]),
+            seriesLibrary: new StubSeriesLibrary(library));
+
+        IReadOnlyList<WatchlistItemDto> items = await service.GetItemsAsync(
+            new WatchlistQuery(
+                WatchlistCollection.Tv,
+                new HashSet<AvailabilityStatus>
+                {
+                    AvailabilityStatus.AvailableOnPlex,
+                    AvailabilityStatus.UnknownMatch
+                },
+                WatchlistSort.AddedDescending),
+            CancellationToken.None);
+        WatchlistItemDetailsDto? details = await service
+            .GetItemDetailsAsync("tv-tmdb-12345", CancellationToken.None);
+
+        items.ToDictionary(item => item.Id, item => item.AvailabilityStatus).Should().Equal(
+            new Dictionary<string, string>
+            {
+                ["tv-tmdb-12345"] = "available_on_plex",
+                ["tv-tmdb-2"] = "unknown_match"
+            });
+        items.Single(item => item.Id == "tv-tmdb-12345").Tv!.LibraryAdded.Should().Be(new LibraryAddedDto(AddedAt, 1, 1, 1));
+        details!.LibraryMembership.Should().Be("watchlist_and_plex");
+        details.PlexUrl.Should().Be("plex://libraries/server-1/unmatched/%2Flibrary%2Fmetadata%2F77");
+        details.PlezyUrl.Should().Be("plezy://play?server=server-1&id=77");
+    }
+
+    private sealed class StubSeriesLibrary(SeriesLibrary library) : ISeriesLibraryCache
+    {
+        public Task<SeriesLibrary> GetAsync(CancellationToken cancellationToken)
+        {
+            return Task.FromResult(library);
+        }
+    }
+
     private static TvShow CreateTvShow(string id, TvLifecycleState lifecycleState)
     {
         int tmdbId = int.Parse(id["tv-tmdb-".Length..], System.Globalization.CultureInfo.InvariantCulture);

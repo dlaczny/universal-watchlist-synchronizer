@@ -42,7 +42,7 @@ public sealed class PlexLibraryClientTests
             """,
             ["/library/metadata/8058"] = """
             <MediaContainer size="1">
-              <Video ratingKey="8058" title="10 Things I Hate About You" year="1999" guid="plex://movie/local" summary="A test summary." thumb="/library/metadata/8058/thumb/1" art="/library/metadata/8058/art/1">
+              <Video ratingKey="8058" title="10 Things I Hate About You" year="1999" guid="plex://movie/local" addedAt="1767225600" summary="A test summary." thumb="/library/metadata/8058/thumb/1" art="/library/metadata/8058/art/1">
                 <Guid id="imdb://tt0147800" />
                 <Guid id="tmdb://4951" />
                 <Guid id="tvdb://836" />
@@ -67,7 +67,10 @@ public sealed class PlexLibraryClientTests
             "A test summary.",
             "/library/metadata/8058/thumb/1",
             "/library/metadata/8058/art/1",
-            "server-1"));
+            "server-1")
+        {
+            AddedAt = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
+        });
     }
 
     [Fact]
@@ -144,6 +147,42 @@ public sealed class PlexLibraryClientTests
 
         await action.Should().ThrowAsync<PlexUnavailableException>()
             .WithMessage("Plex could not be reached.");
+    }
+
+    [Fact]
+    public async Task GetSeriesAsync_ReadsEpisodesOfShowsWithTmdbIds()
+    {
+        PlexLibraryClient client = CreateClient(new Dictionary<string, string>
+        {
+            ["/library/sections"] = """
+                <MediaContainer>
+                  <Directory key="1" type="movie" title="Movies" />
+                  <Directory key="2" type="show" title="TV" />
+                </MediaContainer>
+                """,
+            ["/library/sections/2/all?type=2&includeGuids=1"] = """
+                <MediaContainer>
+                  <Directory ratingKey="10" title="A"><Guid id="tvdb://5" /><Guid id="tmdb://100" /></Directory>
+                  <Directory ratingKey="11" title="No TMDB"><Guid id="tvdb://6" /></Directory>
+                </MediaContainer>
+                """,
+            ["/library/sections/2/all?type=4"] = """
+                <MediaContainer>
+                  <Video ratingKey="21" grandparentRatingKey="10" parentIndex="2" index="3" viewCount="1" lastViewedAt="1767225600" />
+                  <Video ratingKey="22" grandparentRatingKey="11" parentIndex="1" index="1" />
+                  <Video ratingKey="23" grandparentRatingKey="10" />
+                </MediaContainer>
+                """,
+            ["/identity"] = """<MediaContainer machineIdentifier="server-1" />"""
+        });
+
+        SeriesLibrary library = await client.GetSeriesAsync(CancellationToken.None);
+
+        library.ServerId.Should().Be("server-1");
+        library.Episodes.Should().Equal(new Dictionary<LibraryEpisode, LibraryItem>
+        {
+            [new(100, 2, 3)] = new("21", DateTimeOffset.FromUnixTimeSeconds(1767225600))
+        });
     }
 
     private static PlexLibraryClient CreateClient(

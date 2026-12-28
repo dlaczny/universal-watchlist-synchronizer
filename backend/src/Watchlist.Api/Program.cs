@@ -139,6 +139,7 @@ app.MapGet("/api/requests/movies/{tmdbId:int}", async (
         : Results.BadRequest(new { error = "Invalid movie." }));
 
 app.MapSeriesRequestEndpoints();
+app.MapWatchedEndpoints();
 
 app.MapGet("/api/settings/streaming-services", async (
     StreamingServiceSelectionService selectionService,

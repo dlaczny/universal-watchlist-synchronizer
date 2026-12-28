@@ -37,6 +37,7 @@ public final class DetailsActivity extends Activity {
     private WatchlistItem item;
     private boolean television;
     private boolean destroyed;
+    private SeriesDialog seriesDialog;
 
     private ImageView backdropView;
     private ImageView posterView;
@@ -44,6 +45,7 @@ public final class DetailsActivity extends Activity {
     private TextView metadataView;
     private TextView ratingsView;
     private LinearLayout servicesView;
+    private TextView progressView;
     private LinearLayout actionsView;
     private DownloadStatusView downloadView;
     /** Movie whose download state this screen follows, or null. */
@@ -100,6 +102,9 @@ public final class DetailsActivity extends Activity {
     protected void onDestroy() {
         destroyed = true;
         mainHandler.removeCallbacksAndMessages(null);
+        if (seriesDialog != null) {
+            seriesDialog.dismiss();
+        }
         apiExecutor.shutdownNow();
         if (imageLoader != null) {
             imageLoader.close();
@@ -133,6 +138,9 @@ public final class DetailsActivity extends Activity {
         ratingsView.setPadding(0, dp(8), 0, 0);
         servicesView = new LinearLayout(this);
         servicesView.setPadding(0, dp(12), 0, 0);
+        progressView = Ui.text(this, television ? 17 : 16, Ui.TEXT, true);
+        progressView.setLineSpacing(0, 1.15f);
+        progressView.setVisibility(View.GONE);
         actionsView = new LinearLayout(this);
         actionsView.setOrientation(television ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         downloadView = new DownloadStatusView(this, television);
@@ -140,7 +148,7 @@ public final class DetailsActivity extends Activity {
         messageView.setVisibility(View.GONE);
         overviewView = Ui.text(this, television ? 17 : 16, Color.rgb(222, 229, 237), false);
         overviewView.setLineSpacing(0, 1.2f);
-        overviewView.setMaxLines(television ? 6 : Integer.MAX_VALUE);
+        overviewView.setMaxLines(!television ? Integer.MAX_VALUE : item.series() == null ? 6 : 4);
         overviewView.setEllipsize(TextUtils.TruncateAt.END);
     }
 
@@ -163,6 +171,7 @@ public final class DetailsActivity extends Activity {
         column.addView(metadataView);
         column.addView(ratingsView);
         column.addView(servicesView);
+        column.addView(progressView, spaced(14));
         column.addView(overviewView, spaced(18));
         column.addView(actionsView, spaced(24));
         column.addView(downloadView, spaced(12));
@@ -195,6 +204,7 @@ public final class DetailsActivity extends Activity {
         heading.addView(titles, new LinearLayout.LayoutParams(0, WRAP, 1));
         column.addView(heading);
         column.addView(ratingsView, spaced(8));
+        column.addView(progressView, spaced(14));
         column.addView(actionsView, spaced(22));
         column.addView(downloadView, spaced(6));
         column.addView(messageView, spaced(6));
@@ -261,17 +271,27 @@ public final class DetailsActivity extends Activity {
         String metadata = details.metadataSummary(Ui.genreNames(this, details.genres()));
         metadataView.setText(metadata);
         metadataView.setVisibility(metadata.isEmpty() ? View.GONE : View.VISIBLE);
-        String ratings = item.facts().series != null
-                ? Ui.seriesProgress(this, item.facts().series)
-                : item.facts().ratingsSummary(4);
+        String ratings = item.facts().ratingsSummary(4);
         ratingsView.setText(ratings);
         ratingsView.setVisibility(ratings.isEmpty() ? View.GONE : View.VISIBLE);
         Ui.showServices(servicesView, item);
+        renderProgress(details.series());
         overviewView.setText(details.overview() == null || details.overview().isEmpty()
                 ? getString(R.string.message_no_description)
                 : details.overview());
         imageLoader.load(backdropView, details.backdropUrl(), Math.min(1280, getResources().getDisplayMetrics().widthPixels), null);
         imageLoader.load(posterView, details.posterUrl(), dp(television ? 230 : 116), null);
+    }
+
+    private void renderProgress(SeriesInfo series) {
+        progressView.setVisibility(series == null ? View.GONE : View.VISIBLE);
+        if (series == null) {
+            return;
+        }
+        String watched = getString(R.string.series_watched, series.watchedEpisodes, series.airedEpisodes);
+        progressView.setText(series.next == null
+                ? watched
+                : getString(R.string.series_next, series.next.label()) + "\n" + watched);
     }
 
     private void renderActions(WatchlistItemDetails details) {
@@ -296,6 +316,14 @@ public final class DetailsActivity extends Activity {
                     service,
                     appName,
                     () -> ExternalAppLauncher.openStreamingLink(this, link));
+        }
+        if (details.series() != null && !details.series().seasons.isEmpty()) {
+            TextView seasons = Ui.button(this, getString(R.string.series_seasons), Ui.SURFACE_HIGH, Ui.TEXT);
+            seasons.setOnClickListener(view -> {
+                seriesDialog = new SeriesDialog(this, television, details.title(), details.series(), apiClient);
+                seriesDialog.show();
+            });
+            addButton(seasons);
         }
         if (!Catalog.isSeries(item)
                 && !details.isInLibrary()

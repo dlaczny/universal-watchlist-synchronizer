@@ -43,6 +43,8 @@ services:
       Sonarr__ApiKey: ${SONARR_API_KEY:-}
       # Set TRAKT_ENABLED=true and TRAKT_CLIENT_ID to turn TV shows on.
       Trakt__Enabled: ${TRAKT_ENABLED:-false}
+      # Episodes watched in Plex are saved to the Trakt account.
+      Trakt__SavePlexHistory: ${TRAKT_SAVE_PLEX_HISTORY:-true}
       Trakt__ClientId: ${TRAKT_CLIENT_ID:-}
       DataProtection__KeyRingPath: /var/lib/watchlist/keyring
       Scrob__Enabled: "false"

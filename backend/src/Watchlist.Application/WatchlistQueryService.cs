@@ -12,7 +12,10 @@ public sealed class WatchlistQueryService(
     ITvShowReadRepository tvRepository,
     IStreamingServiceSelectionRepository? serviceSelection = null,
     IMovieRatingsRepository? ratingsRepository = null,
-    IMovieThemesRepository? themesRepository = null)
+    IMovieThemesRepository? themesRepository = null,
+    ISeriesLinkClient? seriesLinkClient = null,
+    ISeriesLibraryCache? seriesLibrary = null,
+    RecentlyWatchedEpisodes? recentlyWatched = null)
 {
     public WatchlistQueryService(IWatchlistReadRepository repository)
         : this(
@@ -59,15 +62,24 @@ public sealed class WatchlistQueryService(
         {
             PublishedTvGeneration? generation = await tvRepository.GetPublishedAsync(cancellationToken);
             EnsureSchemaV3(generation);
-            if (query.Availability.Contains(AvailabilityStatus.UnknownMatch))
+            if (query.Availability.Contains(AvailabilityStatus.UnknownMatch)
+                || query.Availability.Contains(AvailabilityStatus.AvailableOnPlex))
             {
-                IEnumerable<TvShow> shows = generation?.Shows ?? [];
+                DateTimeOffset now = DateTimeOffset.UtcNow;
+                IEnumerable<TvShow> shows = (generation?.Shows ?? []).Select(show => CompleteProgress(show, now));
+                SeriesLibrary library = generation is null
+                    ? SeriesLibrary.Empty
+                    : await GetSeriesLibraryAsync(cancellationToken);
                 TvBrowseState desiredState = query.Collection == WatchlistCollection.All
                     ? TvBrowseState.Active
                     : query.TvState ?? TvBrowseState.Active;
                 browseItems.AddRange(shows
                     .Where(show => MatchesBrowseState(show, desiredState))
-                    .Select(ToTvDto));
+                    .Select(show => (Show: show, InLibrary: FindLibraryItem(library, show) is not null))
+                    .Where(entry => query.Availability.Contains(entry.InLibrary
+                        ? AvailabilityStatus.AvailableOnPlex
+                        : AvailabilityStatus.UnknownMatch))
+                    .Select(entry => ToTvDto(entry.Show, selection, library)));
             }
         }
 
@@ -103,7 +115,11 @@ public sealed class WatchlistQueryService(
             EnsureSchemaV3(generation);
             TvShow? tvShow = generation?.Shows.SingleOrDefault(
                 show => string.Equals(show.Id, id, StringComparison.Ordinal));
-            return tvShow is null ? null : ToTvDto(tvShow);
+            tvShow = tvShow is null ? null : CompleteProgress(tvShow, DateTimeOffset.UtcNow);
+            return tvShow is null ? null : ToTvDto(
+                tvShow,
+                await GetSelectionAsync(cancellationToken),
+                await GetSeriesLibraryAsync(cancellationToken));
         }
 
         if (HasPublishedTvIdPrefix(id))
@@ -143,7 +159,8 @@ public sealed class WatchlistQueryService(
             EnsureSchemaV3(generation);
             TvShow? tvShow = generation?.Shows.SingleOrDefault(
                 show => string.Equals(show.Id, id, StringComparison.Ordinal));
-            return tvShow is null ? null : ToTvDetailsDto(tvShow);
+            tvShow = tvShow is null ? null : CompleteProgress(tvShow, DateTimeOffset.UtcNow);
+            return tvShow is null ? null : await GetTvDetailsAsync(tvShow, cancellationToken);
         }
 
         if (HasPublishedTvIdPrefix(id))
@@ -203,10 +220,9 @@ public sealed class WatchlistQueryService(
         IReadOnlyDictionary<int, MovieThemes>? themes = themesRepository is null
             ? null
             : await themesRepository.GetAllAsync(cancellationToken);
-        HashSet<int> watchedTmdbIds = (await plexRepository.GetMoviesAsync(cancellationToken))
-            .Where(movie => movie.Watched && movie.TmdbId is not null)
-            .Select(movie => movie.TmdbId!.Value)
-            .ToHashSet();
+        ILookup<int, PlexMovieDto> library = (await plexRepository.GetMoviesAsync(cancellationToken))
+            .Where(movie => movie.TmdbId is not null)
+            .ToLookup(movie => movie.TmdbId!.Value);
 
         return items
             .Select(item => item.TmdbId is not int tmdbId
@@ -216,7 +232,11 @@ public sealed class WatchlistQueryService(
                     Ratings = ratings?.GetValueOrDefault(tmdbId)?.Ratings,
                     Watched = item.Watched
                         ?? (item.AvailabilityStatus == "available_on_plex"
-                            ? watchedTmdbIds.Contains(tmdbId)
+                            ? library[tmdbId].Any(movie => movie.Watched)
+                            : null),
+                    LibraryAddedAt = item.LibraryAddedAt
+                        ?? (item.AvailabilityStatus == "available_on_plex"
+                            ? library[tmdbId].Max(movie => movie.AddedAt)
                             : null)
                 })
             .ToList();
@@ -235,6 +255,78 @@ public sealed class WatchlistQueryService(
             };
     }
 
+    private async Task<WatchlistItemDetailsDto> GetTvDetailsAsync(TvShow show, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<int>? selection = await GetSelectionAsync(cancellationToken);
+        int[] providerIds = OfferedProviderIds(show, selection);
+        IReadOnlyList<StreamingLink> links = seriesLinkClient is null || providerIds.Length == 0
+            ? []
+            : await seriesLinkClient.GetSeriesLinksAsync(
+                new StreamingLinkRequest(
+                    GetRequiredTmdbId(show),
+                    [show.Title],
+                    show.Availability.Region,
+                    providerIds),
+                show.NextEpisode?.SeasonNumber,
+                show.NextEpisode?.EpisodeNumber,
+                cancellationToken);
+        SeriesLibrary library = await GetSeriesLibraryAsync(cancellationToken);
+        string? libraryItem = FindLibraryItem(library, show);
+        return ToTvDetailsDto(show, selection, libraryItem is not null) with
+        {
+            PlexUrl = libraryItem is null ? null : ToPlexUrl(library.ServerId, libraryItem),
+            PlezyUrl = libraryItem is null || library.ServerId is null
+                ? null
+                : $"plezy://play?server={Uri.EscapeDataString(library.ServerId)}&id={Uri.EscapeDataString(libraryItem)}",
+            StreamingLinks = links.Select(StreamingLinkDto.FromDomain).ToArray()
+        };
+    }
+
+    /// <summary>Subscription services of the series or of the season to watch now.</summary>
+    private static int[] OfferedProviderIds(TvShow show, IReadOnlyList<int>? selection)
+    {
+        return show.Availability.Offers
+            .Concat(FindRelevantSeason(show)?.Availability.Offers ?? [])
+            .Where(offer => offer.Category == TvProviderCategory.Flatrate)
+            .Select(offer => offer.ProviderId)
+            .Where(providerId => selection is null || selection.Contains(providerId))
+            .Distinct()
+            .Order()
+            .ToArray();
+    }
+
+    private static string[] ToServiceNames(TvShow show, IReadOnlyList<int>? selection)
+    {
+        int[] providerIds = OfferedProviderIds(show, selection);
+        return show.Availability.Offers
+            .Concat(FindRelevantSeason(show)?.Availability.Offers ?? [])
+            .Where(offer => providerIds.Contains(offer.ProviderId))
+            .Select(offer => StreamingServices.Find(offer.ProviderId)?.Name ?? offer.ProviderName)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    private TvShow CompleteProgress(TvShow show, DateTimeOffset now)
+    {
+        return TvNextEpisode.Complete(recentlyWatched?.Apply(show) ?? show, now);
+    }
+
+    private async Task<SeriesLibrary> GetSeriesLibraryAsync(CancellationToken cancellationToken)
+    {
+        return seriesLibrary is null ? SeriesLibrary.Empty : await seriesLibrary.GetAsync(cancellationToken);
+    }
+
+    /// <summary>Library key of the episode to watch now, or null when it is not in the library.</summary>
+    private static string? FindLibraryItem(SeriesLibrary library, TvShow show)
+    {
+        TvEpisodeProgress? episode = show.NextEpisode ?? show.LastWatchedEpisode;
+        return episode is null
+            ? null
+            : library.Episodes.GetValueOrDefault(
+                new LibraryEpisode(GetRequiredTmdbId(show), episode.SeasonNumber, episode.EpisodeNumber))?.Key;
+    }
+
     private static bool MatchesBrowseState(TvShow show, TvBrowseState state)
     {
         return (show.LifecycleState, state) switch
@@ -246,8 +338,9 @@ public sealed class WatchlistQueryService(
         };
     }
 
-    private static WatchlistItemDto ToTvDto(TvShow show)
+    private static WatchlistItemDto ToTvDto(TvShow show, IReadOnlyList<int>? selection, SeriesLibrary library)
     {
+        bool inLibrary = FindLibraryItem(library, show) is not null;
         return new WatchlistItemDto(
             show.Id,
             "tv",
@@ -260,25 +353,20 @@ public sealed class WatchlistQueryService(
             show.PosterUrl,
             show.BackdropUrl,
             ToReleaseStatus(show),
-            "unknown_match",
-            "watchlist",
+            inLibrary ? "available_on_plex" : "unknown_match",
+            inLibrary ? "watchlist_and_plex" : "watchlist",
             false,
             false,
             [],
-            show.Availability.Offers
-                .Where(offer => offer.Category == TvProviderCategory.Flatrate)
-                .Select(offer => offer.ProviderName)
-                .Distinct(StringComparer.Ordinal)
-                .Order(StringComparer.Ordinal)
-                .ToArray(),
+            ToServiceNames(show, selection),
             show.AddedAt,
             show.UpdatedAt)
         {
-            Tv = ToTvBrowseDto(show)
+            Tv = ToTvBrowseDto(show) with { LibraryAdded = library.FindAdded(GetRequiredTmdbId(show)) }
         };
     }
 
-    private static WatchlistItemDetailsDto ToTvDetailsDto(TvShow show)
+    private static WatchlistItemDetailsDto ToTvDetailsDto(TvShow show, IReadOnlyList<int>? selection, bool inLibrary)
     {
         return new WatchlistItemDetailsDto(
             show.Id,
@@ -292,17 +380,12 @@ public sealed class WatchlistQueryService(
             show.PosterUrl,
             show.BackdropUrl,
             ToReleaseStatus(show),
-            "unknown_match",
-            "watchlist",
+            inLibrary ? "available_on_plex" : "unknown_match",
+            inLibrary ? "watchlist_and_plex" : "watchlist",
             false,
             false,
             [],
-            show.Availability.Offers
-                .Where(offer => offer.Category == TvProviderCategory.Flatrate)
-                .Select(offer => offer.ProviderName)
-                .Distinct(StringComparer.Ordinal)
-                .Order(StringComparer.Ordinal)
-                .ToArray(),
+            ToServiceNames(show, selection),
             show.AddedAt,
             show.UpdatedAt,
             [],
@@ -347,7 +430,10 @@ public sealed class WatchlistQueryService(
             ToProviderAvailabilityDto(show.Availability),
             AggregateRegularSeasonAvailability(show.Seasons),
             relevantSeason?.SeasonNumber,
-            relevantSeason is null ? null : ToProviderAvailabilityDto(relevantSeason.Availability));
+            relevantSeason is null ? null : ToProviderAvailabilityDto(relevantSeason.Availability))
+        {
+            LastWatchedAt = show.Seasons.SelectMany(season => season.Episodes).Max(episode => episode.WatchedAt)
+        };
     }
 
     private static TvDetailsDto ToTvDetailsDtoValue(TvShow show)
@@ -602,7 +688,8 @@ public sealed class WatchlistQueryService(
             TmdbId = movie.TmdbId,
             Genres = NullIfEmpty(movie.Genres),
             RuntimeMinutes = movie.RuntimeMinutes,
-            Watched = movie.Watched
+            Watched = movie.Watched,
+            LibraryAddedAt = movie.AddedAt
         };
     }
 
@@ -647,10 +734,15 @@ public sealed class WatchlistQueryService(
     // Current Plex apps ignore the older plex://preplay and plex://server links.
     private static string? ToPlexUrl(PlexMovieDto? movie)
     {
-        return string.IsNullOrEmpty(movie?.ServerId)
+        return movie is null ? null : ToPlexUrl(movie.ServerId, movie.RatingKey);
+    }
+
+    private static string? ToPlexUrl(string? serverId, string ratingKey)
+    {
+        return string.IsNullOrEmpty(serverId)
             ? null
-            : $"plex://libraries/{Uri.EscapeDataString(movie.ServerId)}/unmatched/"
-                + Uri.EscapeDataString($"/library/metadata/{movie.RatingKey}");
+            : $"plex://libraries/{Uri.EscapeDataString(serverId)}/unmatched/"
+                + Uri.EscapeDataString($"/library/metadata/{ratingKey}");
     }
 
     private static string ToPlexMovieId(string ratingKey)

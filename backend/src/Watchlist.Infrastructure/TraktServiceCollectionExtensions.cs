@@ -53,6 +53,8 @@ internal static class TraktServiceCollectionExtensions
         services.AddSingleton<TraktTvClient>();
         services.AddSingleton<ITraktTvClient>(provider => provider.GetRequiredService<TraktTvClient>());
         services.AddSingleton<ITraktProgressClient>(provider => provider.GetRequiredService<TraktTvClient>());
+        services.AddSingleton<ITraktHistoryClient>(provider => provider.GetRequiredService<TraktTvClient>());
+        services.AddSingleton<EpisodeHistoryService>();
         services.AddSingleton(provider => new TraktConnectionService(
             provider.GetRequiredService<ITraktConnectionRepository>(),
             provider.GetRequiredService<ITraktOAuthClient>(),
@@ -68,6 +70,10 @@ internal static class TraktServiceCollectionExtensions
         services.AddSingleton<ITvSourceFingerprintReader>(provider => provider.GetRequiredService<TraktTvSource>());
         services.AddHostedService<DataProtectionKeyRingHostedService>();
         services.AddHostedService<TraktDeviceAuthorizationHostedService>();
+        if (configuration.GetValue<bool>($"{TraktOptions.SectionName}:{nameof(TraktOptions.SavePlexHistory)}"))
+        {
+            services.AddHostedService<PlexHistoryHostedService>();
+        }
     }
 
     private static TraktOptions GetOptions(IServiceProvider serviceProvider)

@@ -242,9 +242,18 @@ public final class MainActivity extends Activity {
     private static List<String> signature(List<WatchlistItem> list) {
         List<String> signature = new ArrayList<>();
         for (WatchlistItem item : list) {
-            signature.add(item.id() + item.title() + item.posterUrl() + Catalog.services(item) + item.facts());
+            signature.add(item.id() + item.title() + item.posterUrl() + Catalog.services(item) + item.facts()
+                    + progress(item.series()));
         }
         return signature;
+    }
+
+    private static String progress(SeriesInfo series) {
+        if (series == null) {
+            return "";
+        }
+        return (series.next == null ? "" : series.next.code()) + series.lastWatchedAt
+                + (series.added == null ? "" : series.added.addedAt);
     }
 
     private void inBackground(Runnable work) {
@@ -366,7 +375,7 @@ public final class MainActivity extends Activity {
 
     private void showSection(int target) {
         boolean navigationFocused = navigation.hasFocus();
-        boolean hasSeries = !series.of(items).isEmpty();
+        boolean hasSeries = !series.sources(items).isEmpty();
         navigationItems[SERIES].setVisibility(hasSeries ? View.VISIBLE : View.GONE);
         if (target == SERIES && !hasSeries && !items.isEmpty()) {
             target = HOME;
@@ -446,9 +455,10 @@ public final class MainActivity extends Activity {
             rows.addView(createHero());
             renderHero(pick);
         }
+        addRow(scroll, rows, 0, Catalog.SERIES_CONTINUE);
         addRow(scroll, rows, R.string.row_streaming, Catalog.FILTER_STREAMING);
-        addRow(scroll, rows, R.string.row_recent, Catalog.FILTER_ALL);
-        addRow(scroll, rows, R.string.filter_series, Catalog.FILTER_SERIES);
+        addRow(scroll, rows, R.string.row_recent, Catalog.FILTER_RECENT);
+        addRow(scroll, rows, R.string.row_series_watchlist, Catalog.SERIES_WATCHLIST);
         addRow(scroll, rows, R.string.row_plex, Catalog.PLEX);
         for (String service : Catalog.streamingServices(items)) {
             addRow(scroll, rows, 0, service);
@@ -556,14 +566,13 @@ public final class MainActivity extends Activity {
         heroItem = item;
         heroTitle.setText(item.title());
         List<String> facts = new ArrayList<>();
-        if (item.year() != null) {
+        if (item.series() != null && item.series().next != null) {
+            facts.add(item.series().next.label());
+        } else if (item.year() != null) {
             facts.add(String.valueOf(item.year()));
         }
         if (item.facts().runtimeMinutes != null) {
             facts.add(WatchlistItemDetails.formatRuntime(item.facts().runtimeMinutes));
-        }
-        if (item.facts().series != null) {
-            facts.add(Ui.seriesProgress(this, item.facts().series));
         }
         String ratings = item.facts().ratingsSummary(television ? 2 : 1);
         if (!ratings.isEmpty()) {
@@ -578,11 +587,12 @@ public final class MainActivity extends Activity {
 
     /** Adds a poster row; empty rows are left out. A zero title uses the filter name. */
     private void addRow(ScrollView scroll, LinearLayout rows, int titleId, String rowFilter) {
+        boolean recent = Catalog.FILTER_RECENT.equals(rowFilter);
         List<WatchlistItem> all = Catalog.filter(items, rowFilter);
         List<WatchlistItem> rowItems = new ArrayList<>();
         for (WatchlistItem item : all) {
             boolean plexOnly = Catalog.matches(item, Catalog.FILTER_PLEX_ONLY);
-            boolean fits = !plexOnly || Catalog.FILTER_PLEX_ONLY.equals(rowFilter) || Catalog.isShelf(rowFilter);
+            boolean fits = !plexOnly || recent || Catalog.FILTER_PLEX_ONLY.equals(rowFilter) || Catalog.isShelf(rowFilter);
             if (rowItems.size() < ROW_LIMIT && fits) {
                 rowItems.add(item);
             }
@@ -614,6 +624,9 @@ public final class MainActivity extends Activity {
         for (WatchlistItem item : rowItems) {
             PosterCard card = rowCard(cards, cardWidth);
             card.show(item, cardWidth);
+            if (recent && item.series() != null) {
+                card.showEpisode(addedName(item.series().added));
+            }
             card.setOnClickListener(view -> openDetails(item));
             card.setOnFocusChangeListener((view, focused) -> {
                 if (focused && television) {
@@ -624,17 +637,23 @@ public final class MainActivity extends Activity {
                 }
             });
         }
-        if (all.size() > rowItems.size()) {
+        if (all.size() > rowItems.size() && !recent) {
             PosterCard more = rowCard(cards, cardWidth);
             more.showMore(getString(R.string.row_more));
             more.setOnClickListener(view -> {
-                BrowseTab tab = Catalog.FILTER_SERIES.equals(rowFilter) ? series : movies;
-                tab.source = tab.series ? Catalog.FILTER_AVAILABLE : rowFilter;
+                BrowseTab tab = rowFilter.startsWith(Catalog.SERIES) ? series : movies;
+                tab.source = rowFilter;
                 tab.filters.clear();
                 showSection(tab.series ? SERIES : MOVIES);
             });
         }
         rows.addView(block);
+    }
+
+    private String addedName(SeriesInfo.Added added) {
+        return added.isSingleEpisode()
+                ? "S" + added.season + "E" + added.episode
+                : getString(R.string.series_season, added.season);
     }
 
     private String filterName(String option) {
@@ -711,7 +730,7 @@ public final class MainActivity extends Activity {
             });
             dialog.show();
         });
-        List<String> options = Catalog.filters(tab.of(items));
+        List<String> options = tab.sources(items);
         if (!options.contains(tab.source)) {
             tab.source = options.get(0);
         }
@@ -987,6 +1006,12 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(television ? dp(220) : MATCH, dp(50));
         params.topMargin = dp(8);
         choices.addView(save, params);
+        if (!Catalog.filter(items, Catalog.SERIES).isEmpty()) {
+            TextView notice = Ui.text(this, 13, Ui.TEXT_MUTED, false);
+            notice.setText(R.string.trakt_notice);
+            notice.setPadding(0, dp(20), 0, 0);
+            choices.addView(notice);
+        }
         if (television && !navigation.hasFocus()) {
             choices.requestFocus();
         }

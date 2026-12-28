@@ -19,11 +19,18 @@ final class Catalog {
     static final String CRUNCHYROLL = "crunchyroll";
 
     static final String FILTER_AVAILABLE = "available";
-    static final String FILTER_SERIES = "series";
+    /** Films and series by the time when Plex got the film or the newest episode. */
+    static final String FILTER_RECENT = "recent";
     static final String FILTER_ALL = "all";
     static final String FILTER_STREAMING = "streaming";
     static final String FILTER_PLEX_ONLY = "plex_only";
     static final String FILTER_UNAVAILABLE = "unavailable";
+    /** Series from both Trakt sections: started ones with a next episode, and the watchlist. */
+    static final String SERIES = "series";
+    static final String SERIES_CONTINUE = "series:continue";
+    static final String SERIES_WATCHLIST = "series:watchlist";
+    static final String SERIES_AVAILABLE = "series:available";
+    static final String SERIES_UNAVAILABLE = "series:unavailable";
 
     private static final String MOOD_PREFIX = "mood:";
     private static final String SAGA_PREFIX = "saga:";
@@ -75,6 +82,16 @@ final class Catalog {
         candidates.addAll(moods(items));
         candidates.addAll(sagas(items));
         candidates.addAll(List.of(FILTER_ALL, FILTER_UNAVAILABLE));
+        return withTitles(items, candidates);
+    }
+
+    /** Filters of the series, in display order; those without titles are left out. */
+    static List<String> seriesFilters(List<WatchlistItem> items) {
+        return withTitles(items, List.of(
+                SERIES_AVAILABLE, SERIES_CONTINUE, SERIES_WATCHLIST, SERIES, SERIES_UNAVAILABLE));
+    }
+
+    private static List<String> withTitles(List<WatchlistItem> items, List<String> candidates) {
         List<String> filters = new ArrayList<>();
         for (String candidate : candidates) {
             if (!filter(items, candidate).isEmpty()) {
@@ -145,7 +162,7 @@ final class Catalog {
         int count = 0;
         for (WatchlistItem item : items) {
             List<String> services = services(item);
-            if (!isSeries(item) && matches(item, FILTER_STREAMING) && !services.contains(PLEX) && Collections.disjoint(services, kept)) {
+            if (matches(item, FILTER_STREAMING) && !services.contains(PLEX) && Collections.disjoint(services, kept)) {
                 count++;
             }
         }
@@ -167,6 +184,13 @@ final class Catalog {
     }
 
     static boolean matches(WatchlistItem item, String filter) {
+        if (FILTER_RECENT.equals(filter)) {
+            return !libraryAddedAt(item).isEmpty();
+        }
+        // Films and series have separate rows and filters.
+        if (filter.startsWith(SERIES) || item.series() != null) {
+            return item.series() != null && matchesSeries(item, filter);
+        }
         List<String> services = services(item);
         if (filter.startsWith(SAGA_PREFIX)) {
             return filter.equals(SAGA_PREFIX + item.facts().sagaId);
@@ -180,8 +204,6 @@ final class Catalog {
         switch (filter) {
             case FILTER_AVAILABLE:
                 return !services.isEmpty();
-            case FILTER_SERIES:
-                return isSeries(item);
             case FILTER_ALL:
                 return !plexOnly;
             case FILTER_STREAMING:
@@ -195,28 +217,59 @@ final class Catalog {
         }
     }
 
+    private static boolean matchesSeries(WatchlistItem item, String filter) {
+        SeriesInfo series = item.series();
+        switch (filter) {
+            case SERIES:
+                return series.isListed();
+            case SERIES_CONTINUE:
+                return series.inProgress;
+            case SERIES_WATCHLIST:
+                return series.onWatchlist;
+            case SERIES_AVAILABLE:
+                return series.isListed() && !services(item).isEmpty();
+            case SERIES_UNAVAILABLE:
+                return series.isListed() && services(item).isEmpty();
+            default:
+                return false;
+        }
+    }
+
+    /** ISO time when Plex got the film or the newest episode, or an empty text. */
+    private static String libraryAddedAt(WatchlistItem item) {
+        if (item.series() != null) {
+            return item.series().added == null ? "" : item.series().added.addedAt;
+        }
+        return item.facts().libraryAddedAt;
+    }
+
     static boolean isSeries(WatchlistItem item) {
         return "tv".equals(item.mediaType());
     }
 
-    /**
-     * Matching titles in source order, movies before series. Among the series alone, those that
-     * can be watched now come first; among the available titles, those from the watchlist.
-     */
+    /** Matching titles; the available films from the watchlist come before the rest of Plex. */
     static List<WatchlistItem> filter(List<WatchlistItem> items, String filter) {
         List<WatchlistItem> result = new ArrayList<>();
         List<WatchlistItem> later = new ArrayList<>();
         for (WatchlistItem item : items) {
             if (matches(item, filter)) {
-                boolean last = FILTER_SERIES.equals(filter)
-                        ? services(item).isEmpty()
-                        : isSeries(item) || FILTER_AVAILABLE.equals(filter) && matches(item, FILTER_PLEX_ONLY);
+                boolean last = FILTER_AVAILABLE.equals(filter) && matches(item, FILTER_PLEX_ONLY);
                 (last ? later : result).add(item);
             }
         }
         result.addAll(later);
-        if (filter.startsWith(SAGA_PREFIX)) {
+        if (FILTER_RECENT.equals(filter)) {
+            Collections.sort(result, (first, second) -> libraryAddedAt(second).compareTo(libraryAddedAt(first)));
+        } else if (filter.startsWith(SAGA_PREFIX)) {
             Collections.sort(result, (first, second) -> releaseKey(first).compareTo(releaseKey(second)));
+        } else if (filter.startsWith(SERIES)) {
+            // The series watched last comes first. The others follow, those that can be watched now first.
+            Collections.sort(result, (first, second) -> {
+                int order = second.series().lastWatchedAt.compareTo(first.series().lastWatchedAt);
+                return order != 0
+                        ? order
+                        : Boolean.compare(services(first).isEmpty(), services(second).isEmpty());
+            });
         }
         return result;
     }

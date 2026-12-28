@@ -82,6 +82,18 @@ public final class WatchlistApiClient {
         return new JSONObject(response.body).optString("status", "unavailable");
     }
 
+    /** What Sonarr has of the series, or why it cannot be read. */
+    SeasonDownloads getSeasonDownloads(int tmdbId) throws IOException, JSONException {
+        return SeasonDownloads.parse(send("GET", "/api/requests/series/" + tmdbId, null).body);
+    }
+
+    /** Asks the backend to download a season. Returns its status, also when the request was refused. */
+    String requestSeason(int tmdbId, int seasonNumber) throws IOException, JSONException {
+        JSONObject request = new JSONObject().put("tmdbId", tmdbId).put("seasonNumber", seasonNumber);
+        Response response = send("POST", "/api/requests/series", request.toString());
+        return new JSONObject(response.body).optString("status", "unavailable");
+    }
+
     /** Reads how far a requested movie is. */
     DownloadStatus getMovieStatus(int tmdbId) throws IOException, JSONException {
         return parseDownloadStatus(get("/api/requests/movies/" + tmdbId));
@@ -143,7 +155,8 @@ public final class WatchlistApiClient {
                     parseStringArray(item.optJSONArray("ownedServiceAvailability")),
                     item.getString("addedAt"),
                     item.getString("updatedAt"),
-                    parseFacts(item)));
+                    parseFacts(item),
+                    SeriesInfo.parse(item)));
         }
 
         return items;
@@ -170,19 +183,7 @@ public final class WatchlistApiClient {
                 saga == null ? null : nullableInt(saga, "id"),
                 saga == null ? null : nullableString(saga, "name"),
                 saga == null ? null : nullableString(saga, "releaseDate"),
-                parseSeriesProgress(item.optJSONObject("tv")));
-    }
-
-    private static SeriesProgress parseSeriesProgress(JSONObject tv) throws JSONException {
-        if (tv == null) {
-            return null;
-        }
-        JSONObject next = tv.optJSONObject("nextEpisode");
-        return new SeriesProgress(
-                tv.optInt("completedEpisodes"),
-                tv.optInt("airedEpisodes"),
-                next == null ? null : nullableInt(next, "seasonNumber"),
-                next == null ? null : nullableInt(next, "episodeNumber"));
+                item.isNull("libraryAddedAt") ? "" : item.getString("libraryAddedAt"));
     }
 
     private static Integer nullableInt(JSONObject object, String name) throws JSONException {
@@ -230,7 +231,9 @@ public final class WatchlistApiClient {
                         && item.getBoolean("primaryActionEnabled"),
                 nullableString(item, "primaryActionTarget"),
                 parseStreamingLinks(item.optJSONArray("streamingLinks")),
-                nullableString(item, "plexUrl"));
+                nullableString(item, "plexUrl"),
+                nullableString(item, "plezyUrl"),
+                SeriesInfo.parse(item));
     }
 
     private static List<StreamingLink> parseStreamingLinks(JSONArray array) throws JSONException {

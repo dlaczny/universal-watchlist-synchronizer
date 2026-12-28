@@ -31,6 +31,7 @@ public final class WatchlistItem implements Serializable {
     private final String addedAt;
     private final String updatedAt;
     private final TitleFacts facts;
+    private final SeriesInfo series;
 
     public WatchlistItem(
             String id,
@@ -151,6 +152,33 @@ public final class WatchlistItem implements Serializable {
             String addedAt,
             String updatedAt,
             TitleFacts facts) {
+        this(
+                id, mediaType, source, sourceId, title, year, overview, posterUrl, backdropUrl,
+                releaseStatus, availabilityStatus, libraryMembership, vodReleaseKnown, releasedOnVod,
+                vodRegions, ownedServiceAvailability, addedAt, updatedAt, facts, null);
+    }
+
+    public WatchlistItem(
+            String id,
+            String mediaType,
+            String source,
+            String sourceId,
+            String title,
+            Integer year,
+            String overview,
+            String posterUrl,
+            String backdropUrl,
+            String releaseStatus,
+            String availabilityStatus,
+            String libraryMembership,
+            boolean vodReleaseKnown,
+            boolean releasedOnVod,
+            List<String> vodRegions,
+            List<String> ownedServiceAvailability,
+            String addedAt,
+            String updatedAt,
+            TitleFacts facts,
+            SeriesInfo series) {
         this.id = id;
         this.mediaType = mediaType;
         this.source = source;
@@ -170,6 +198,12 @@ public final class WatchlistItem implements Serializable {
         this.addedAt = addedAt;
         this.updatedAt = updatedAt;
         this.facts = facts;
+        this.series = series;
+    }
+
+    /** Progress through the series, or null for a film. */
+    public SeriesInfo series() {
+        return series;
     }
 
     public TitleFacts facts() {

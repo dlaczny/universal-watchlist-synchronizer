@@ -1,0 +1,121 @@
+package com.watchlist.tv;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.Test;
+
+public class SeriesTest {
+    private static final String TITLE = "\"id\":\"tv-tmdb-5\",\"mediaType\":\"tv\",\"source\":\"scrob\",\"sourceId\":\"5\","
+            + "\"title\":\"Show\",\"releaseStatus\":\"released\",\"availabilityStatus\":\"available_on_plex\","
+            + "\"addedAt\":\"\",\"updatedAt\":\"\"";
+    private static final String NEXT = "{\"tmdbEpisodeId\":9,\"seasonNumber\":2,\"episodeNumber\":3,"
+            + "\"title\":\"Pilot\",\"airedAt\":\"2020-02-03T00:00:00+00:00\",\"watched\":false,\"watchedAt\":null}";
+
+    @Test
+    public void parseItems_readsProgress() throws Exception {
+        WatchlistItem item = WatchlistApiClient.parseItems("[{" + TITLE + ",\"tv\":{\"tmdbId\":5,"
+                + "\"sourceMembership\":{\"scrobWatchlist\":false,\"scrobNextUp\":true},"
+                + "\"libraryAdded\":{\"addedAt\":\"2026-01-03\",\"seasonNumber\":2,\"episodeNumber\":3,\"episodeCount\":1},"
+                + "\"airedEpisodes\":20,\"completedEpisodes\":12,\"nextEpisode\":" + NEXT
+                + ",\"lastWatchedAt\":\"2026-01-02T00:00:00+00:00\"}}]").get(0);
+
+        assertEquals("S2E3  \u2022  Pilot", item.series().next.label());
+        assertEquals(12, item.series().watchedEpisodes);
+        assertTrue(item.series().isListed());
+        assertEquals(3, item.series().added.episode);
+    }
+
+    @Test
+    public void parseItemDetails_readsSeasonsAndEpisodeLink() throws Exception {
+        WatchlistItemDetails details = WatchlistApiClient.parseItemDetails("{" + TITLE
+                + ",\"plezyUrl\":\"plezy://play?server=s&id=7\",\"tv\":{\"tmdbId\":5,\"nextEpisode\":null,\"seasons\":["
+                + "{\"seasonNumber\":0,\"airedEpisodes\":1,\"episodes\":[" + NEXT + "]},"
+                + "{\"seasonNumber\":2,\"airedEpisodes\":3,\"completedEpisodes\":1,\"episodes\":[" + NEXT + "]},"
+                + "{\"seasonNumber\":3,\"airedEpisodes\":0,\"episodes\":[" + NEXT + "]}]}}");
+
+        assertEquals(2, details.series().seasons.size());
+        assertEquals(2, details.series().currentSeason().number);
+        assertEquals("2020-02-03", details.series().seasons.get(0).episodes.get(0).airDate);
+        assertNull(details.series().next);
+        assertTrue(details.canPlayInPlezy());
+        assertEquals("plezy://play?server=s&id=7", details.plezyUrl());
+    }
+
+    @Test
+    public void seasonDownloads_readsPreviewAndErrors() throws Exception {
+        SeasonDownloads downloads = SeasonDownloads.parse("{\"inSonarr\":true,\"seasons\":[{\"seasonNumber\":1,"
+                + "\"monitored\":true,\"downloadedEpisodes\":2,\"totalEpisodes\":8,\"complete\":false}]}");
+        assertEquals(SeasonDownloads.READY, downloads.status);
+        assertEquals(2, downloads.season(1).downloadedEpisodes);
+        assertNull(downloads.season(2));
+        assertEquals("not_configured", SeasonDownloads.parse("{\"status\":\"not_configured\"}").status);
+    }
+
+    @Test
+    public void catalog_keepsFilmsAndSeriesApart() {
+        WatchlistItem film = item("film", null, "HBO Max");
+        WatchlistItem older = item("older", series(true, false, "2025-01-01"), "HBO Max");
+        WatchlistItem newer = item("newer", series(true, true, "2026-01-01"));
+        WatchlistItem missing = item("missing", series(false, true, ""));
+        WatchlistItem ready = item("ready", series(false, true, ""), "Netflix");
+        WatchlistItem dropped = item("dropped", series(false, false, "2026-02-01"), "Netflix");
+        List<WatchlistItem> items = List.of(missing, older, film, newer, dropped, ready);
+
+        assertEquals("film", ids(items, Catalog.FILTER_ALL));
+        assertEquals("film", ids(items, Catalog.HBO));
+        assertEquals("newer,older,ready,missing", ids(items, Catalog.SERIES));
+        assertEquals("newer,older", ids(items, Catalog.SERIES_CONTINUE));
+        assertEquals("newer,ready,missing", ids(items, Catalog.SERIES_WATCHLIST));
+        assertEquals("older,ready", ids(items, Catalog.SERIES_AVAILABLE));
+        assertEquals("newer,missing", ids(items, Catalog.SERIES_UNAVAILABLE));
+        assertEquals(
+                List.of(Catalog.SERIES_AVAILABLE, Catalog.SERIES_CONTINUE, Catalog.SERIES_WATCHLIST, Catalog.SERIES,
+                        Catalog.SERIES_UNAVAILABLE),
+                new BrowseTab(true).sources(items));
+        assertEquals(List.of(Catalog.FILTER_AVAILABLE, Catalog.FILTER_STREAMING, Catalog.HBO, Catalog.FILTER_ALL), Catalog.filters(items));
+        assertEquals(1, Catalog.titlesLosingEveryService(items, List.of()));
+        assertFalse(Catalog.search(items, "dropped").isEmpty());
+        assertFalse(Catalog.search(items, "newer").isEmpty());
+    }
+
+    @Test
+    public void recent_mixesFilmsAndSeriesNewestFirst() throws Exception {
+        List<WatchlistItem> items = WatchlistApiClient.parseItems("[" + title("old", "movie",
+                "\"libraryAddedAt\":\"2026-12-01T10:00:00+00:00\"") + "," + title("never", "movie", "\"year\":2000")
+                + "," + title("show", "tv", "\"tv\":{\"tmdbId\":1,\"libraryAdded\":{\"addedAt\":"
+                + "\"2026-12-05T10:00:00+00:00\",\"seasonNumber\":2,\"episodeNumber\":4,\"episodeCount\":1}}")
+                + "," + title("new", "movie", "\"libraryAddedAt\":\"2026-12-28T10:00:00+00:00\"") + "]");
+
+        assertEquals("new,show,old", ids(items, Catalog.FILTER_RECENT));
+        assertTrue(items.get(2).series().added.isSingleEpisode());
+    }
+
+    private static String title(String id, String mediaType, String extra) {
+        return "{\"id\":\"" + id + "\",\"mediaType\":\"" + mediaType + "\",\"source\":\"plex\",\"sourceId\":\"1\","
+                + "\"title\":\"T\",\"releaseStatus\":\"released\",\"availabilityStatus\":\"available_on_plex\","
+                + "\"addedAt\":\"\",\"updatedAt\":\"\"," + extra + "}";
+    }
+
+    private static String ids(List<WatchlistItem> items, String filter) {
+        List<String> ids = new ArrayList<>();
+        for (WatchlistItem item : Catalog.filter(items, filter)) {
+            ids.add(item.id());
+        }
+        return String.join(",", ids);
+    }
+
+    private static SeriesInfo series(boolean inProgress, boolean onWatchlist, String lastWatchedAt) {
+        return new SeriesInfo(1, 10, 3, null, lastWatchedAt, inProgress, onWatchlist, null, List.of());
+    }
+
+    private static WatchlistItem item(String id, SeriesInfo series, String... services) {
+        return new WatchlistItem(
+                id, series == null ? "movie" : "tv", "scrob", id, id, 2000, "Overview", null, null, "released",
+                "unknown_match", "watchlist", true, true, List.of(), List.of(services), "", "", TitleFacts.NONE, series);
+    }
+}

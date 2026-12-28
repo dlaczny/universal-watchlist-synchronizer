@@ -10,10 +10,16 @@ final class BrowseTab implements Serializable {
 
     final boolean series;
     final Filters filters = new Filters();
-    String source = Catalog.FILTER_AVAILABLE;
+    String source;
 
     BrowseTab(boolean series) {
         this.series = series;
+        source = series ? Catalog.SERIES_AVAILABLE : Catalog.FILTER_AVAILABLE;
+    }
+
+    /** Sources to choose from; those without titles are left out. */
+    List<String> sources(List<WatchlistItem> items) {
+        return series ? Catalog.seriesFilters(items) : Catalog.filters(of(items));
     }
 
     /** The titles that belong to this tab. */

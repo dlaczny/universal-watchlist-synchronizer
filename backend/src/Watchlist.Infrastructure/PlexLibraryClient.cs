@@ -7,7 +7,7 @@ namespace Watchlist.Infrastructure;
 
 public sealed class PlexLibraryClient(
     HttpClient httpClient,
-    IOptions<PlexOptions> options) : IPlexLibraryClient
+    IOptions<PlexOptions> options) : IPlexLibraryClient, ISeriesLibraryClient
 {
     public async Task<IReadOnlyList<PlexLibrarySectionDto>> GetSectionsAsync(CancellationToken cancellationToken)
     {
@@ -44,6 +44,53 @@ public sealed class PlexLibraryClient(
         }
 
         return movies;
+    }
+
+    public async Task<SeriesLibrary> GetSeriesAsync(CancellationToken cancellationToken)
+    {
+        Dictionary<LibraryEpisode, LibraryItem> episodes = [];
+        foreach (PlexLibrarySectionDto section in await GetSectionsAsync(cancellationToken))
+        {
+            if (section.Type != "show")
+            {
+                continue;
+            }
+
+            string path = $"/library/sections/{Uri.EscapeDataString(section.Key)}/all";
+            XDocument shows = await GetXmlAsync($"{path}?type=2&includeGuids=1", cancellationToken);
+            Dictionary<string, int> tmdbIds = [];
+            foreach (XElement show in shows.Root?.Elements("Directory") ?? [])
+            {
+                string? guid = show.Elements("Guid")
+                    .Select(element => element.Attribute("id")?.Value)
+                    .FirstOrDefault(id => id?.StartsWith("tmdb://", StringComparison.OrdinalIgnoreCase) == true);
+                if (int.TryParse(guid?["tmdb://".Length..], out int tmdbId))
+                {
+                    tmdbIds[RequiredAttribute(show, "ratingKey")] = tmdbId;
+                }
+            }
+
+            XDocument videos = await GetXmlAsync($"{path}?type=4", cancellationToken);
+            foreach (XElement video in videos.Root?.Elements("Video") ?? [])
+            {
+                if (tmdbIds.TryGetValue(video.Attribute("grandparentRatingKey")?.Value ?? string.Empty, out int tmdbId)
+                    && OptionalIntAttribute(video, "parentIndex") is int season
+                    && OptionalIntAttribute(video, "index") is int episode)
+                {
+                    bool watched = OptionalIntAttribute(video, "viewCount") > 0;
+                    episodes[new LibraryEpisode(tmdbId, season, episode)] = new LibraryItem(
+                        RequiredAttribute(video, "ratingKey"),
+                        watched && OptionalIntAttribute(video, "lastViewedAt") is int seconds
+                            ? DateTimeOffset.FromUnixTimeSeconds(seconds)
+                            : null,
+                        OptionalIntAttribute(video, "addedAt") is int added
+                            ? DateTimeOffset.FromUnixTimeSeconds(added)
+                            : null);
+                }
+            }
+        }
+
+        return new SeriesLibrary(await GetServerIdAsync(cancellationToken), episodes);
     }
 
     /// <summary>
@@ -165,7 +212,10 @@ public sealed class PlexLibraryClient(
             RuntimeMinutes = OptionalIntAttribute(video, "duration") is int milliseconds and > 0
                 ? (int)Math.Round(milliseconds / 60000d)
                 : null,
-            Watched = OptionalIntAttribute(video, "viewCount") > 0
+            Watched = OptionalIntAttribute(video, "viewCount") > 0,
+            AddedAt = OptionalIntAttribute(video, "addedAt") is int added
+                ? DateTimeOffset.FromUnixTimeSeconds(added)
+                : null
         };
     }
 
