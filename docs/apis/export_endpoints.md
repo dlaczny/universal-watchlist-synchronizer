@@ -52,7 +52,9 @@ not trigger source integrations.
 
 `GET /api/export/radarr/movies` returns Radarr-style rows with `id`, `imdb_id`,
 `title`, `release_year`, `clean_title`, and `adult`. It filters out movies with
-owned-service availability and rows whose source ID is not numeric.
+owned-service availability, rows whose source ID is not numeric, and movies
+whose availability was not checked yet, so a new title is not downloaded before
+the backend knows whether an owned service has it.
 
 This endpoint is not a complete desired-state snapshot and must not drive
 production removals. It remains for compatibility and source comparison.

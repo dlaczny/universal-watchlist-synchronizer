@@ -135,7 +135,8 @@ public sealed class WatchlistExportServiceTests
                 "GOAT",
                 2026,
                 "/film/goat-2026/",
-                [])
+                [],
+                MetadataStatus: "enriched")
         ]);
 
         IReadOnlyList<RadarrMovieExportItemDto> result = await service.GetRadarrMoviesAsync(CancellationToken.None);
@@ -162,7 +163,8 @@ public sealed class WatchlistExportServiceTests
                 "10 Things I Hate About You",
                 1999,
                 "/film/10-things-i-hate-about-you/",
-                ["Amazon Prime Video"])
+                ["Amazon Prime Video"],
+                MetadataStatus: "enriched")
         ]);
 
         IReadOnlyList<RadarrMovieExportItemDto> result = await service.GetRadarrMoviesAsync(CancellationToken.None);
@@ -171,7 +173,7 @@ public sealed class WatchlistExportServiceTests
     }
 
     [Fact]
-    public async Task GetRadarrMoviesAsync_WhenTmdbEnrichmentMissing_IncludesMovie()
+    public async Task GetRadarrMoviesAsync_WhenVodAvailabilityNotCheckedYet_SkipsMovie()
     {
         WatchlistExportService service = CreateService(
         [
@@ -186,7 +188,7 @@ public sealed class WatchlistExportServiceTests
 
         IReadOnlyList<RadarrMovieExportItemDto> result = await service.GetRadarrMoviesAsync(CancellationToken.None);
 
-        result.Select(item => item.Title).Should().Equal("Karma");
+        result.Should().BeEmpty();
     }
 
     [Fact]
@@ -200,7 +202,8 @@ public sealed class WatchlistExportServiceTests
                 "Malformed",
                 2026,
                 "/film/malformed/",
-                [])
+                [],
+                MetadataStatus: "enriched")
         ]);
 
         IReadOnlyList<RadarrMovieExportItemDto> result = await service.GetRadarrMoviesAsync(CancellationToken.None);
@@ -219,7 +222,8 @@ public sealed class WatchlistExportServiceTests
                 "Ti Amo!",
                 null,
                 null,
-                [])
+                [],
+                MetadataStatus: "enriched")
         ]);
 
         IReadOnlyList<RadarrMovieExportItemDto> result = await service.GetRadarrMoviesAsync(CancellationToken.None);

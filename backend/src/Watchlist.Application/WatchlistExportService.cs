@@ -14,7 +14,7 @@ public sealed class WatchlistExportService(
             await repository.GetMovieLifecycleAsync(cancellationToken);
 
         return lifecycle.ActiveMovies
-            .Where(movie => movie.OwnedServiceAvailability.Count == 0)
+            .Where(movie => GetRadarrEligibility(movie, ResolveTmdbId(movie)).Eligible)
             .Select(ToRadarrItemOrNull)
             .Where(item => item is not null)
             .Select(item => item!)
