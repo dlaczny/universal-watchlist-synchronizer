@@ -83,7 +83,14 @@
     <string name="message_outside_library">Not on your watchlist and not in Plex.</string>
     <string name="download_requesting">Sending to Radarr…</string>
     <string name="download_started">Radarr is looking for this film. It appears in Plex once downloaded.</string>
-    <string name="download_exists">Radarr already has this film.</string>
+    <string name="download_state_searching">Requested. Looking for a file…</string>
+    <string name="download_state_waiting">Requested. No file found yet; Radarr keeps looking.</string>
+    <string name="download_state_progress">Downloading: %1$d%%</string>
+    <string name="download_state_progress_time">Downloading: %1$d%%, about %2$s left</string>
+    <string name="download_state_stalled">The download is stuck at %1$d%%. Check it in Radarr.</string>
+    <string name="download_state_importing">Downloaded. Moving it to the library…</string>
+    <string name="download_state_import_problem">Downloaded, but Radarr could not move it to the library.</string>
+    <string name="download_state_done">Downloaded. It appears in the app after the next Plex sync.</string>
     <string name="download_not_configured">Downloading is not set up on the home server yet.</string>
     <string name="download_failed">Radarr did not accept the request. Try again later.</string>
     <string name="services_title">My streaming services</string>

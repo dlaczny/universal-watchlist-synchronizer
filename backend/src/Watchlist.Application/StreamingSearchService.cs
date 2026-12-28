@@ -16,7 +16,11 @@ public sealed record StreamingCatalogMovie(
     int? RuntimeMinutes,
     IReadOnlyList<string> Genres,
     MovieRatings Ratings,
-    IReadOnlyList<StreamingLink> Links);
+    IReadOnlyList<StreamingLink> Links)
+{
+    /// <summary>Title in the search language, when it differs from the shown one.</summary>
+    public string? LocalizedTitle { get; init; }
+}
 
 public interface IStreamingCatalogClient
 {
@@ -63,11 +67,12 @@ public sealed class StreamingSearchService(
         }
 
         // The catalog also returns loosely related titles, which would only be noise.
-        string[] words = Normalize(query).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        string[] words = GetWords(query);
         ILookup<int, WatchlistItemDto> known = await GetKnownMoviesAsync(cancellationToken);
         return movies
             .Where(movie => MatchesEveryWord(movie, words))
             .DistinctBy(movie => movie.TmdbId)
+            .OrderByDescending(movie => HasTitle(movie, words))
             .Select(movie => known[movie.TmdbId].FirstOrDefault()
                 ?? (movie.Links.Count > 0 ? ToDto(movie, "vod", "justwatch") : null))
             .Where(item => item is not null)
@@ -87,12 +92,14 @@ public sealed class StreamingSearchService(
             return null;
         }
 
+        string[] words = GetWords(query);
         ILookup<int, WatchlistItemDto> known = await GetKnownMoviesAsync(cancellationToken);
         IReadOnlyDictionary<int, MovieRatings> ratings = await GetRatingsAsync(
             movies.Where(movie => !known.Contains(movie.TmdbId)).ToArray(),
             cancellationToken);
         return movies
             .DistinctBy(movie => movie.TmdbId)
+            .OrderByDescending(movie => HasTitle(movie, words))
             .Select(movie => known[movie.TmdbId].FirstOrDefault()
                 ?? ToDto(
                     movie with { Ratings = ratings.GetValueOrDefault(movie.TmdbId, MovieRatings.None) },
@@ -135,9 +142,21 @@ public sealed class StreamingSearchService(
             .ToLookup(item => item.TmdbId!.Value);
     }
 
+    private static string[] GetWords(string? text)
+    {
+        return text is null ? [] : Normalize(text).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>Whether one of the movie's titles is exactly the searched text.</summary>
+    private static bool HasTitle(StreamingCatalogMovie movie, string[] words)
+    {
+        return new[] { movie.Title, movie.LocalizedTitle, movie.OriginalTitle }
+            .Any(title => GetWords(title).SequenceEqual(words));
+    }
+
     private static bool MatchesEveryWord(StreamingCatalogMovie movie, string[] words)
     {
-        string text = Normalize($"{movie.Title} {movie.OriginalTitle} {movie.Year}");
+        string text = Normalize($"{movie.Title} {movie.LocalizedTitle} {movie.OriginalTitle} {movie.Year}");
         return words.Length > 0 && words.All(word => text.Contains(word, StringComparison.Ordinal));
     }
 

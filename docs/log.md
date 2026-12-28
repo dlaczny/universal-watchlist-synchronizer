@@ -20,6 +20,8 @@
 - Added ratings ([MDBList](integrations/mdblist.md), JustWatch), Browse filters,
   search in streaming catalogs and beyond, a choice of streaming services, and
   movie requests to [Radarr](integrations/radarr.md).
+- Search shows English titles and puts exact matches first.
+- Movie details show the state and progress of a requested download.
 - The Android client starts Browse with available titles and shows series progress.
 - Added trial mood shelves and film series from TMDB keywords and collections.
 

@@ -130,6 +130,14 @@ app.MapPost("/api/requests/movies", async (
     };
 });
 
+app.MapGet("/api/requests/movies/{tmdbId:int}", async (
+    int tmdbId,
+    IMovieDownloadClient downloadClient,
+    CancellationToken cancellationToken) =>
+    tmdbId > 0
+        ? Results.Ok(await downloadClient.GetStatusAsync(tmdbId, cancellationToken))
+        : Results.BadRequest(new { error = "Invalid movie." }));
+
 app.MapSeriesRequestEndpoints();
 
 app.MapGet("/api/settings/streaming-services", async (

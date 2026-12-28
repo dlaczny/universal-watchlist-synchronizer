@@ -86,7 +86,14 @@
     <string name="message_outside_library">Nie ma go na Twojej liście ani w Plexie.</string>
     <string name="download_requesting">Wysyłam do Radarra…</string>
     <string name="download_started">Radarr szuka tego filmu. Po pobraniu pojawi się w Plexie.</string>
-    <string name="download_exists">Radarr ma już ten film.</string>
+    <string name="download_state_searching">Zlecone. Szukam pliku…</string>
+    <string name="download_state_waiting">Zlecone. Nie ma jeszcze pliku, Radarr szuka dalej.</string>
+    <string name="download_state_progress">Pobieranie: %1$d%%</string>
+    <string name="download_state_progress_time">Pobieranie: %1$d%%, zostało około %2$s</string>
+    <string name="download_state_stalled">Pobieranie utknęło na %1$d%%. Zajrzyj do Radarra.</string>
+    <string name="download_state_importing">Pobrane. Przenoszę do biblioteki…</string>
+    <string name="download_state_import_problem">Pobrane, ale Radarr nie mógł przenieść pliku do biblioteki.</string>
+    <string name="download_state_done">Pobrane. Pojawi się w aplikacji po następnej synchronizacji z Plexem.</string>
     <string name="download_not_configured">Pobieranie nie jest jeszcze ustawione na domowym serwerze.</string>
     <string name="download_failed">Radarr nie przyjął zlecenia. Spróbuj później.</string>
     <string name="services_title">Moje serwisy VOD</string>

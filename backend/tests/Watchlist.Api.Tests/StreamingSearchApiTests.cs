@@ -86,6 +86,30 @@ public sealed class StreamingSearchApiTests
         items[0].GetProperty("streamingLinks").GetArrayLength().Should().Be(0);
     }
 
+    [Theory]
+    [InlineData("dr. no")]
+    [InlineData("Doktor No")]
+    public async Task SearchEverywhere_PutsExactTitleFirst(string query)
+    {
+        using SeededApiFactory factory = new();
+
+        JsonElement[] items = (await factory.CreateClient()
+            .GetFromJsonAsync<JsonElement[]>($"/api/search?query={query}&scope=everywhere"))!;
+
+        items[0].GetProperty("id").GetString().Should().Be("plex-movie-bond-1");
+    }
+
+    [Fact]
+    public async Task RequestStatus_WhenRadarrIsNotConfigured_SaysSo()
+    {
+        using SeededApiFactory factory = new();
+        HttpClient client = factory.CreateClient();
+
+        (await client.GetFromJsonAsync<JsonElement>("/api/requests/movies/5"))
+            .GetProperty("status").GetString().Should().Be("not_configured");
+        (await client.GetAsync("/api/requests/movies/0")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
     [Fact]
     public async Task RequestMovie_WhenRadarrIsNotConfigured_SaysSo()
     {

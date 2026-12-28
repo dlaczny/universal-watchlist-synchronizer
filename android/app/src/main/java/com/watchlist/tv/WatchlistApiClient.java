@@ -82,6 +82,20 @@ public final class WatchlistApiClient {
         return new JSONObject(response.body).optString("status", "unavailable");
     }
 
+    /** Reads how far a requested movie is. */
+    DownloadStatus getMovieStatus(int tmdbId) throws IOException, JSONException {
+        return parseDownloadStatus(get("/api/requests/movies/" + tmdbId));
+    }
+
+    static DownloadStatus parseDownloadStatus(String json) throws JSONException {
+        JSONObject object = new JSONObject(json);
+        return new DownloadStatus(
+                object.getString("status"),
+                object.optInt("progress"),
+                nullableInt(object, "minutesLeft"),
+                object.optBoolean("stalled"));
+    }
+
     public static String buildAvailabilityRefreshPath() {
         return "/api/sync/availability/refresh";
     }

@@ -1,6 +1,7 @@
 package com.watchlist.tv;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -76,6 +77,19 @@ public class WatchlistApiClientTest {
                 + "\"nextEpisode\":{\"seasonNumber\":2,\"episodeNumber\":1}}}]";
 
         assertEquals("10/51/2/1", WatchlistApiClient.parseItems(json).get(0).facts().series.toString());
+    }
+
+    @Test
+    public void parseDownloadStatus_readsProgressAndUnknownTime() throws Exception {
+        DownloadStatus running = WatchlistApiClient.parseDownloadStatus(
+                "{\"status\":\"downloading\",\"progress\":42,\"minutesLeft\":35,\"stalled\":false}");
+        assertEquals(42, running.progress);
+        assertEquals(Integer.valueOf(35), running.minutesLeft);
+        assertTrue(running.isActive());
+
+        DownloadStatus none = WatchlistApiClient.parseDownloadStatus(
+                "{\"status\":\"none\",\"progress\":null,\"minutesLeft\":null,\"stalled\":false}");
+        assertFalse(none.isRequested());
     }
 
     @Test
