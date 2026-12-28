@@ -18,6 +18,8 @@ final class Catalog {
     static final String SKYSHOWTIME = "skyshowtime";
     static final String CRUNCHYROLL = "crunchyroll";
 
+    static final String FILTER_AVAILABLE = "available";
+    static final String FILTER_SERIES = "series";
     static final String FILTER_ALL = "all";
     static final String FILTER_STREAMING = "streaming";
     static final String FILTER_PLEX_ONLY = "plex_only";
@@ -67,17 +69,18 @@ final class Catalog {
 
     /** Filters in display order; those without titles are left out. */
     static List<String> filters(List<WatchlistItem> items) {
-        List<String> candidates = new ArrayList<>(List.of(FILTER_ALL, FILTER_STREAMING));
+        List<String> candidates = new ArrayList<>(List.of(FILTER_AVAILABLE, FILTER_STREAMING));
         candidates.addAll(streamingServices(items));
-        candidates.addAll(List.of(PLEX, FILTER_UNAVAILABLE, FILTER_PLEX_ONLY));
+        candidates.addAll(List.of(PLEX, FILTER_SERIES, FILTER_PLEX_ONLY));
+        candidates.addAll(moods(items));
+        candidates.addAll(sagas(items));
+        candidates.addAll(List.of(FILTER_ALL, FILTER_UNAVAILABLE));
         List<String> filters = new ArrayList<>();
         for (String candidate : candidates) {
             if (!filter(items, candidate).isEmpty()) {
                 filters.add(candidate);
             }
         }
-        filters.addAll(moods(items));
-        filters.addAll(sagas(items));
         return filters;
     }
 
@@ -129,7 +132,7 @@ final class Catalog {
     }
 
     /**
-     * Number of watchlist titles outside Plex that would be on no service any more. Radarr starts
+     * Number of watchlist movies outside Plex that would be on no service any more. Radarr starts
      * to download these.
      */
     static int titlesLosingEveryService(List<WatchlistItem> items, List<StreamingService> chosen) {
@@ -142,7 +145,7 @@ final class Catalog {
         int count = 0;
         for (WatchlistItem item : items) {
             List<String> services = services(item);
-            if (matches(item, FILTER_STREAMING) && !services.contains(PLEX) && Collections.disjoint(services, kept)) {
+            if (!isSeries(item) && matches(item, FILTER_STREAMING) && !services.contains(PLEX) && Collections.disjoint(services, kept)) {
                 count++;
             }
         }
@@ -175,6 +178,10 @@ final class Catalog {
         }
         boolean plexOnly = WatchlistItem.MEMBERSHIP_PLEX_ONLY.equals(item.libraryMembership());
         switch (filter) {
+            case FILTER_AVAILABLE:
+                return !services.isEmpty();
+            case FILTER_SERIES:
+                return isSeries(item);
             case FILTER_ALL:
                 return !plexOnly;
             case FILTER_STREAMING:
@@ -188,13 +195,24 @@ final class Catalog {
         }
     }
 
+    static boolean isSeries(WatchlistItem item) {
+        return "tv".equals(item.mediaType());
+    }
+
+    /**
+     * Matching titles in source order, movies before series. Among the series alone, those that
+     * can be watched now come first.
+     */
     static List<WatchlistItem> filter(List<WatchlistItem> items, String filter) {
         List<WatchlistItem> result = new ArrayList<>();
+        List<WatchlistItem> later = new ArrayList<>();
         for (WatchlistItem item : items) {
             if (matches(item, filter)) {
-                result.add(item);
+                boolean last = FILTER_SERIES.equals(filter) ? services(item).isEmpty() : isSeries(item);
+                (last ? later : result).add(item);
             }
         }
+        result.addAll(later);
         if (filter.startsWith(SAGA_PREFIX)) {
             Collections.sort(result, (first, second) -> releaseKey(first).compareTo(releaseKey(second)));
         }

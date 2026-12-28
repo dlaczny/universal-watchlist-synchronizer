@@ -69,6 +69,16 @@ public class WatchlistApiClientTest {
     }
 
     @Test
+    public void parseItems_parsesSeriesProgress() throws Exception {
+        String json = "[{\"id\":\"tv-tmdb-1\",\"mediaType\":\"tv\",\"source\":\"scrob\",\"sourceId\":\"1\","
+                + "\"title\":\"Fargo\",\"releaseStatus\":\"released\",\"availabilityStatus\":\"unknown_match\","
+                + "\"addedAt\":\"\",\"updatedAt\":\"\",\"tv\":{\"airedEpisodes\":51,\"completedEpisodes\":10,"
+                + "\"nextEpisode\":{\"seasonNumber\":2,\"episodeNumber\":1}}}]";
+
+        assertEquals("10/51/2/1", WatchlistApiClient.parseItems(json).get(0).facts().series.toString());
+    }
+
+    @Test
     public void buildSearchPath_escapesQuery() throws Exception {
         assertEquals(
                 "/api/search?scope=everywhere&query=ojciec+%26+c%C3%B3rka",

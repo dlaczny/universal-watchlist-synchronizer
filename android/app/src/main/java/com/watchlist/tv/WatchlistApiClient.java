@@ -155,7 +155,20 @@ public final class WatchlistApiClient {
                 parseStringArray(item.optJSONArray("moods")),
                 saga == null ? null : nullableInt(saga, "id"),
                 saga == null ? null : nullableString(saga, "name"),
-                saga == null ? null : nullableString(saga, "releaseDate"));
+                saga == null ? null : nullableString(saga, "releaseDate"),
+                parseSeriesProgress(item.optJSONObject("tv")));
+    }
+
+    private static SeriesProgress parseSeriesProgress(JSONObject tv) throws JSONException {
+        if (tv == null) {
+            return null;
+        }
+        JSONObject next = tv.optJSONObject("nextEpisode");
+        return new SeriesProgress(
+                tv.optInt("completedEpisodes"),
+                tv.optInt("airedEpisodes"),
+                next == null ? null : nullableInt(next, "seasonNumber"),
+                next == null ? null : nullableInt(next, "episodeNumber"));
     }
 
     private static Integer nullableInt(JSONObject object, String name) throws JSONException {

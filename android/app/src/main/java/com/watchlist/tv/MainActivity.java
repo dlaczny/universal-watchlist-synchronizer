@@ -79,7 +79,7 @@ public final class MainActivity extends Activity {
     private boolean failed;
     private boolean availabilityRefreshed;
     private int section = HOME;
-    private String filter = Catalog.FILTER_ALL;
+    private String filter = Catalog.FILTER_AVAILABLE;
     private Filters filters = new Filters();
     private Dialog dialog;
     private String query = "";
@@ -428,6 +428,7 @@ public final class MainActivity extends Activity {
         }
         addRow(scroll, rows, R.string.row_streaming, Catalog.FILTER_STREAMING);
         addRow(scroll, rows, R.string.row_recent, Catalog.FILTER_ALL);
+        addRow(scroll, rows, R.string.filter_series, Catalog.FILTER_SERIES);
         addRow(scroll, rows, R.string.row_plex, Catalog.PLEX);
         for (String service : Catalog.streamingServices(items)) {
             addRow(scroll, rows, 0, service);
@@ -540,6 +541,9 @@ public final class MainActivity extends Activity {
         }
         if (item.facts().runtimeMinutes != null) {
             facts.add(WatchlistItemDetails.formatRuntime(item.facts().runtimeMinutes));
+        }
+        if (item.facts().series != null) {
+            facts.add(Ui.seriesProgress(this, item.facts().series));
         }
         String ratings = item.facts().ratingsSummary(television ? 2 : 1);
         if (!ratings.isEmpty()) {
@@ -687,7 +691,7 @@ public final class MainActivity extends Activity {
         });
         List<String> options = Catalog.filters(items);
         if (!options.contains(filter)) {
-            filter = Catalog.FILTER_ALL;
+            filter = options.get(0);
         }
         for (String option : options) {
             TextView chip = Ui.button(this, filterName(option), Ui.SURFACE_HIGH, Ui.TEXT);

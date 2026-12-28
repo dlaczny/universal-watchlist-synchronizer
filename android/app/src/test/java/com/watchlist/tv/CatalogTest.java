@@ -26,6 +26,7 @@ public class CatalogTest {
     public void filter_selectsTitlesInSourceOrder() {
         assertEquals("none,hbo,both", ids(Catalog.filter(items, Catalog.FILTER_ALL)));
         assertEquals("hbo,both", ids(Catalog.filter(items, Catalog.FILTER_STREAMING)));
+        assertEquals("plex,hbo,both", ids(Catalog.filter(items, Catalog.FILTER_AVAILABLE)));
         assertEquals("both", ids(Catalog.filter(items, Catalog.PRIME)));
         assertEquals("plex,both", ids(Catalog.filter(items, Catalog.PLEX)));
         assertEquals("plex", ids(Catalog.filter(items, Catalog.FILTER_PLEX_ONLY)));
@@ -35,8 +36,8 @@ public class CatalogTest {
     @Test
     public void filters_leavesOutServicesWithoutTitles() {
         assertEquals(
-                List.of(Catalog.FILTER_ALL, Catalog.FILTER_STREAMING, Catalog.HBO, Catalog.PRIME, Catalog.PLEX,
-                        Catalog.FILTER_UNAVAILABLE, Catalog.FILTER_PLEX_ONLY),
+                List.of(Catalog.FILTER_AVAILABLE, Catalog.FILTER_STREAMING, Catalog.HBO, Catalog.PRIME, Catalog.PLEX,
+                        Catalog.FILTER_PLEX_ONLY, Catalog.FILTER_ALL, Catalog.FILTER_UNAVAILABLE),
                 Catalog.filters(items));
         assertEquals(
                 List.of(Catalog.SKYSHOWTIME, "netflix"),
@@ -83,6 +84,24 @@ public class CatalogTest {
     }
 
     @Test
+    public void series_followMoviesAndNeverCountAsDownloads() {
+        WatchlistItem missing = series("missing");
+        WatchlistItem onService = series("series", "HBO Max");
+        List<WatchlistItem> mixed = List.of(missing, onService, onHbo, nowhere);
+        assertEquals("hbo,series", ids(Catalog.filter(mixed, Catalog.FILTER_AVAILABLE)));
+        assertEquals("series,missing", ids(Catalog.filter(mixed, Catalog.FILTER_SERIES)));
+        assertEquals("hbo,none,missing,series", ids(Catalog.filter(mixed, Catalog.FILTER_ALL)));
+        assertEquals(1, Catalog.titlesLosingEveryService(
+                mixed, List.of(new StreamingService(1899, "HBO Max", false))));
+    }
+
+    private static WatchlistItem series(String id, String... services) {
+        return new WatchlistItem(
+                id, "tv", "scrob", id, id, 2014, "Overview", null, null, "released",
+                "unknown_match", "watchlist", false, false, List.of(), List.of(services), "", "");
+    }
+
+    @Test
     public void sagas_areOrderedByReleaseDate() {
         List<WatchlistItem> films = List.of(
                 themed("3", "available_on_plex", false, "1964-09-18", "x"),
@@ -113,7 +132,7 @@ public class CatalogTest {
                 id, "movie", "letterboxd", id, id, 2000, "Overview", null, null, "released",
                 availability, "watchlist", true, true, List.of(), List.of(), "", "",
                 new TitleFacts(null, List.of(), null, null, watched, null, null, null, null, List.of(),
-                        List.of(mood), 645, "James Bond", releaseDate));
+                        List.of(mood), 645, "James Bond", releaseDate, null));
     }
 
     private static WatchlistItem item(

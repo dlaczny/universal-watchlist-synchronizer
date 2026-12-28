@@ -16,6 +16,11 @@
     <string name="mood_mind_bending">Mind-bending</string>
     <string name="mood_true_story">True stories</string>
     <string name="mood_short_evening">Good and short</string>
+    <string name="filter_available">Available</string>
+    <string name="filter_series">Series</string>
+    <string name="series_progress">Watched %1$d of %2$d episodes</string>
+    <string name="series_next">next: season %1$d, episode %2$d</string>
+    <string name="status_series_unavailable">Not on your services</string>
     <string name="filter_all">Whole watchlist</string>
     <string name="filter_streaming">Streaming</string>
     <string name="filter_plex_only">Only in Plex</string>

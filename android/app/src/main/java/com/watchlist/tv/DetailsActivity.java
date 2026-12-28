@@ -238,7 +238,9 @@ public final class DetailsActivity extends Activity {
         String metadata = details.metadataSummary(Ui.genreNames(this, details.genres()));
         metadataView.setText(metadata);
         metadataView.setVisibility(metadata.isEmpty() ? View.GONE : View.VISIBLE);
-        String ratings = item.facts().ratingsSummary(4);
+        String ratings = item.facts().series != null
+                ? Ui.seriesProgress(this, item.facts().series)
+                : item.facts().ratingsSummary(4);
         ratingsView.setText(ratings);
         ratingsView.setVisibility(ratings.isEmpty() ? View.GONE : View.VISIBLE);
         Ui.showServices(servicesView, item);

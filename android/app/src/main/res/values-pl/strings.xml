@@ -15,6 +15,11 @@
     <string name="mood_mind_bending">Mieszające w głowie</string>
     <string name="mood_true_story">Na faktach</string>
     <string name="mood_short_evening">Krótkie i dobre</string>
+    <string name="filter_available">Dostępne</string>
+    <string name="filter_series">Seriale</string>
+    <string name="series_progress">Obejrzane odcinki: %1$d z %2$d</string>
+    <string name="series_next">następny: sezon %1$d, odcinek %2$d</string>
+    <string name="status_series_unavailable">Nie ma na Twoich VOD</string>
     <string name="filter_all">Cała lista</string>
     <string name="filter_streaming">Na VOD</string>
     <string name="filter_plex_only">Tylko w Plexie</string>

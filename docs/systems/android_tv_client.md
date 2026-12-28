@@ -52,6 +52,9 @@ and movie requests.
   Plex, one row per service, mood shelves, film series in release order, not
   available yet, and Plex-only titles. Empty rows
   are hidden. A row holds 20 titles and then links to the full list in Browse.
+- Browse opens with the available titles. The full list and the unavailable titles
+  are the last sources. Movies come before series, and series have their own source
+  with watched progress.
 - Browse shows a poster grid with one source at a time. Filters cover genre, decade,
   runtime, ratings, original language, and unwatched. A title without the value does
   not match.

@@ -122,7 +122,18 @@ final class Ui {
         }
     }
 
+    static String seriesProgress(Context context, SeriesProgress series) {
+        String progress = context.getString(R.string.series_progress, series.completed, series.aired);
+        return series.nextSeason == null || series.nextEpisode == null
+                ? progress
+                : progress + "  \u2022  "
+                        + context.getString(R.string.series_next, series.nextSeason, series.nextEpisode);
+    }
+
     static int unavailableReason(WatchlistItem item) {
+        if (Catalog.isSeries(item)) {
+            return R.string.status_series_unavailable;
+        }
         return "unreleased".equals(item.availabilityStatus()) || item.vodReleaseKnown() && !item.releasedOnVod()
                 ? R.string.status_not_released
                 : R.string.status_unavailable;
@@ -168,6 +179,10 @@ final class Ui {
                 return context.getString(R.string.mood_true_story);
             case "mood:short_evening":
                 return context.getString(R.string.mood_short_evening);
+            case Catalog.FILTER_AVAILABLE:
+                return context.getString(R.string.filter_available);
+            case Catalog.FILTER_SERIES:
+                return context.getString(R.string.filter_series);
             case Catalog.FILTER_ALL:
                 return context.getString(R.string.filter_all);
             case Catalog.FILTER_STREAMING:
