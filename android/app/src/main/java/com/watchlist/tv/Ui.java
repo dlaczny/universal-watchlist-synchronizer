@@ -170,6 +170,10 @@ final class Ui {
                 return context.getString(R.string.mood_short_evening);
             case Catalog.FILTER_ALL:
                 return context.getString(R.string.filter_all);
+            case Catalog.SERIES_CONTINUE:
+                return context.getString(R.string.series_continue);
+            case Catalog.SERIES_NEW:
+                return context.getString(R.string.series_new);
             case Catalog.FILTER_STREAMING:
                 return context.getString(R.string.filter_streaming);
             case Catalog.FILTER_PLEX_ONLY:

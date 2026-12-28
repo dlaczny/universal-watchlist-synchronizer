@@ -420,7 +420,10 @@ public sealed class WatchlistQueryService(
             ToProviderAvailabilityDto(show.Availability),
             AggregateRegularSeasonAvailability(show.Seasons),
             relevantSeason?.SeasonNumber,
-            relevantSeason is null ? null : ToProviderAvailabilityDto(relevantSeason.Availability));
+            relevantSeason is null ? null : ToProviderAvailabilityDto(relevantSeason.Availability))
+        {
+            LastWatchedAt = show.Seasons.SelectMany(season => season.Episodes).Max(episode => episode.WatchedAt)
+        };
     }
 
     private static TvDetailsDto ToTvDetailsDtoValue(TvShow show)

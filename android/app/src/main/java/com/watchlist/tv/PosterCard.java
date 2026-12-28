@@ -21,6 +21,7 @@ final class PosterCard extends LinearLayout {
     private final ImageView artwork;
     private final TextView missingArtwork;
     private final LinearLayout badges;
+    private final TextView episode;
     private final TextView title;
     private boolean highlighted;
 
@@ -65,6 +66,15 @@ final class PosterCard extends LinearLayout {
         badgeParams.setMargins(inset, inset, inset, inset);
         frame.addView(badges, badgeParams);
 
+        episode = Ui.singleLine(Ui.text(context, 12, Ui.TEXT, true));
+        episode.setPadding(inset, Ui.dp(context, 2), inset, Ui.dp(context, 3));
+        episode.setBackground(Ui.rounded(context, Ui.transparent(Ui.BACKGROUND, 215), 6));
+        episode.setVisibility(GONE);
+        FrameLayout.LayoutParams episodeParams = new FrameLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        episodeParams.setMargins(inset, inset, inset, inset);
+        frame.addView(episode, episodeParams);
+
         title = Ui.singleLine(Ui.text(context, 13, Ui.TEXT_MUTED, false));
         title.setPadding(Ui.dp(context, 2), Ui.dp(context, 7), 0, Ui.dp(context, 4));
         addView(title);
@@ -75,6 +85,10 @@ final class PosterCard extends LinearLayout {
         setContentDescription(item.title());
         missingArtwork.setText(item.title());
         imageLoader.load(artwork, item.posterUrl(), widthPx, null);
+
+        SeriesInfo.Episode next = item.series() == null ? null : item.series().next;
+        episode.setText(next == null ? "" : next.code());
+        episode.setVisibility(next == null ? GONE : VISIBLE);
 
         badges.removeAllViews();
         List<String> services = Catalog.services(item);

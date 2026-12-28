@@ -34,6 +34,8 @@ public final class WatchlistItemDetails {
     private final String primaryActionTarget;
     private final List<StreamingLink> streamingLinks;
     private final String plexUrl;
+    private final String playUrl;
+    private final SeriesInfo series;
 
     public WatchlistItemDetails(
             String id, String mediaType, String source, String sourceId,
@@ -77,6 +79,38 @@ public final class WatchlistItemDetails {
             String primaryActionTarget,
             List<StreamingLink> streamingLinks,
             String plexUrl) {
+        this(
+                id, mediaType, source, sourceId,
+                title, year, overview,
+                posterUrl, backdropUrl,
+                releaseStatus, availabilityStatus,
+                libraryMembership,
+                vodReleaseKnown, releasedOnVod,
+                vodRegions, ownedServiceAvailability,
+                addedAt, updatedAt,
+                genres, runtimeMinutes,
+                originalLanguage, tmdbVoteAverage, tmdbVoteCount,
+                primaryActionLabel, primaryActionEnabled,
+                primaryActionTarget, streamingLinks, plexUrl, null, null);
+    }
+
+    public WatchlistItemDetails(
+            String id, String mediaType, String source, String sourceId,
+            String title, Integer year, String overview,
+            String posterUrl, String backdropUrl,
+            String releaseStatus, String availabilityStatus,
+            String libraryMembership,
+            boolean vodReleaseKnown, boolean releasedOnVod,
+            List<String> vodRegions, List<String> ownedServiceAvailability,
+            String addedAt, String updatedAt,
+            List<String> genres, Integer runtimeMinutes,
+            String originalLanguage, Double tmdbVoteAverage, Integer tmdbVoteCount,
+            String primaryActionLabel, boolean primaryActionEnabled,
+            String primaryActionTarget,
+            List<StreamingLink> streamingLinks,
+            String plexUrl,
+            String playUrl,
+            SeriesInfo series) {
         this.id = id;
         this.mediaType = mediaType;
         this.source = source;
@@ -105,6 +139,8 @@ public final class WatchlistItemDetails {
         this.primaryActionTarget = primaryActionTarget;
         this.streamingLinks = Collections.unmodifiableList(new ArrayList<>(streamingLinks));
         this.plexUrl = plexUrl;
+        this.playUrl = playUrl;
+        this.series = series;
     }
 
     public static WatchlistItemDetails fromItem(WatchlistItem item) {
@@ -119,7 +155,7 @@ public final class WatchlistItemDetails {
                 item.addedAt(), item.updatedAt(),
                 item.facts().genres, item.facts().runtimeMinutes, item.facts().language, null, null,
                 "", false, null,
-                item.facts().links, null);
+                item.facts().links, null, null, item.series());
     }
 
     public String metadataSummary() {
@@ -162,6 +198,9 @@ public final class WatchlistItemDetails {
 
     /** Link that plays this title in Plezy; opens Plezy itself when the title has no TMDB ID. */
     public String plezyUrl() {
+        if (playUrl != null) {
+            return playUrl;
+        }
         // Letterboxd movies use their TMDB ID as sourceId.
         return "movie".equals(mediaType) && "letterboxd".equals(source) && sourceId.matches("[1-9][0-9]*")
                 ? "plezy://play?type=movie&tmdb=" + sourceId
@@ -209,4 +248,6 @@ public final class WatchlistItemDetails {
     public List<StreamingLink> streamingLinks() { return streamingLinks; }
     /** Link that opens this title in Plex, or null when the backend does not know it. */
     public String plexUrl() { return plexUrl; }
+    /** Progress and seasons, or null for a film. */
+    public SeriesInfo series() { return series; }
 }

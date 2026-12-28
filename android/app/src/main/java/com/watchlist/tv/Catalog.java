@@ -22,6 +22,9 @@ final class Catalog {
     static final String FILTER_STREAMING = "streaming";
     static final String FILTER_PLEX_ONLY = "plex_only";
     static final String FILTER_UNAVAILABLE = "unavailable";
+    static final String SERIES = "series";
+    static final String SERIES_CONTINUE = "series:continue";
+    static final String SERIES_NEW = "series:new";
 
     private static final String MOOD_PREFIX = "mood:";
     private static final String SAGA_PREFIX = "saga:";
@@ -67,7 +70,7 @@ final class Catalog {
 
     /** Filters in display order; those without titles are left out. */
     static List<String> filters(List<WatchlistItem> items) {
-        List<String> candidates = new ArrayList<>(List.of(FILTER_ALL, FILTER_STREAMING));
+        List<String> candidates = new ArrayList<>(List.of(FILTER_ALL, SERIES_CONTINUE, SERIES_NEW, FILTER_STREAMING));
         candidates.addAll(streamingServices(items));
         candidates.addAll(List.of(PLEX, FILTER_UNAVAILABLE, FILTER_PLEX_ONLY));
         List<String> filters = new ArrayList<>();
@@ -164,6 +167,10 @@ final class Catalog {
     }
 
     static boolean matches(WatchlistItem item, String filter) {
+        // Films and series have separate rows and filters.
+        if (filter.startsWith(SERIES) || item.series() != null) {
+            return matchesSeries(item.series(), filter);
+        }
         List<String> services = services(item);
         if (filter.startsWith(SAGA_PREFIX)) {
             return filter.equals(SAGA_PREFIX + item.facts().sagaId);
@@ -188,6 +195,22 @@ final class Catalog {
         }
     }
 
+    private static boolean matchesSeries(SeriesInfo series, String filter) {
+        if (series == null) {
+            return false;
+        }
+        switch (filter) {
+            case SERIES:
+                return true;
+            case SERIES_CONTINUE:
+                return series.isStarted();
+            case SERIES_NEW:
+                return !series.isStarted();
+            default:
+                return false;
+        }
+    }
+
     static List<WatchlistItem> filter(List<WatchlistItem> items, String filter) {
         List<WatchlistItem> result = new ArrayList<>();
         for (WatchlistItem item : items) {
@@ -197,6 +220,13 @@ final class Catalog {
         }
         if (filter.startsWith(SAGA_PREFIX)) {
             Collections.sort(result, (first, second) -> releaseKey(first).compareTo(releaseKey(second)));
+        } else if (SERIES_CONTINUE.equals(filter)) {
+            Collections.sort(result, (first, second) ->
+                    second.series().lastWatchedAt.compareTo(first.series().lastWatchedAt));
+        } else if (SERIES_NEW.equals(filter)) {
+            // Series that can be watched now come first.
+            Collections.sort(result, (first, second) ->
+                    Boolean.compare(services(first).isEmpty(), services(second).isEmpty()));
         }
         return result;
     }

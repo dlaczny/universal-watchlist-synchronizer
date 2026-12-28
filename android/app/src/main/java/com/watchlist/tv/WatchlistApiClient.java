@@ -82,6 +82,18 @@ public final class WatchlistApiClient {
         return new JSONObject(response.body).optString("status", "unavailable");
     }
 
+    /** What Sonarr has of the series, or why it cannot be read. */
+    SeasonDownloads getSeasonDownloads(int tmdbId) throws IOException, JSONException {
+        return SeasonDownloads.parse(send("GET", "/api/requests/series/" + tmdbId, null).body);
+    }
+
+    /** Asks the backend to download a season. Returns its status, also when the request was refused. */
+    String requestSeason(int tmdbId, int seasonNumber) throws IOException, JSONException {
+        JSONObject request = new JSONObject().put("tmdbId", tmdbId).put("seasonNumber", seasonNumber);
+        Response response = send("POST", "/api/requests/series", request.toString());
+        return new JSONObject(response.body).optString("status", "unavailable");
+    }
+
     public static String buildAvailabilityRefreshPath() {
         return "/api/sync/availability/refresh";
     }
@@ -129,7 +141,8 @@ public final class WatchlistApiClient {
                     parseStringArray(item.optJSONArray("ownedServiceAvailability")),
                     item.getString("addedAt"),
                     item.getString("updatedAt"),
-                    parseFacts(item)));
+                    parseFacts(item),
+                    SeriesInfo.parse(item)));
         }
 
         return items;
@@ -203,7 +216,9 @@ public final class WatchlistApiClient {
                         && item.getBoolean("primaryActionEnabled"),
                 nullableString(item, "primaryActionTarget"),
                 parseStreamingLinks(item.optJSONArray("streamingLinks")),
-                nullableString(item, "plexUrl"));
+                nullableString(item, "plexUrl"),
+                nullableString(item, "plezyUrl"),
+                SeriesInfo.parse(item));
     }
 
     private static List<StreamingLink> parseStreamingLinks(JSONArray array) throws JSONException {

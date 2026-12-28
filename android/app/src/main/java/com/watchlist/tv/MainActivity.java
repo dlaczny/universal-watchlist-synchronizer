@@ -241,9 +241,14 @@ public final class MainActivity extends Activity {
     private static List<String> signature(List<WatchlistItem> list) {
         List<String> signature = new ArrayList<>();
         for (WatchlistItem item : list) {
-            signature.add(item.id() + item.title() + item.posterUrl() + Catalog.services(item) + item.facts());
+            signature.add(item.id() + item.title() + item.posterUrl() + Catalog.services(item) + item.facts()
+                    + progress(item.series()));
         }
         return signature;
+    }
+
+    private static String progress(SeriesInfo series) {
+        return series == null || series.next == null ? "" : series.next.code() + series.lastWatchedAt;
     }
 
     private void inBackground(Runnable work) {
@@ -426,8 +431,10 @@ public final class MainActivity extends Activity {
             rows.addView(createHero());
             renderHero(pick);
         }
+        addRow(scroll, rows, 0, Catalog.SERIES_CONTINUE);
         addRow(scroll, rows, R.string.row_streaming, Catalog.FILTER_STREAMING);
         addRow(scroll, rows, R.string.row_recent, Catalog.FILTER_ALL);
+        addRow(scroll, rows, 0, Catalog.SERIES_NEW);
         addRow(scroll, rows, R.string.row_plex, Catalog.PLEX);
         for (String service : Catalog.streamingServices(items)) {
             addRow(scroll, rows, 0, service);
@@ -535,7 +542,9 @@ public final class MainActivity extends Activity {
         heroItem = item;
         heroTitle.setText(item.title());
         List<String> facts = new ArrayList<>();
-        if (item.year() != null) {
+        if (item.series() != null && item.series().next != null) {
+            facts.add(item.series().next.label());
+        } else if (item.year() != null) {
             facts.add(String.valueOf(item.year()));
         }
         if (item.facts().runtimeMinutes != null) {
@@ -961,6 +970,12 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(television ? dp(220) : MATCH, dp(50));
         params.topMargin = dp(8);
         choices.addView(save, params);
+        if (!Catalog.filter(items, Catalog.SERIES).isEmpty()) {
+            TextView notice = Ui.text(this, 13, Ui.TEXT_MUTED, false);
+            notice.setText(R.string.trakt_notice);
+            notice.setPadding(0, dp(20), 0, 0);
+            choices.addView(notice);
+        }
         if (television && !navigation.hasFocus()) {
             choices.requestFocus();
         }

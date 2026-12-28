@@ -16,4 +16,7 @@ public sealed record TvBrowseDto(
     TvProviderAvailabilityDto Availability,
     string AnyRegularSeasonAvailability,
     int? RelevantSeasonNumber,
-    TvProviderAvailabilityDto? RelevantSeasonAvailability);
+    TvProviderAvailabilityDto? RelevantSeasonAvailability)
+{
+    public DateTimeOffset? LastWatchedAt { get; init; }
+}
