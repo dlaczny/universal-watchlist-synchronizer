@@ -4,10 +4,16 @@ public sealed class TraktOptions
 {
     public const string SectionName = "Trakt";
 
+    /// <summary>Uses the connected Trakt account as the TV source instead of Scrob.</summary>
+    public bool Enabled { get; init; }
+
     public string BaseUrl { get; init; } = "https://api.trakt.tv";
+
+    public string AuthBaseUrl { get; init; } = "https://auth.trakt.tv";
 
     public string ClientId { get; init; } = string.Empty;
 
+    /// <summary>Optional. Apps created since October 2026 have none.</summary>
     public string ClientSecret { get; init; } = string.Empty;
 
     public string RedirectUri { get; init; } = "urn:ietf:wg:oauth:2.0:oob";

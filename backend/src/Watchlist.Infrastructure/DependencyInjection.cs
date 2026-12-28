@@ -176,6 +176,9 @@ public static class DependencyInjection
         services.AddSingleton<ScrobTvSourceCollector>();
         services.AddSingleton<IScrobTvSourceCollector>(serviceProvider =>
             serviceProvider.GetRequiredService<ScrobTvSourceCollector>());
+        services.AddSingleton<ITvSourceFingerprintReader>(serviceProvider =>
+            serviceProvider.GetRequiredService<IScrobTvClient>());
+        services.AddTraktTvSource(configuration);
         services.AddSingleton<IWatchlistReadRepository, MongoWatchlistReadRepository>();
         services.AddSingleton<IWatchlistExportRepository, MongoWatchlistExportRepository>();
         services.AddSingleton<IWatchlistWriteRepository, MongoWatchlistWriteRepository>();
@@ -277,6 +280,8 @@ public static class DependencyInjection
         });
         services.AddSingleton<ITmdbTvMetadataClient, TmdbTvMetadataClient>();
         services.AddSingleton<ITmdbTvEnrichmentService, TmdbTvEnrichmentService>();
+        bool traktEnabled = configuration.GetValue<bool>(
+            $"{TraktOptions.SectionName}:{nameof(TraktOptions.Enabled)}");
         services.AddSingleton<ITvSyncService>(serviceProvider =>
         {
             ScrobOptions scrobOptions = serviceProvider
@@ -284,7 +289,7 @@ public static class DependencyInjection
                 .Value;
             return TvSyncService.CreateScrob(
                 serviceProvider.GetRequiredService<IScrobTvSourceCollector>(),
-                scrobOptions.ListId,
+                traktEnabled ? TraktTvSource.WatchlistId : scrobOptions.ListId,
                 serviceProvider.GetRequiredService<ITmdbTvEnrichmentService>(),
                 serviceProvider.GetRequiredService<ITvGenerationRepository>(),
                 serviceProvider.GetRequiredService<ITvGenerationRetentionService>(),
@@ -295,7 +300,8 @@ public static class DependencyInjection
         services.AddHostedService<LegacyTvMigrationHostedService>();
         services.AddHostedService<MongoBootstrapHostedService>();
         services.AddHostedService<TmdbProviderCatalogHostedService>();
-        if (configuration.GetValue($"{ScrobOptions.SectionName}:{nameof(ScrobOptions.Enabled)}", true))
+        if (traktEnabled
+            || configuration.GetValue($"{ScrobOptions.SectionName}:{nameof(ScrobOptions.Enabled)}", true))
         {
             services.AddHostedService<TvSyncHostedService>();
         }

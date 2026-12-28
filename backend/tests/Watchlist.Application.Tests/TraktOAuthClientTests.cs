@@ -76,6 +76,28 @@ public sealed class TraktOAuthClientTests
     }
 
     [Fact]
+    public async Task TokenRequests_WithoutClientSecret_OmitIt()
+    {
+        RecordingHandler handler = new(_ => JsonResponse("""
+            {
+              "access_token": "new-access-token",
+              "refresh_token": "new-refresh-token",
+              "expires_in": 7200,
+              "created_at": 1784023200
+            }
+            """));
+        TraktOAuthClient client = new(
+            new RecordingHttpClientFactory(handler),
+            Options.Create(new TraktOptions { ClientId = "client-id" }));
+
+        await client.PollDeviceAsync("device-code", CancellationToken.None);
+        await client.RefreshAsync("refresh-token", CancellationToken.None);
+
+        handler.Requests.Should().HaveCount(2)
+            .And.OnlyContain(request => !request.Body!.Contains("client_secret"));
+    }
+
+    [Fact]
     public async Task PollDeviceAsync_SendsExactJsonRequestAndParsesGrant()
     {
         RecordingHandler handler = new(_ => JsonResponse("""

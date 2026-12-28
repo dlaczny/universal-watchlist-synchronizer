@@ -1,4 +1,6 @@
+using Microsoft.Extensions.Options;
 using Watchlist.Application;
+using Watchlist.Infrastructure;
 
 namespace Watchlist.Api;
 
@@ -20,6 +22,11 @@ public static class TvEndpointRouteBuilderExtensions
                 .GetTvSyncSnapshotAsync(cancellationToken);
             return snapshot is null ? Results.NotFound() : Results.Ok(snapshot);
         });
+
+        if (endpoints.ServiceProvider.GetRequiredService<IOptions<TraktOptions>>().Value.Enabled)
+        {
+            return endpoints.MapTraktEndpoints();
+        }
 
         endpoints.MapPost("/api/integrations/trakt/device/start", RetiredTraktIntegration);
         endpoints.MapGet("/api/integrations/trakt/status", RetiredTraktIntegration);
