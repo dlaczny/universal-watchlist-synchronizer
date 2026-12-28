@@ -26,6 +26,33 @@ internal sealed class InMemoryMovieRatingsRepository : IMovieRatingsRepository
     }
 }
 
+internal sealed class InMemoryMovieThemesRepository : IMovieThemesRepository
+{
+    private readonly Dictionary<int, MovieThemes> stored = new()
+    {
+        [646] = new(646, ["based on true story"], 645, "James Bond", new DateOnly(1962, 10, 7), DateTimeOffset.UnixEpoch)
+    };
+
+    public Task<IReadOnlyDictionary<int, MovieThemes>> GetAllAsync(CancellationToken cancellationToken)
+    {
+        return Task.FromResult<IReadOnlyDictionary<int, MovieThemes>>(stored);
+    }
+
+    public Task SaveAsync(MovieThemes themes, CancellationToken cancellationToken)
+    {
+        stored[themes.TmdbId] = themes;
+        return Task.CompletedTask;
+    }
+}
+
+internal sealed class NoMovieThemesClient : IMovieThemesClient
+{
+    public Task<MovieThemes?> GetAsync(int tmdbId, CancellationToken cancellationToken)
+    {
+        return Task.FromResult<MovieThemes?>(null);
+    }
+}
+
 internal sealed class InMemoryServiceSelectionRepository : IStreamingServiceSelectionRepository
 {
     private IReadOnlyList<int>? selected;

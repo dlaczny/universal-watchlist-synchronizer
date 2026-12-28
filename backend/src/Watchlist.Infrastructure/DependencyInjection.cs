@@ -270,6 +270,10 @@ public static class DependencyInjection
         services.AddSingleton<IMovieRatingsRepository, MongoMovieRatingsRepository>();
         services.AddSingleton<IStreamingServiceSelectionRepository, MongoStreamingServiceSelectionRepository>();
         services.AddScoped<IMovieRatingsRefreshService, MovieRatingsRefreshService>();
+        services.AddHttpClient<IMovieThemesClient, TmdbMovieThemesClient>(httpClient =>
+            httpClient.Timeout = TimeSpan.FromSeconds(15));
+        services.AddSingleton<IMovieThemesRepository, MongoMovieThemesRepository>();
+        services.AddScoped<IMovieThemesRefreshService, MovieThemesRefreshService>();
         services.AddScoped<StreamingServiceSelectionService>();
         services.AddScoped<ILetterboxdMovieSyncService, LetterboxdMovieSyncService>();
         services.AddScoped<ITmdbMovieEnrichmentService, TmdbMovieEnrichmentService>();

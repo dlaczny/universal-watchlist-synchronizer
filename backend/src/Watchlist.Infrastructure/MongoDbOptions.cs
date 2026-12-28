@@ -27,6 +27,8 @@ public sealed class MongoDbOptions
 
     public string MovieRatingsCollectionName { get; init; } = "movie_ratings";
 
+    public string MovieThemesCollectionName { get; init; } = "movie_themes";
+
     public string SettingsCollectionName { get; init; } = "settings";
 
     public string TmdbProviderCatalogCollectionName { get; init; } = "tmdb_provider_catalog";
