@@ -78,7 +78,7 @@ final class PosterCard extends LinearLayout {
 
         badges.removeAllViews();
         List<String> services = Catalog.services(item);
-        for (String service : services.subList(0, Math.min(2, services.size()))) {
+        for (String service : services.subList(0, Math.min(3, services.size()))) {
             LayoutParams params = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
             params.topMargin = Ui.dp(getContext(), 4);
             badges.addView(Ui.serviceBadge(getContext(), service), params);
