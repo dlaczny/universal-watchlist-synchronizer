@@ -12,7 +12,8 @@ public sealed class WatchlistQueryService(
     ITvShowReadRepository tvRepository,
     IStreamingServiceSelectionRepository? serviceSelection = null,
     IMovieRatingsRepository? ratingsRepository = null,
-    IMovieThemesRepository? themesRepository = null)
+    IMovieThemesRepository? themesRepository = null,
+    ISeriesLinkClient? seriesLinkClient = null)
 {
     public WatchlistQueryService(IWatchlistReadRepository repository)
         : this(
@@ -67,7 +68,7 @@ public sealed class WatchlistQueryService(
                     : query.TvState ?? TvBrowseState.Active;
                 browseItems.AddRange(shows
                     .Where(show => MatchesBrowseState(show, desiredState))
-                    .Select(ToTvDto));
+                    .Select(show => ToTvDto(show, selection)));
             }
         }
 
@@ -103,7 +104,7 @@ public sealed class WatchlistQueryService(
             EnsureSchemaV3(generation);
             TvShow? tvShow = generation?.Shows.SingleOrDefault(
                 show => string.Equals(show.Id, id, StringComparison.Ordinal));
-            return tvShow is null ? null : ToTvDto(tvShow);
+            return tvShow is null ? null : ToTvDto(tvShow, await GetSelectionAsync(cancellationToken));
         }
 
         if (HasPublishedTvIdPrefix(id))
@@ -143,7 +144,7 @@ public sealed class WatchlistQueryService(
             EnsureSchemaV3(generation);
             TvShow? tvShow = generation?.Shows.SingleOrDefault(
                 show => string.Equals(show.Id, id, StringComparison.Ordinal));
-            return tvShow is null ? null : ToTvDetailsDto(tvShow);
+            return tvShow is null ? null : await GetTvDetailsAsync(tvShow, cancellationToken);
         }
 
         if (HasPublishedTvIdPrefix(id))
@@ -235,6 +236,52 @@ public sealed class WatchlistQueryService(
             };
     }
 
+    private async Task<WatchlistItemDetailsDto> GetTvDetailsAsync(TvShow show, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<int>? selection = await GetSelectionAsync(cancellationToken);
+        int[] providerIds = OfferedProviderIds(show, selection);
+        IReadOnlyList<StreamingLink> links = seriesLinkClient is null || providerIds.Length == 0
+            ? []
+            : await seriesLinkClient.GetSeriesLinksAsync(
+                new StreamingLinkRequest(
+                    GetRequiredTmdbId(show),
+                    [show.Title],
+                    show.Availability.Region,
+                    providerIds),
+                show.NextEpisode?.SeasonNumber,
+                show.NextEpisode?.EpisodeNumber,
+                cancellationToken);
+        return ToTvDetailsDto(show, selection) with
+        {
+            StreamingLinks = links.Select(StreamingLinkDto.FromDomain).ToArray()
+        };
+    }
+
+    /// <summary>Subscription services of the series or of the season to watch now.</summary>
+    private static int[] OfferedProviderIds(TvShow show, IReadOnlyList<int>? selection)
+    {
+        return show.Availability.Offers
+            .Concat(FindRelevantSeason(show)?.Availability.Offers ?? [])
+            .Where(offer => offer.Category == TvProviderCategory.Flatrate)
+            .Select(offer => offer.ProviderId)
+            .Where(providerId => selection is null || selection.Contains(providerId))
+            .Distinct()
+            .Order()
+            .ToArray();
+    }
+
+    private static string[] ToServiceNames(TvShow show, IReadOnlyList<int>? selection)
+    {
+        int[] providerIds = OfferedProviderIds(show, selection);
+        return show.Availability.Offers
+            .Concat(FindRelevantSeason(show)?.Availability.Offers ?? [])
+            .Where(offer => providerIds.Contains(offer.ProviderId))
+            .Select(offer => StreamingServices.Find(offer.ProviderId)?.Name ?? offer.ProviderName)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+    }
+
     private static bool MatchesBrowseState(TvShow show, TvBrowseState state)
     {
         return (show.LifecycleState, state) switch
@@ -246,7 +293,7 @@ public sealed class WatchlistQueryService(
         };
     }
 
-    private static WatchlistItemDto ToTvDto(TvShow show)
+    private static WatchlistItemDto ToTvDto(TvShow show, IReadOnlyList<int>? selection)
     {
         return new WatchlistItemDto(
             show.Id,
@@ -265,12 +312,7 @@ public sealed class WatchlistQueryService(
             false,
             false,
             [],
-            show.Availability.Offers
-                .Where(offer => offer.Category == TvProviderCategory.Flatrate)
-                .Select(offer => offer.ProviderName)
-                .Distinct(StringComparer.Ordinal)
-                .Order(StringComparer.Ordinal)
-                .ToArray(),
+            ToServiceNames(show, selection),
             show.AddedAt,
             show.UpdatedAt)
         {
@@ -278,7 +320,7 @@ public sealed class WatchlistQueryService(
         };
     }
 
-    private static WatchlistItemDetailsDto ToTvDetailsDto(TvShow show)
+    private static WatchlistItemDetailsDto ToTvDetailsDto(TvShow show, IReadOnlyList<int>? selection)
     {
         return new WatchlistItemDetailsDto(
             show.Id,
@@ -297,12 +339,7 @@ public sealed class WatchlistQueryService(
             false,
             false,
             [],
-            show.Availability.Offers
-                .Where(offer => offer.Category == TvProviderCategory.Flatrate)
-                .Select(offer => offer.ProviderName)
-                .Distinct(StringComparer.Ordinal)
-                .Order(StringComparer.Ordinal)
-                .ToArray(),
+            ToServiceNames(show, selection),
             show.AddedAt,
             show.UpdatedAt,
             [],

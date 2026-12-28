@@ -234,6 +234,7 @@ public static class DependencyInjection
             httpClient.MaxResponseContentBufferSize = 4 * 1024 * 1024;
         });
         services.AddSingleton<IStreamingLinkClient, JustWatchStreamingLinkClient>();
+        services.AddSingleton<ISeriesLinkClient, JustWatchSeriesLinkClient>();
         services.AddHttpClient<IMovieSearchClient, TmdbMovieSearchClient>(httpClient =>
             httpClient.Timeout = TimeSpan.FromSeconds(10));
         services.AddOptions<RadarrOptions>()
