@@ -41,11 +41,11 @@ jobs:
 
   backend:
     name: Backend tests
-    # The pinned MongoDB image refuses to start on Linux 6.19+ (SERVER-121912).
-    runs-on: ubuntu-24.04
+    # MongoDB images older than this one refuse to start on Linux 6.19+ (SERVER-121912).
+    runs-on: ubuntu-latest
     services:
       mongo:
-        image: mongo:8.0@sha256:f93b9015613e393b76fdf4fb71f3435ece6a3b46cc56c62c08875ad08442aa4c
+        image: mongo:8.0.40@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
         ports:
           - 27017:27017
         options: >-
