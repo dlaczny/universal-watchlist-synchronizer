@@ -45,6 +45,13 @@ public sealed record WatchlistItemDto(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MovieRatings? Ratings { get; init; }
 
+    /// <summary>Keys of the mood shelves, for example dark_scifi.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Moods { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MovieSagaDto? Saga { get; init; }
+
     /// <summary>Present only in streaming search results that are not on the watchlist.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<StreamingLinkDto>? StreamingLinks { get; init; }

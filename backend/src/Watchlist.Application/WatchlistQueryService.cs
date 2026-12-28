@@ -11,7 +11,8 @@ public sealed class WatchlistQueryService(
     IPlexMovieInventoryRepository plexRepository,
     ITvShowReadRepository tvRepository,
     IStreamingServiceSelectionRepository? serviceSelection = null,
-    IMovieRatingsRepository? ratingsRepository = null)
+    IMovieRatingsRepository? ratingsRepository = null,
+    IMovieThemesRepository? themesRepository = null)
 {
     public WatchlistQueryService(IWatchlistReadRepository repository)
         : this(
@@ -87,7 +88,7 @@ public sealed class WatchlistQueryService(
             _ => browseItems.OrderByDescending(item => item.AddedAt)
         };
 
-        return await AddRatingsAsync(sortedItems, cancellationToken);
+        return await AddMovieFactsAsync(sortedItems, cancellationToken);
     }
 
     /// <summary>
@@ -192,13 +193,16 @@ public sealed class WatchlistQueryService(
             };
     }
 
-    private async Task<IReadOnlyList<WatchlistItemDto>> AddRatingsAsync(
+    private async Task<IReadOnlyList<WatchlistItemDto>> AddMovieFactsAsync(
         IEnumerable<WatchlistItemDto> items,
         CancellationToken cancellationToken)
     {
         IReadOnlyDictionary<int, StoredMovieRatings>? ratings = ratingsRepository is null
             ? null
             : await ratingsRepository.GetAllAsync(cancellationToken);
+        IReadOnlyDictionary<int, MovieThemes>? themes = themesRepository is null
+            ? null
+            : await themesRepository.GetAllAsync(cancellationToken);
         HashSet<int> watchedTmdbIds = (await plexRepository.GetMoviesAsync(cancellationToken))
             .Where(movie => movie.Watched && movie.TmdbId is not null)
             .Select(movie => movie.TmdbId!.Value)
@@ -207,7 +211,7 @@ public sealed class WatchlistQueryService(
         return items
             .Select(item => item.TmdbId is not int tmdbId
                 ? item
-                : item with
+                : AddThemes(item, themes?.GetValueOrDefault(tmdbId), ratings?.GetValueOrDefault(tmdbId)?.Ratings) with
                 {
                     Ratings = ratings?.GetValueOrDefault(tmdbId)?.Ratings,
                     Watched = item.Watched
@@ -216,6 +220,19 @@ public sealed class WatchlistQueryService(
                             : null)
                 })
             .ToList();
+    }
+
+    private static WatchlistItemDto AddThemes(WatchlistItemDto item, MovieThemes? themes, MovieRatings? ratings)
+    {
+        return themes is null
+            ? item
+            : item with
+            {
+                Moods = MoodShelves.Of(item.Genres, themes.Keywords, item.RuntimeMinutes, ratings),
+                Saga = themes.SagaId is int sagaId && themes.SagaName is string sagaName
+                    ? new MovieSagaDto(sagaId, sagaName, themes.ReleaseDate)
+                    : null
+            };
     }
 
     private static bool MatchesBrowseState(TvShow show, TvBrowseState state)

@@ -26,6 +26,9 @@ public sealed class StreamingSearchApiTests
             .Should().Be("https://app.primevideo.com/1");
         movie.GetProperty("ratings").GetProperty("rottenTomatoes").GetInt32().Should().Be(83);
         items[1].GetProperty("ratings").GetProperty("letterboxd").GetDouble().Should().Be(3.6);
+        items[1].GetProperty("moods").EnumerateArray().Select(mood => mood.GetString())
+            .Should().Contain("true_story");
+        items[1].GetProperty("saga").GetProperty("releaseDate").GetString().Should().Be("1962-10-07");
     }
 
     [Fact]

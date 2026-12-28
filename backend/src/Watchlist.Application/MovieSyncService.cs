@@ -5,7 +5,8 @@ public sealed class MovieSyncService(
     ITmdbMovieEnrichmentService tmdbMovieEnrichmentService,
     IPlexMovieSyncService plexMovieSyncService,
     TimeProvider timeProvider,
-    IMovieRatingsRefreshService? ratingsRefreshService = null) : IMovieSyncService
+    IMovieRatingsRefreshService? ratingsRefreshService = null,
+    IMovieThemesRefreshService? themesRefreshService = null) : IMovieSyncService
 {
     public async Task<MovieSyncResultDto> SyncAsync(CancellationToken cancellationToken)
     {
@@ -21,6 +22,11 @@ public sealed class MovieSyncService(
         if (ratingsRefreshService is not null)
         {
             await ratingsRefreshService.RefreshAsync(cancellationToken);
+        }
+
+        if (themesRefreshService is not null)
+        {
+            await themesRefreshService.RefreshAsync(cancellationToken);
         }
 
         DateTimeOffset finishedAt = timeProvider.GetUtcNow();
