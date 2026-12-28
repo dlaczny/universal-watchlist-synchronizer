@@ -11,13 +11,15 @@ namespace Watchlist.Application.Tests;
 public sealed class SonarrDownloadClientTests
 {
     private const string NewSeries = """
-        [{"title":"New","year":2008,"tvdbId":81189,"tmdbId":1396,"monitored":true,"monitorNewItems":"all",
+        [{"title":"New","year":2008,"tvdbId":81189,"tmdbId":1396,"runtime":30,"monitored":true,"monitorNewItems":"all",
           "seasons":[{"seasonNumber":0,"monitored":false},{"seasonNumber":1,"monitored":true},
                      {"seasonNumber":2,"monitored":true}]}]
         """;
 
     private const string Library = """
-        [{"qualityProfileId":7,"rootFolderPath":"/tv"},{"qualityProfileId":9,"rootFolderPath":"/tv"},
+        [{"qualityProfileId":7,"rootFolderPath":"/tv"},
+         {"qualityProfileId":9,"rootFolderPath":"/tv","runtime":50,
+          "statistics":{"episodeFileCount":2,"sizeOnDisk":1000}},
          {"qualityProfileId":9,"rootFolderPath":"/tv"}]
         """;
 
@@ -33,6 +35,7 @@ public sealed class SonarrDownloadClientTests
         result.Error.Should().BeNull();
         result.Preview!.InSonarr.Should().BeFalse();
         result.Preview.QualityProfile.Should().Be("Any");
+        result.Preview.EstimatedEpisodeBytes.Should().Be(300);
         result.Preview.RootFolder.Should().Be("/tv");
         result.Preview.Seasons.Select(season => season.SeasonNumber).Should().Equal(1, 2);
         result.Preview.Seasons.Should().OnlyContain(season => !season.Monitored && !season.Complete);
@@ -95,6 +98,41 @@ public sealed class SonarrDownloadClientTests
         (await client.RequestSeasonAsync(1396, 3, CancellationToken.None)).Should().Be(SeriesDownloadResult.NotFound);
         (await client.RequestSeasonAsync(1396, 1, CancellationToken.None)).Should().Be(SeriesDownloadResult.NotFound);
         handler.Requests.Should().OnlyContain(request => request.StartsWith("GET "));
+    }
+
+    [Theory]
+    [InlineData("""[{"seasonNumber":2,"downloadId":"a","size":100,"sizeleft":60,"timeleft":"00:09:30"},{"seasonNumber":2,"downloadId":"a","size":100,"sizeleft":60},{"seasonNumber":2,"downloadId":"b","size":100,"sizeleft":100,"timeleft":"01:00:00"},{"seasonNumber":1,"downloadId":"c","size":100,"sizeleft":0}]""", "[]", "downloading", 20, 60)]
+    [InlineData("[]", """[{"name":"SeasonSearch","status":"started","body":{"seriesId":5,"seasonNumber":2}}]""", "searching", null, null)]
+    [InlineData("[]", """[{"name":"SeasonSearch","status":"started","body":{"seriesId":5,"seasonNumber":1}}]""", "waiting", null, null)]
+    public async Task GetSeasonStatusAsync_FollowsTheSeason(
+        string queue,
+        string commands,
+        string status,
+        int? progress,
+        int? minutes)
+    {
+        QueueHandler handler = new(
+            """[{"id":5,"tmdbId":1396,"monitored":true,"seasons":[{"seasonNumber":2,"monitored":true}]}]""",
+            queue,
+            commands);
+
+        (await CreateClient(handler).GetSeasonStatusAsync(1396, 2, CancellationToken.None))
+            .Should().Be(new DownloadStatus(status, progress, minutes));
+
+        handler.Requests.Should().OnlyContain(request => request.StartsWith("GET "));
+    }
+
+    [Fact]
+    public async Task GetSeasonStatusAsync_WhenNotRequestedOrDownloaded_SaysSo()
+    {
+        string Library(int files) => "[" + Existing(true, files) + "]";
+
+        (await CreateClient(new QueueHandler(Library(0), "[]")).GetSeasonStatusAsync(1396, 2, CancellationToken.None))
+            .Status.Should().Be("none");
+        (await CreateClient(new QueueHandler(Library(6), "[]")).GetSeasonStatusAsync(1396, 2, CancellationToken.None))
+            .Status.Should().Be("downloaded");
+        (await CreateClient(new QueueHandler("[]")).GetSeasonStatusAsync(1396, 2, CancellationToken.None))
+            .Status.Should().Be("none");
     }
 
     [Fact]
