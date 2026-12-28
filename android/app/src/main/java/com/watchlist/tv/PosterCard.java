@@ -87,8 +87,7 @@ final class PosterCard extends LinearLayout {
         imageLoader.load(artwork, item.posterUrl(), widthPx, null);
 
         SeriesInfo.Episode next = item.series() == null ? null : item.series().next;
-        episode.setText(next == null ? "" : next.code());
-        episode.setVisibility(next == null ? GONE : VISIBLE);
+        showEpisode(next == null ? "" : next.code());
 
         badges.removeAllViews();
         List<String> services = Catalog.services(item);
@@ -97,6 +96,12 @@ final class PosterCard extends LinearLayout {
             params.topMargin = Ui.dp(getContext(), 4);
             badges.addView(Ui.serviceBadge(getContext(), service), params);
         }
+    }
+
+    /** Short text in the corner of the poster, such as S2E4. */
+    void showEpisode(String text) {
+        episode.setText(text);
+        episode.setVisibility(text.isEmpty() ? GONE : VISIBLE);
     }
 
     /** Turns the card into a link to the full list. */

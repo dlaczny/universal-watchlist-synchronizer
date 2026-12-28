@@ -220,10 +220,9 @@ public sealed class WatchlistQueryService(
         IReadOnlyDictionary<int, MovieThemes>? themes = themesRepository is null
             ? null
             : await themesRepository.GetAllAsync(cancellationToken);
-        HashSet<int> watchedTmdbIds = (await plexRepository.GetMoviesAsync(cancellationToken))
-            .Where(movie => movie.Watched && movie.TmdbId is not null)
-            .Select(movie => movie.TmdbId!.Value)
-            .ToHashSet();
+        ILookup<int, PlexMovieDto> library = (await plexRepository.GetMoviesAsync(cancellationToken))
+            .Where(movie => movie.TmdbId is not null)
+            .ToLookup(movie => movie.TmdbId!.Value);
 
         return items
             .Select(item => item.TmdbId is not int tmdbId
@@ -233,7 +232,11 @@ public sealed class WatchlistQueryService(
                     Ratings = ratings?.GetValueOrDefault(tmdbId)?.Ratings,
                     Watched = item.Watched
                         ?? (item.AvailabilityStatus == "available_on_plex"
-                            ? watchedTmdbIds.Contains(tmdbId)
+                            ? library[tmdbId].Any(movie => movie.Watched)
+                            : null),
+                    LibraryAddedAt = item.LibraryAddedAt
+                        ?? (item.AvailabilityStatus == "available_on_plex"
+                            ? library[tmdbId].Max(movie => movie.AddedAt)
                             : null)
                 })
             .ToList();
@@ -685,7 +688,8 @@ public sealed class WatchlistQueryService(
             TmdbId = movie.TmdbId,
             Genres = NullIfEmpty(movie.Genres),
             RuntimeMinutes = movie.RuntimeMinutes,
-            Watched = movie.Watched
+            Watched = movie.Watched,
+            LibraryAddedAt = movie.AddedAt
         };
     }
 

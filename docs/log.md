@@ -20,6 +20,7 @@
 - Added ratings ([MDBList](integrations/mdblist.md), JustWatch), Browse filters,
   search in streaming catalogs and beyond, a choice of streaming services, and
   movie requests to [Radarr](integrations/radarr.md).
+- The Recently added row mixes movies and series by the time when Plex got them.
 - Search shows English titles and puts exact matches first.
 - Movie details show the state and progress of a requested download.
 - The Android client has separate tabs for movies and series, both starting with

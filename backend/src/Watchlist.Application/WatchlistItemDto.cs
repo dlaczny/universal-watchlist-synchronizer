@@ -42,6 +42,10 @@ public sealed record WatchlistItemDto(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Watched { get; init; }
 
+    /// <summary>When Plex got the movie. Series have it in <see cref="TvBrowseDto.LibraryAdded"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? LibraryAddedAt { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MovieRatings? Ratings { get; init; }
 

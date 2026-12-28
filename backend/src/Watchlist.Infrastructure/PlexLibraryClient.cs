@@ -212,7 +212,10 @@ public sealed class PlexLibraryClient(
             RuntimeMinutes = OptionalIntAttribute(video, "duration") is int milliseconds and > 0
                 ? (int)Math.Round(milliseconds / 60000d)
                 : null,
-            Watched = OptionalIntAttribute(video, "viewCount") > 0
+            Watched = OptionalIntAttribute(video, "viewCount") > 0,
+            AddedAt = OptionalIntAttribute(video, "addedAt") is int added
+                ? DateTimeOffset.FromUnixTimeSeconds(added)
+                : null
         };
     }
 

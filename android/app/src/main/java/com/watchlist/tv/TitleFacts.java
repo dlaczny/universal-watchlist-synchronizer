@@ -29,6 +29,8 @@ public final class TitleFacts implements Serializable {
     final Integer sagaId;
     final String sagaName;
     final String releaseDate;
+    /** ISO time when Plex got the film, or an empty text. */
+    final String libraryAddedAt;
 
     public TitleFacts(
             Integer tmdbId,
@@ -42,7 +44,7 @@ public final class TitleFacts implements Serializable {
             Double letterboxd,
             List<StreamingLink> links) {
         this(tmdbId, genres, runtimeMinutes, language, watched, imdb, rottenTomatoes, metacritic, letterboxd, links,
-                List.of(), null, null, null);
+                List.of(), null, null, null, "");
     }
 
     public TitleFacts(
@@ -59,7 +61,8 @@ public final class TitleFacts implements Serializable {
             List<String> moods,
             Integer sagaId,
             String sagaName,
-            String releaseDate) {
+            String releaseDate,
+            String libraryAddedAt) {
         this.tmdbId = tmdbId;
         this.genres = Collections.unmodifiableList(new ArrayList<>(genres));
         this.runtimeMinutes = runtimeMinutes;
@@ -74,6 +77,7 @@ public final class TitleFacts implements Serializable {
         this.sagaId = sagaId;
         this.sagaName = sagaName;
         this.releaseDate = releaseDate;
+        this.libraryAddedAt = libraryAddedAt;
     }
 
     /** Mean of the known ratings on a scale of 0 to 100, or -1 without any. */
@@ -113,6 +117,6 @@ public final class TitleFacts implements Serializable {
 
     @Override
     public String toString() {
-        return genres + "|" + runtimeMinutes + "|" + watched + "|" + moods + "|" + sagaName + "|" + ratingsSummary(4);
+        return genres + "|" + runtimeMinutes + "|" + watched + "|" + moods + "|" + sagaName + "|" + libraryAddedAt + "|" + ratingsSummary(4);
     }
 }

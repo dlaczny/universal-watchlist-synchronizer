@@ -1,6 +1,7 @@
 package com.watchlist.tv;
 
 import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.List;
 
 /** What the user chose in the movie tab or in the series tab. */
@@ -13,15 +14,22 @@ final class BrowseTab implements Serializable {
 
     BrowseTab(boolean series) {
         this.series = series;
-        source = firstSource();
+        source = series ? Catalog.SERIES_AVAILABLE : Catalog.FILTER_AVAILABLE;
     }
 
-    String firstSource() {
-        return series ? Catalog.SERIES : Catalog.FILTER_AVAILABLE;
-    }
-
-    /** What the tab can show, in display order. */
+    /** Sources to choose from; those without titles are left out. */
     List<String> sources(List<WatchlistItem> items) {
-        return series ? Catalog.seriesFilters(items) : Catalog.filters(items);
+        return series ? Catalog.seriesFilters(items) : Catalog.filters(of(items));
+    }
+
+    /** The titles that belong to this tab. */
+    List<WatchlistItem> of(List<WatchlistItem> items) {
+        List<WatchlistItem> result = new ArrayList<>();
+        for (WatchlistItem item : items) {
+            if (Catalog.isSeries(item) == series) {
+                result.add(item);
+            }
+        }
+        return result;
     }
 }

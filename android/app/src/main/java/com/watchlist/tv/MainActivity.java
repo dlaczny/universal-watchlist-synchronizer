@@ -256,7 +256,11 @@ public final class MainActivity extends Activity {
     }
 
     private static String progress(SeriesInfo series) {
-        return series == null || series.next == null ? "" : series.next.code() + series.lastWatchedAt;
+        if (series == null) {
+            return "";
+        }
+        return (series.next == null ? "" : series.next.code()) + series.lastWatchedAt
+                + (series.added == null ? "" : series.added.addedAt);
     }
 
     private void inBackground(Runnable work) {
@@ -460,7 +464,7 @@ public final class MainActivity extends Activity {
         }
         addRow(scroll, rows, 0, Catalog.SERIES_CONTINUE);
         addRow(scroll, rows, R.string.row_streaming, Catalog.FILTER_STREAMING);
-        addRow(scroll, rows, R.string.row_recent, Catalog.FILTER_ALL);
+        addRow(scroll, rows, R.string.row_recent, Catalog.FILTER_RECENT);
         addRow(scroll, rows, R.string.row_series_watchlist, Catalog.SERIES_WATCHLIST);
         addRow(scroll, rows, R.string.row_plex, Catalog.PLEX);
         for (String service : Catalog.streamingServices(items)) {
@@ -590,11 +594,12 @@ public final class MainActivity extends Activity {
 
     /** Adds a poster row; empty rows are left out. A zero title uses the filter name. */
     private void addRow(ScrollView scroll, LinearLayout rows, int titleId, String rowFilter) {
+        boolean recent = Catalog.FILTER_RECENT.equals(rowFilter);
         List<WatchlistItem> all = Catalog.filter(items, rowFilter);
         List<WatchlistItem> rowItems = new ArrayList<>();
         for (WatchlistItem item : all) {
             boolean plexOnly = Catalog.matches(item, Catalog.FILTER_PLEX_ONLY);
-            boolean fits = !plexOnly || Catalog.FILTER_PLEX_ONLY.equals(rowFilter) || Catalog.isShelf(rowFilter);
+            boolean fits = !plexOnly || recent || Catalog.FILTER_PLEX_ONLY.equals(rowFilter) || Catalog.isShelf(rowFilter);
             if (rowItems.size() < ROW_LIMIT && fits) {
                 rowItems.add(item);
             }
@@ -626,6 +631,9 @@ public final class MainActivity extends Activity {
         for (WatchlistItem item : rowItems) {
             PosterCard card = rowCard(cards, cardWidth);
             card.show(item, cardWidth);
+            if (recent && item.series() != null) {
+                card.showEpisode(addedName(item.series().added));
+            }
             card.setOnClickListener(view -> openDetails(item));
             card.setOnFocusChangeListener((view, focused) -> {
                 if (focused && television) {
@@ -636,7 +644,7 @@ public final class MainActivity extends Activity {
                 }
             });
         }
-        if (all.size() > rowItems.size()) {
+        if (all.size() > rowItems.size() && !recent) {
             PosterCard more = rowCard(cards, cardWidth);
             more.showMore(getString(R.string.row_more));
             more.setOnClickListener(view -> {
@@ -647,6 +655,12 @@ public final class MainActivity extends Activity {
             });
         }
         rows.addView(block);
+    }
+
+    private String addedName(SeriesInfo.Added added) {
+        return added.isSingleEpisode()
+                ? "S" + added.season + "E" + added.episode
+                : getString(R.string.series_season, added.season);
     }
 
     private String filterName(String option) {
@@ -698,7 +712,7 @@ public final class MainActivity extends Activity {
         column.addView(gridFrame, new LinearLayout.LayoutParams(MATCH, 0, 1));
 
         updateGrid = () -> {
-            List<WatchlistItem> shown = tab.filters.apply(Catalog.filter(items, tab.source));
+            List<WatchlistItem> shown = tab.filters.apply(Catalog.filter(tab.of(items), tab.source));
             title.setText(filterName(tab.source));
             count.setText(getResources().getQuantityString(R.plurals.title_count, shown.size(), shown.size()));
             int active = tab.filters.count();
@@ -716,7 +730,7 @@ public final class MainActivity extends Activity {
         };
         Runnable update = updateGrid;
         filterButton.setOnClickListener(view -> {
-            List<WatchlistItem> listed = Catalog.filter(items, tab.source);
+            List<WatchlistItem> listed = Catalog.filter(tab.of(items), tab.source);
             dialog = new FilterDialog(this, television, listed, tab.filters, () -> {
                 update.run();
                 grid.setSelection(0);

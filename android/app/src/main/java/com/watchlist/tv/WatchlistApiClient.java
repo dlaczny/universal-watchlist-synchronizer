@@ -189,7 +189,8 @@ public final class WatchlistApiClient {
                 parseStringArray(item.optJSONArray("moods")),
                 saga == null ? null : nullableInt(saga, "id"),
                 saga == null ? null : nullableString(saga, "name"),
-                saga == null ? null : nullableString(saga, "releaseDate"));
+                saga == null ? null : nullableString(saga, "releaseDate"),
+                item.isNull("libraryAddedAt") ? "" : item.getString("libraryAddedAt"));
     }
 
     private static Integer nullableInt(JSONObject object, String name) throws JSONException {

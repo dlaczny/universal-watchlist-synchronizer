@@ -106,11 +106,33 @@ public class SeriesTest {
         assertEquals("newer,older", ids(items, Catalog.SERIES_CONTINUE));
         assertEquals("newer,ready,missing", ids(items, Catalog.SERIES_WATCHLIST));
         assertEquals("older,ready", ids(items, Catalog.SERIES_AVAILABLE));
-        assertEquals(4, Catalog.seriesFilters(items).size());
+        assertEquals("newer,missing", ids(items, Catalog.SERIES_UNAVAILABLE));
+        assertEquals(
+                List.of(Catalog.SERIES_AVAILABLE, Catalog.SERIES_CONTINUE, Catalog.SERIES_WATCHLIST, Catalog.SERIES,
+                        Catalog.SERIES_UNAVAILABLE),
+                new BrowseTab(true).sources(items));
         assertEquals(List.of(Catalog.FILTER_AVAILABLE, Catalog.FILTER_STREAMING, Catalog.HBO, Catalog.FILTER_ALL), Catalog.filters(items));
         assertEquals(1, Catalog.titlesLosingEveryService(items, List.of()));
         assertFalse(Catalog.search(items, "dropped").isEmpty());
         assertFalse(Catalog.search(items, "newer").isEmpty());
+    }
+
+    @Test
+    public void recent_mixesFilmsAndSeriesNewestFirst() throws Exception {
+        List<WatchlistItem> items = WatchlistApiClient.parseItems("[" + title("old", "movie",
+                "\"libraryAddedAt\":\"2026-12-01T10:00:00+00:00\"") + "," + title("never", "movie", "\"year\":2000")
+                + "," + title("show", "tv", "\"tv\":{\"tmdbId\":1,\"libraryAdded\":{\"addedAt\":"
+                + "\"2026-12-05T10:00:00+00:00\",\"seasonNumber\":2,\"episodeNumber\":4,\"episodeCount\":1}}")
+                + "," + title("new", "movie", "\"libraryAddedAt\":\"2026-12-28T10:00:00+00:00\"") + "]");
+
+        assertEquals("new,show,old", ids(items, Catalog.FILTER_RECENT));
+        assertTrue(items.get(2).series().added.isSingleEpisode());
+    }
+
+    private static String title(String id, String mediaType, String extra) {
+        return "{\"id\":\"" + id + "\",\"mediaType\":\"" + mediaType + "\",\"source\":\"plex\",\"sourceId\":\"1\","
+                + "\"title\":\"T\",\"releaseStatus\":\"released\",\"availabilityStatus\":\"available_on_plex\","
+                + "\"addedAt\":\"\",\"updatedAt\":\"\"," + extra + "}";
     }
 
     private static String ids(List<WatchlistItem> items, String filter) {

@@ -151,6 +151,10 @@ public final class SeriesInfo implements Serializable {
             this.episode = episode;
             this.episodeCount = episodeCount;
         }
+
+        boolean isSingleEpisode() {
+            return episodeCount <= 1;
+        }
     }
 
     static final class Season implements Serializable {

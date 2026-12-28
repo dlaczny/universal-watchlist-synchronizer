@@ -35,6 +35,8 @@ public sealed class MongoPlexLibraryItemDocument
 
     public bool Watched { get; init; }
 
+    public DateTimeOffset? AddedAt { get; init; }
+
     public string? PlexGuid { get; init; }
 
     public string? ImdbId { get; init; }
@@ -65,7 +67,8 @@ public sealed class MongoPlexLibraryItemDocument
         {
             Genres = Genres,
             RuntimeMinutes = RuntimeMinutes,
-            Watched = Watched
+            Watched = Watched,
+            AddedAt = AddedAt
         };
     }
 
@@ -87,6 +90,7 @@ public sealed class MongoPlexLibraryItemDocument
             Genres = movie.Genres,
             RuntimeMinutes = movie.RuntimeMinutes,
             Watched = movie.Watched,
+            AddedAt = movie.AddedAt,
             PlexGuid = movie.PlexGuid,
             ImdbId = movie.ImdbId,
             TmdbId = movie.TmdbId,

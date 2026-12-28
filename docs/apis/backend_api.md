@@ -103,6 +103,10 @@ letterboxd }`. Each rating is nullable. See [MDBList](../integrations/mdblist.md
 Rows whose [TMDB](../integrations/tmdb.md) themes are known also carry `moods`, an array of
 shelf keys, and a nullable `saga: { id, name, releaseDate }`.
 
+Titles in Plex carry the time when Plex got them: movies as `libraryAddedAt`, series as
+`tv.libraryAdded: { addedAt, seasonNumber, episodeNumber, episodeCount }` for the newest
+episode. `episodeCount` counts episodes of that season added within a day.
+
 # Search, Services, And Requests
 
 | Endpoint | Contract |

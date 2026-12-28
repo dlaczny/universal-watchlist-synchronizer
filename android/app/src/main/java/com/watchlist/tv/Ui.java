@@ -178,7 +178,9 @@ final class Ui {
             case Catalog.SERIES_CONTINUE:
                 return context.getString(R.string.series_continue);
             case Catalog.SERIES:
-                return context.getString(R.string.filter_series);
+                return context.getString(R.string.filter_all);
+            case Catalog.SERIES_UNAVAILABLE:
+                return context.getString(R.string.filter_unavailable);
             case Catalog.SERIES_WATCHLIST:
                 return context.getString(R.string.series_watchlist);
             case Catalog.SERIES_AVAILABLE:
