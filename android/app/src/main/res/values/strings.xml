@@ -19,7 +19,7 @@
     <string name="filter_available">Available</string>
     <string name="filter_series">Series</string>
     <string name="status_series_unavailable">Not on your services</string>
-    <string name="filter_all">All films</string>
+    <string name="filter_all">Full list</string>
     <string name="filter_streaming">Streaming</string>
     <string name="filter_plex_only">Only in Plex</string>
     <string name="filter_unavailable">Not available</string>
