@@ -98,6 +98,9 @@ public sealed class MongoWatchlistExportRepository(
             document.OwnedServiceAvailability,
             document.TmdbId,
             document.TmdbMetadataStatus,
-            document.AvailabilityStatus);
+            document.AvailabilityStatus)
+        {
+            SubscriptionProviderIds = document.GetSubscriptionProviderIds()
+        };
     }
 }

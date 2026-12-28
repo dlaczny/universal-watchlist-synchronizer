@@ -84,22 +84,50 @@ app.MapGet("/api/watchlist/{id}", async (
 
 app.MapGet("/api/search", async (
     string? query,
+    string? scope,
     StreamingSearchService searchService,
     CancellationToken cancellationToken) =>
 {
     string text = query?.Trim() ?? string.Empty;
-    if (text.Length is < StreamingSearchService.MinimumQueryLength or > 100)
+    if (text.Length is < StreamingSearchService.MinimumQueryLength or > 100
+        || scope is not (null or "streaming" or "everywhere"))
     {
         return Results.BadRequest(new { error = "Invalid query." });
     }
 
-    IReadOnlyList<WatchlistItemDto>? items = await searchService.SearchAsync(text, cancellationToken);
+    IReadOnlyList<WatchlistItemDto>? items = scope == "everywhere"
+        ? await searchService.SearchEverywhereAsync(text, cancellationToken)
+        : await searchService.SearchAsync(text, cancellationToken);
 
     return items is null
         ? Results.Json(
-            new { error = "Streaming search is unavailable." },
+            new { error = "Search is unavailable." },
             statusCode: StatusCodes.Status503ServiceUnavailable)
         : Results.Ok(items.Select(ToBackendImageUrls).ToList());
+});
+
+app.MapPost("/api/requests/movies", async (
+    MovieDownloadRequest request,
+    IMovieDownloadClient downloadClient,
+    CancellationToken cancellationToken) =>
+{
+    if (request.TmdbId <= 0)
+    {
+        return Results.BadRequest(new { error = "Invalid movie." });
+    }
+
+    return await downloadClient.RequestAsync(request.TmdbId, cancellationToken) switch
+    {
+        MovieDownloadResult.Added => Results.Ok(new { status = "added" }),
+        MovieDownloadResult.SearchStarted => Results.Ok(new { status = "search_started" }),
+        MovieDownloadResult.AlreadyDownloaded => Results.Ok(new { status = "already_downloaded" }),
+        MovieDownloadResult.NotConfigured => Results.Json(
+            new { status = "not_configured" },
+            statusCode: StatusCodes.Status503ServiceUnavailable),
+        _ => Results.Json(
+            new { status = "unavailable" },
+            statusCode: StatusCodes.Status502BadGateway)
+    };
 });
 
 app.MapGet("/api/settings/streaming-services", async (

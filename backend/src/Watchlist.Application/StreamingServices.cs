@@ -25,6 +25,18 @@ public static class StreamingServices
         new(11, "MUBI", "mbi")
     ];
 
+    /// <summary>Names of the chosen services that offer a title.</summary>
+    public static IReadOnlyList<string> NamesOf(
+        IReadOnlyList<int> selection,
+        IReadOnlyList<int> offeredProviderIds)
+    {
+        return All
+            .Where(service => selection.Contains(service.ProviderId)
+                && offeredProviderIds.Contains(service.ProviderId))
+            .Select(service => service.Name)
+            .ToArray();
+    }
+
     public static StreamingService? Find(int providerId)
     {
         return All.FirstOrDefault(service => service.ProviderId == providerId);

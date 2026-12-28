@@ -37,6 +37,8 @@ public interface IStreamingCatalogClient
 /// </summary>
 public sealed class StreamingSearchService(
     IStreamingCatalogClient catalogClient,
+    IMovieSearchClient movieSearchClient,
+    IEnumerable<IMovieRatingsSource> ratingsSources,
     WatchlistQueryService queryService,
     StreamingServiceSelectionService selectionService,
     TmdbEnrichmentSettings settings)
@@ -60,6 +62,62 @@ public sealed class StreamingSearchService(
             return null;
         }
 
+        // The catalog also returns loosely related titles, which would only be noise.
+        string[] words = Normalize(query).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        ILookup<int, WatchlistItemDto> known = await GetKnownMoviesAsync(cancellationToken);
+        return movies
+            .Where(movie => MatchesEveryWord(movie, words))
+            .DistinctBy(movie => movie.TmdbId)
+            .Select(movie => known[movie.TmdbId].FirstOrDefault()
+                ?? (movie.Links.Count > 0 ? ToDto(movie, "vod", "justwatch") : null))
+            .Where(item => item is not null)
+            .Select(item => item!)
+            .ToArray();
+    }
+
+    /// <summary>Finds any movie, also one that is on no chosen service and not in Plex.</summary>
+    public async Task<IReadOnlyList<WatchlistItemDto>?> SearchEverywhereAsync(
+        string query,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<StreamingCatalogMovie>? movies =
+            await movieSearchClient.SearchAsync(query, cancellationToken);
+        if (movies is null)
+        {
+            return null;
+        }
+
+        ILookup<int, WatchlistItemDto> known = await GetKnownMoviesAsync(cancellationToken);
+        IReadOnlyDictionary<int, MovieRatings> ratings = await GetRatingsAsync(
+            movies.Where(movie => !known.Contains(movie.TmdbId)).ToArray(),
+            cancellationToken);
+        return movies
+            .DistinctBy(movie => movie.TmdbId)
+            .Select(movie => known[movie.TmdbId].FirstOrDefault()
+                ?? ToDto(
+                    movie with { Ratings = ratings.GetValueOrDefault(movie.TmdbId, MovieRatings.None) },
+                    "tmdb",
+                    "tmdb"))
+            .ToArray();
+    }
+
+    private async Task<IReadOnlyDictionary<int, MovieRatings>> GetRatingsAsync(
+        IReadOnlyList<StreamingCatalogMovie> movies,
+        CancellationToken cancellationToken)
+    {
+        IMovieRatingsSource? source = ratingsSources.FirstOrDefault(candidate => candidate.IsEnabled);
+        return source is null || movies.Count == 0
+            ? new Dictionary<int, MovieRatings>()
+            : await source.GetAsync(
+                movies
+                    .Take(source.BatchSize)
+                    .Select(movie => new MovieRatingsRequest(movie.TmdbId, movie.OriginalTitle ?? movie.Title, movie.Year))
+                    .ToArray(),
+                cancellationToken) ?? new Dictionary<int, MovieRatings>();
+    }
+
+    private async Task<ILookup<int, WatchlistItemDto>> GetKnownMoviesAsync(CancellationToken cancellationToken)
+    {
         IReadOnlyList<WatchlistItemDto> items = await queryService.GetItemsAsync(
             new WatchlistQuery(
                 WatchlistCollection.Movie,
@@ -72,20 +130,9 @@ public sealed class StreamingSearchService(
                 },
                 WatchlistSort.AddedDescending),
             cancellationToken);
-        ILookup<int, WatchlistItemDto> known = items
+        return items
             .Where(item => item.TmdbId is not null)
             .ToLookup(item => item.TmdbId!.Value);
-
-        // The catalog also returns loosely related titles, which would only be noise.
-        string[] words = Normalize(query).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return movies
-            .Where(movie => MatchesEveryWord(movie, words))
-            .DistinctBy(movie => movie.TmdbId)
-            .Select(movie => known[movie.TmdbId].FirstOrDefault()
-                ?? (movie.Links.Count > 0 ? ToDto(movie) : null))
-            .Where(item => item is not null)
-            .Select(item => item!)
-            .ToArray();
     }
 
     private static bool MatchesEveryWord(StreamingCatalogMovie movie, string[] words)
@@ -113,13 +160,13 @@ public sealed class StreamingSearchService(
         return text.ToString();
     }
 
-    private static WatchlistItemDto ToDto(StreamingCatalogMovie movie)
+    private static WatchlistItemDto ToDto(StreamingCatalogMovie movie, string idPrefix, string source)
     {
         string tmdbId = movie.TmdbId.ToString(CultureInfo.InvariantCulture);
         return new WatchlistItemDto(
-            $"vod-movie-{tmdbId}",
+            $"{idPrefix}-movie-{tmdbId}",
             "movie",
-            "justwatch",
+            source,
             tmdbId,
             movie.Title,
             movie.Year,

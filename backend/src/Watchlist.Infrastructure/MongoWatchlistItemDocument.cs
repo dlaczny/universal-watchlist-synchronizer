@@ -127,9 +127,7 @@ public sealed class MongoWatchlistItemDocument
             ReleasedOnVod = ReleasedOnVod,
             VodRegions = VodRegions,
             OwnedServiceAvailability = OwnedServiceAvailability,
-            SubscriptionProviderIds = WatchProviders.TryGetValue("PL", out MongoRegionWatchProvidersDocument? region)
-                ? region.Flatrate.Select(provider => provider.ProviderId).ToArray()
-                : [],
+            SubscriptionProviderIds = GetSubscriptionProviderIds(),
             StreamingLinks = StreamingLinks.Select(link => link.ToDomain()).ToArray()
         };
     }
@@ -168,5 +166,12 @@ public sealed class MongoWatchlistItemDocument
             AddedAt = item.AddedAt,
             UpdatedAt = item.UpdatedAt
         };
+    }
+
+    public IReadOnlyList<int> GetSubscriptionProviderIds()
+    {
+        return WatchProviders.TryGetValue("PL", out MongoRegionWatchProvidersDocument? region)
+            ? region.Flatrate.Select(provider => provider.ProviderId).ToArray()
+            : [];
     }
 }

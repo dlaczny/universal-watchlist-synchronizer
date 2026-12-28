@@ -69,6 +69,35 @@ public sealed class StreamingSearchApiTests
         (await GetSelectedAsync(client)).Should().BeEquivalentTo([8, 119]);
     }
 
+    [Fact]
+    public async Task SearchEverywhere_ReturnsAnyMovieAndKnownItems()
+    {
+        using SeededApiFactory factory = new();
+
+        JsonElement[] items = (await factory.CreateClient()
+            .GetFromJsonAsync<JsonElement[]>("/api/search?query=film&scope=everywhere"))!;
+
+        items.Select(item => item.GetProperty("id").GetString())
+            .Should().Equal("tmdb-movie-5", "plex-movie-bond-1");
+        items[0].GetProperty("libraryMembership").GetString().Should().Be("not_on_watchlist");
+        items[0].GetProperty("streamingLinks").GetArrayLength().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task RequestMovie_WhenRadarrIsNotConfigured_SaysSo()
+    {
+        using SeededApiFactory factory = new();
+        HttpClient client = factory.CreateClient();
+
+        HttpResponseMessage response = await client.PostAsJsonAsync("/api/requests/movies", new { tmdbId = 5 });
+        HttpResponseMessage invalid = await client.PostAsJsonAsync("/api/requests/movies", new { tmdbId = 0 });
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadFromJsonAsync<JsonElement>())
+            .GetProperty("status").GetString().Should().Be("not_configured");
+        invalid.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
     private static async Task<IEnumerable<int>> GetSelectedAsync(HttpClient client)
     {
         JsonElement[] services = (await client.GetFromJsonAsync<JsonElement[]>(ServicesPath))!;

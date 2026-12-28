@@ -231,6 +231,16 @@ public static class DependencyInjection
             httpClient.MaxResponseContentBufferSize = 4 * 1024 * 1024;
         });
         services.AddSingleton<IStreamingLinkClient, JustWatchStreamingLinkClient>();
+        services.AddHttpClient<IMovieSearchClient, TmdbMovieSearchClient>(httpClient =>
+            httpClient.Timeout = TimeSpan.FromSeconds(10));
+        services.AddOptions<RadarrOptions>()
+            .Bind(configuration.GetSection(RadarrOptions.SectionName))
+            .Validate(options => string.IsNullOrWhiteSpace(options.BaseUrl)
+                || Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out _), "Radarr:BaseUrl must be absolute.")
+            .ValidateOnStart();
+        // Radarr reads metadata from the internet before it answers.
+        services.AddHttpClient<IMovieDownloadClient, RadarrDownloadClient>(httpClient =>
+            httpClient.Timeout = TimeSpan.FromSeconds(60));
         services.AddOptions<MdbListOptions>()
             .Bind(configuration.GetSection(MdbListOptions.SectionName))
             .Validate(

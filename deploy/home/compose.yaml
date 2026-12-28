@@ -37,6 +37,8 @@ services:
       Plex__BaseUrl: ${PLEX_URL:?PLEX_URL is required}
       Plex__Token: ${PLEX_TOKEN:?PLEX_TOKEN is required}
       MdbList__ApiKey: ${MDBLIST_API_KEY:-}
+      Radarr__BaseUrl: ${RADARR_URL:-}
+      Radarr__ApiKey: ${RADARR_API_KEY:-}
       Scrob__Enabled: "false"
       TV_SYNC_APPLY: "false"
     ports:

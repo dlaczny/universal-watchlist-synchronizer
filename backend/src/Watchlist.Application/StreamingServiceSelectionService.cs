@@ -5,8 +5,8 @@ public sealed record StreamingServiceChoiceDto(int ProviderId, string Name, bool
 public sealed record StreamingServiceSelectionRequest(IReadOnlyList<int>? ProviderIds);
 
 /// <summary>
-/// Reads and changes the chosen streaming services. The choice affects what the app shows,
-/// not the Radarr export.
+/// Reads and changes the chosen streaming services. The choice decides what the app shows
+/// and which movies the Radarr export leaves out.
 /// </summary>
 public sealed class StreamingServiceSelectionService(
     IStreamingServiceSelectionRepository repository,

@@ -185,11 +185,7 @@ public sealed class WatchlistQueryService(
             ? item
             : item with
             {
-                OwnedServiceAvailability = StreamingServices.All
-                    .Where(service => selection.Contains(service.ProviderId)
-                        && item.SubscriptionProviderIds.Contains(service.ProviderId))
-                    .Select(service => service.Name)
-                    .ToArray(),
+                OwnedServiceAvailability = StreamingServices.NamesOf(selection, item.SubscriptionProviderIds),
                 StreamingLinks = item.StreamingLinks
                     .Where(link => selection.Contains(link.ProviderId))
                     .ToArray()

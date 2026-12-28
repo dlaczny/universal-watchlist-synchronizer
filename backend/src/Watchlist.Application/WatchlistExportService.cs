@@ -5,15 +5,19 @@ namespace Watchlist.Application;
 public sealed class WatchlistExportService(
     IWatchlistExportRepository repository,
     ISyncStatusReadRepository syncStatusRepository,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IStreamingServiceSelectionRepository? serviceSelection = null)
 {
     public async Task<IReadOnlyList<RadarrMovieExportItemDto>> GetRadarrMoviesAsync(
         CancellationToken cancellationToken)
     {
-        WatchlistMovieLifecycleExport lifecycle =
-            await repository.GetMovieLifecycleAsync(cancellationToken);
+        IReadOnlyList<WatchlistExportMovieModel> activeMovies =
+            await ApplySelectionAsync(
+                (await repository.GetMovieLifecycleAsync(cancellationToken)).ActiveMovies,
+                cancellationToken);
 
-        return lifecycle.ActiveMovies
+        return activeMovies
+            .Where(movie => movie.AvailabilityStatus != AvailabilityStatus.AvailableOnPlex)
             .Where(movie => GetRadarrEligibility(movie, ResolveTmdbId(movie)).Eligible)
             .Select(ToRadarrItemOrNull)
             .Where(item => item is not null)
@@ -31,6 +35,8 @@ public sealed class WatchlistExportService(
     {
         WatchlistMovieLifecycleExport lifecycle =
             await repository.GetMovieLifecycleAsync(cancellationToken);
+        IReadOnlyList<WatchlistExportMovieModel> activeMovies =
+            await ApplySelectionAsync(lifecycle.ActiveMovies, cancellationToken);
         SyncStatusDto? latestMovieSync = await syncStatusRepository.GetLatestByStatusAsync(
             SyncRunStatuses.PlexMoviesCompleted,
             cancellationToken);
@@ -39,8 +45,31 @@ public sealed class WatchlistExportService(
             lifecycle.SourceSnapshot?.SnapshotId ?? string.Empty,
             timeProvider.GetUtcNow(),
             latestMovieSync?.LastSuccessfulSyncAt,
-            lifecycle.ActiveMovies.Select(ToWorkerMovie).ToList(),
+            activeMovies.Select(ToWorkerMovie).ToList(),
             lifecycle.WatchedMovies.Select(ToWorkerWatchedMovie).ToList());
+    }
+
+    /// <summary>
+    /// Counts only the services that the user chose, so a movie that was only on a dropped service
+    /// becomes eligible for download. Without a choice, the configured services stay.
+    /// </summary>
+    private async Task<IReadOnlyList<WatchlistExportMovieModel>> ApplySelectionAsync(
+        IReadOnlyList<WatchlistExportMovieModel> movies,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<int>? selection = serviceSelection is null
+            ? null
+            : await serviceSelection.GetAsync(cancellationToken);
+        return selection is null
+            ? movies
+            : movies
+                .Select(movie => movie with
+                {
+                    OwnedServiceAvailability = StreamingServices.NamesOf(
+                        selection,
+                        movie.SubscriptionProviderIds)
+                })
+                .ToArray();
     }
 
     private static RadarrMovieExportItemDto? ToRadarrItemOrNull(WatchlistExportMovieModel movie)

@@ -11,4 +11,7 @@ public sealed record WatchlistExportMovieModel(
     IReadOnlyList<string> OwnedServiceAvailability,
     int? TmdbId = null,
     string MetadataStatus = "not_synced",
-    AvailabilityStatus AvailabilityStatus = Watchlist.Domain.AvailabilityStatus.Unspecified);
+    AvailabilityStatus AvailabilityStatus = Watchlist.Domain.AvailabilityStatus.Unspecified)
+{
+    public IReadOnlyList<int> SubscriptionProviderIds { get; init; } = [];
+}

@@ -172,6 +172,53 @@ public sealed class WatchlistExportServiceTests
         result.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(119, false)]
+    [InlineData(8, true)]
+    public async Task GetRadarrMoviesAsync_CountsOnlyChosenServices(int chosenProviderId, bool exported)
+    {
+        WatchlistExportMovieModel movie = new(
+            "111",
+            "tt0086250",
+            "Scarface",
+            1983,
+            null,
+            ["Amazon Prime Video"],
+            MetadataStatus: "enriched",
+            AvailabilityStatus: AvailabilityStatus.NotOnPlex)
+        {
+            SubscriptionProviderIds = [119]
+        };
+        WatchlistExportService service = new(
+            new StubWatchlistExportRepository([movie], []),
+            new StubSyncStatusReadRepository(),
+            new StubTimeProvider(),
+            new StubServiceSelection(chosenProviderId));
+
+        IReadOnlyList<RadarrMovieExportItemDto> result = await service.GetRadarrMoviesAsync(CancellationToken.None);
+
+        result.Should().HaveCount(exported ? 1 : 0);
+    }
+
+    [Fact]
+    public async Task GetRadarrMoviesAsync_WhenMovieIsInPlex_SkipsMovie()
+    {
+        WatchlistExportService service = CreateService(
+        [
+            new WatchlistExportMovieModel(
+                "423",
+                "tt0253474",
+                "The Pianist",
+                2002,
+                null,
+                [],
+                MetadataStatus: "enriched",
+                AvailabilityStatus: AvailabilityStatus.AvailableOnPlex)
+        ]);
+
+        (await service.GetRadarrMoviesAsync(CancellationToken.None)).Should().BeEmpty();
+    }
+
     [Fact]
     public async Task GetRadarrMoviesAsync_WhenVodAvailabilityNotCheckedYet_SkipsMovie()
     {
@@ -279,6 +326,19 @@ public sealed class WatchlistExportServiceTests
                 watchedMovies));
         }
 
+    }
+
+    private sealed class StubServiceSelection(int providerId) : IStreamingServiceSelectionRepository
+    {
+        public Task<IReadOnlyList<int>?> GetAsync(CancellationToken cancellationToken)
+        {
+            return Task.FromResult<IReadOnlyList<int>?>([providerId]);
+        }
+
+        public Task SaveAsync(IReadOnlyList<int> providerIds, CancellationToken cancellationToken)
+        {
+            throw new NotSupportedException();
+        }
     }
 
     private sealed class StubSyncStatusReadRepository : ISyncStatusReadRepository
