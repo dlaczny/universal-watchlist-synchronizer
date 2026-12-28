@@ -241,6 +241,13 @@ public static class DependencyInjection
         // Radarr reads metadata from the internet before it answers.
         services.AddHttpClient<IMovieDownloadClient, RadarrDownloadClient>(httpClient =>
             httpClient.Timeout = TimeSpan.FromSeconds(60));
+        services.AddOptions<SonarrOptions>()
+            .Bind(configuration.GetSection(SonarrOptions.SectionName))
+            .Validate(options => string.IsNullOrWhiteSpace(options.BaseUrl)
+                || Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out _), "Sonarr:BaseUrl must be absolute.")
+            .ValidateOnStart();
+        services.AddHttpClient<ISeriesDownloadClient, SonarrDownloadClient>(httpClient =>
+            httpClient.Timeout = TimeSpan.FromSeconds(60));
         services.AddOptions<MdbListOptions>()
             .Bind(configuration.GetSection(MdbListOptions.SectionName))
             .Validate(

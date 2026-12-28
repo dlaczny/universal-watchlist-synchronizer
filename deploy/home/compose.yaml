@@ -39,6 +39,8 @@ services:
       MdbList__ApiKey: ${MDBLIST_API_KEY:-}
       Radarr__BaseUrl: ${RADARR_URL:-}
       Radarr__ApiKey: ${RADARR_API_KEY:-}
+      Sonarr__BaseUrl: ${SONARR_URL:-}
+      Sonarr__ApiKey: ${SONARR_API_KEY:-}
       Scrob__Enabled: "false"
       TV_SYNC_APPLY: "false"
     ports:

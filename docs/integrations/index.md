@@ -8,4 +8,5 @@
 - [Plex](plex.md) - Availability source and Plex image proxy origin.
 - [MongoDB](mongodb.md) - Normalized read model and sync history.
 - [Radarr](radarr.md) - Worker-managed movie automation target.
+- [Sonarr](sonarr.md) - Optional per-season requests from the app.
 
