@@ -146,7 +146,7 @@
     <string name="watched_choose_help">Tick the watched episodes, also in other seasons.</string>
     <string name="watched_save_selected">Save ticked (%1$d)</string>
     <string name="watched_season">Mark whole season</string>
-    <string name="watched_next">Mark %1$s as watched</string>
+    <string name="watched_next">Watched %1$s</string>
     <string name="watched_undo">Undo</string>
     <string name="watched_saving">Saving in Trakt…</string>
     <string name="watched_saved">Saved in Trakt. Episodes: %1$d.</string>
@@ -161,4 +161,5 @@
     <string name="series_download_too_far">You can download at most one season ahead of what you have watched.</string>
     <string name="series_offer">Download season %1$d?</string>
     <string name="series_offer_no">Not now</string>
+    <string name="series_no_link">No link to %1$s in your services.</string>
 </resources>
