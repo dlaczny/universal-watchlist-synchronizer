@@ -1,7 +1,7 @@
 ---
 type: Integration
 title: JustWatch
-description: Optional per-title links that open owned streaming apps from movie details.
+description: Links that open owned streaming apps, search in their catalogs, and IMDb and Rotten Tomatoes ratings.
 tags:
   - justwatch
   - vod
@@ -34,12 +34,19 @@ TMDB use the same provider IDs).
 - Links are cleared when TMDB no longer lists an owned service.
 - TV shows have no links yet.
 
+# Search And Ratings
+
+- `GET /api/search` asks JustWatch for movies on the chosen services.
+- IMDb and Rotten Tomatoes ratings come from JustWatch when
+  [MDBList](mdblist.md) has no key or no answer.
+
 # Configuration
 
 | Setting | Default |
 |---|---|
 | `JustWatch:Enabled` | `true` |
 | `JustWatch:GraphQlUrl` | `https://apis.justwatch.com/graphql` |
+| `JustWatch:Language` | `pl` |
 | `JustWatch:HttpTimeout` | `00:00:10` |
 | `JustWatch:CacheLifetime` | `12:00:00` |
 | `JustWatch:FailureBackoff` | `00:10:00` |

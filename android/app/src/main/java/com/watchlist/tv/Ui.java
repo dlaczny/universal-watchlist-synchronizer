@@ -188,6 +188,9 @@ final class Ui {
             case "Action": return R.string.genre_action;
             case "Adventure": return R.string.genre_adventure;
             case "Animation": return R.string.genre_animation;
+            case "Biography": return R.string.genre_biography;
+            case "Musical": return R.string.genre_musical;
+            case "Short": return R.string.genre_short;
             case "Comedy": return R.string.genre_comedy;
             case "Crime": return R.string.genre_crime;
             case "Documentary": return R.string.genre_documentary;

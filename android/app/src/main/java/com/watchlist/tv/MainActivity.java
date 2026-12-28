@@ -87,6 +87,7 @@ public final class MainActivity extends Activity {
     private int searchNumber;
     private final Runnable searchStreaming = () -> searchBackend(false);
     private int topInset;
+    private int keyboardInset;
 
     private FrameLayout content;
     private LinearLayout navigation;
@@ -286,7 +287,11 @@ public final class MainActivity extends Activity {
             root.setPadding(insets.getSystemWindowInsetLeft(), 0, insets.getSystemWindowInsetRight(), 0);
             // The stable inset leaves the keyboard out: the bar stays below it.
             navigation.setPadding(0, dp(6), 0, dp(6) + insets.getStableInsetBottom());
-            content.setPadding(0, section == HOME && !items.isEmpty() ? 0 : topInset, 0, 0);
+            // The keyboard covers the bar first and then the content.
+            keyboardInset = insets.getSystemWindowInsetBottom() > insets.getStableInsetBottom()
+                    ? Math.max(0, insets.getSystemWindowInsetBottom() - navigation.getHeight())
+                    : 0;
+            content.setPadding(0, section == HOME && !items.isEmpty() ? 0 : topInset, 0, keyboardInset);
             return insets;
         });
         return root;
@@ -366,7 +371,7 @@ public final class MainActivity extends Activity {
         imageLoader.forgetPending();
         content.removeAllViews();
         boolean overlapsStatusBar = target == HOME && !items.isEmpty();
-        content.setPadding(0, television || overlapsStatusBar ? 0 : topInset, 0, 0);
+        content.setPadding(0, television || overlapsStatusBar ? 0 : topInset, 0, keyboardInset);
         if (target != SEARCH) {
             hideKeyboard();
         }
@@ -723,11 +728,13 @@ public final class MainActivity extends Activity {
         GridView grid = createGrid(gridFrame);
         column.addView(gridFrame, new LinearLayout.LayoutParams(MATCH, 0, 1));
 
-        TextView everywhere = Ui.button(this, getString(R.string.search_everywhere), Ui.SURFACE_HIGH, Ui.TEXT);
-        everywhere.setOnClickListener(view -> {
-            hideKeyboard();
-            searchBackend(true);
-        });
+        // Below the results, or right below the message when there are none.
+        TextView everywhere = createSearchEverywhereButton();
+        TextView everywhereWhenEmpty = createSearchEverywhereButton();
+        FrameLayout.LayoutParams emptyParams =
+                new FrameLayout.LayoutParams(WRAP, dp(48), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        emptyParams.topMargin = dp(124);
+        gridFrame.addView(everywhereWhenEmpty, emptyParams);
         LinearLayout.LayoutParams everywhereParams = new LinearLayout.LayoutParams(television ? WRAP : MATCH, dp(48));
         everywhereParams.setMargins(edge, dp(8), edge, dp(television ? 24 : 10));
         column.addView(everywhere, everywhereParams);
@@ -749,7 +756,9 @@ public final class MainActivity extends Activity {
             boolean offer = query.trim().length() >= MINIMUM_SEARCH_LENGTH
                     && searchState != SearchState.EVERYWHERE
                     && searchState != SearchState.EVERYWHERE_RUNNING;
-            everywhere.setVisibility(offer ? View.VISIBLE : View.GONE);
+            everywhere.setVisibility(offer && !shown.isEmpty() ? View.VISIBLE : View.GONE);
+            everywhereWhenEmpty.setVisibility(
+                    offer && shown.isEmpty() && !searchState.running ? View.VISIBLE : View.GONE);
         };
         input.setText(query);
         input.setSelection(query.length());
@@ -785,6 +794,15 @@ public final class MainActivity extends Activity {
             input.post(() -> inputMethodManager().showSoftInput(input, 0));
         }
         return column;
+    }
+
+    private TextView createSearchEverywhereButton() {
+        TextView button = Ui.button(this, getString(R.string.search_everywhere), Ui.SURFACE_HIGH, Ui.TEXT);
+        button.setOnClickListener(view -> {
+            hideKeyboard();
+            searchBackend(true);
+        });
+        return button;
     }
 
     private void scheduleSearch() {
@@ -905,7 +923,8 @@ public final class MainActivity extends Activity {
             TextView button = Ui.singleLine(Ui.button(this, "", Ui.SURFACE_HIGH, Ui.TEXT));
             button.setPadding(dp(8), 0, dp(8), 0);
             Runnable style = () -> {
-                button.setText(service.selected ? "\u2713  " + service.name : service.name);
+                String name = Ui.serviceName(this, Catalog.serviceKey(service.name));
+                button.setText(service.selected ? "\u2713  " + name : name);
                 button.setSelected(service.selected);
                 Ui.styleButton(
                         button,

@@ -94,6 +94,9 @@
     <string name="genre_action">Akcja</string>
     <string name="genre_adventure">Przygodowy</string>
     <string name="genre_animation">Animacja</string>
+    <string name="genre_biography">Biograficzny</string>
+    <string name="genre_musical">Musical</string>
+    <string name="genre_short">Krótkometrażowy</string>
     <string name="genre_comedy">Komedia</string>
     <string name="genre_crime">Kryminał</string>
     <string name="genre_documentary">Dokument</string>

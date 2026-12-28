@@ -51,8 +51,8 @@ not trigger source integrations.
 # Radarr Compatibility Export
 
 `GET /api/export/radarr/movies` returns Radarr-style rows with `id`, `imdb_id`,
-`title`, `release_year`, `clean_title`, and `adult`. It filters out movies with
-owned-service availability, rows whose source ID is not numeric, and movies
+`title`, `release_year`, `clean_title`, and `adult`. It filters out movies on a
+[chosen streaming service](backend_api.md), movies already in Plex, rows whose source ID is not numeric, and movies
 whose availability was not checked yet, so a new title is not downloaded before
 the backend knows whether an owned service has it.
 

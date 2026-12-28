@@ -157,14 +157,19 @@ final class Catalog {
         List<WatchlistItem> merged = new ArrayList<>(local);
         Set<String> ids = new LinkedHashSet<>();
         for (WatchlistItem item : local) {
-            ids.add(item.id());
+            ids.add(identity(item));
         }
         for (WatchlistItem item : remote) {
-            if (ids.add(item.id())) {
+            if (ids.add(identity(item))) {
                 merged.add(item);
             }
         }
         return merged;
+    }
+
+    /** The same movie has another ID in each search. */
+    private static String identity(WatchlistItem item) {
+        return item.facts().tmdbId == null ? item.id() : item.mediaType() + item.facts().tmdbId;
     }
 
     /** One watchable watchlist title for the day; it changes daily and needs artwork. */

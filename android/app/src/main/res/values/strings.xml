@@ -89,6 +89,9 @@
     <string name="genre_action">Action</string>
     <string name="genre_adventure">Adventure</string>
     <string name="genre_animation">Animation</string>
+    <string name="genre_biography">Biography</string>
+    <string name="genre_musical">Musical</string>
+    <string name="genre_short">Short film</string>
     <string name="genre_comedy">Comedy</string>
     <string name="genre_crime">Crime</string>
     <string name="genre_documentary">Documentary</string>

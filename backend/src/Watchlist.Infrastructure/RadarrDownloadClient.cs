@@ -16,9 +16,12 @@ public sealed class RadarrDownloadClient(
     IOptions<RadarrOptions> options,
     ILogger<RadarrDownloadClient> logger) : IMovieDownloadClient
 {
+    private bool IsConfigured =>
+        !string.IsNullOrWhiteSpace(options.Value.BaseUrl) && !string.IsNullOrWhiteSpace(options.Value.ApiKey);
+
     public async Task<MovieDownloadResult> RequestAsync(int tmdbId, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(options.Value.BaseUrl) || string.IsNullOrWhiteSpace(options.Value.ApiKey))
+        if (!IsConfigured)
         {
             return MovieDownloadResult.NotConfigured;
         }
@@ -60,18 +63,50 @@ public sealed class RadarrDownloadClient(
         {
             throw;
         }
-        catch (Exception exception) when (exception is HttpRequestException
+        catch (Exception exception) when (IsExpected(exception))
+        {
+            LogFailure(exception);
+            return MovieDownloadResult.Unavailable;
+        }
+    }
+
+    public async Task RefreshListsAsync(CancellationToken cancellationToken)
+    {
+        if (!IsConfigured)
+        {
+            return;
+        }
+
+        try
+        {
+            await SendAsync(
+                HttpMethod.Post,
+                "command",
+                new JsonObject { ["name"] = "ImportListSync" },
+                cancellationToken);
+        }
+        catch (Exception exception) when (
+            IsExpected(exception) && !cancellationToken.IsCancellationRequested)
+        {
+            LogFailure(exception);
+        }
+    }
+
+    private static bool IsExpected(Exception exception)
+    {
+        return exception is HttpRequestException
             or OperationCanceledException
             or JsonException
             or InvalidOperationException
-            or NullReferenceException)
-        {
-            logger.LogWarning(
-                "Radarr request failed ({ErrorType}, {StatusCode}).",
-                exception.GetType().Name,
-                (exception as HttpRequestException)?.StatusCode);
-            return MovieDownloadResult.Unavailable;
-        }
+            or NullReferenceException;
+    }
+
+    private void LogFailure(Exception exception)
+    {
+        logger.LogWarning(
+            "Radarr request failed ({ErrorType}, {StatusCode}).",
+            exception.GetType().Name,
+            (exception as HttpRequestException)?.StatusCode);
     }
 
     private async Task<MovieDownloadResult> SearchAgainAsync(

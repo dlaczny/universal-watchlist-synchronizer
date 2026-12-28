@@ -138,14 +138,19 @@ app.MapGet("/api/settings/streaming-services", async (
 app.MapPut("/api/settings/streaming-services", async (
     StreamingServiceSelectionRequest request,
     StreamingServiceSelectionService selectionService,
+    IMovieDownloadClient downloadClient,
     CancellationToken cancellationToken) =>
 {
     IReadOnlyList<StreamingServiceChoiceDto>? choices =
         await selectionService.SaveAsync(request, cancellationToken);
+    if (choices is null)
+    {
+        return Results.BadRequest(new { error = "Invalid streaming services." });
+    }
 
-    return choices is null
-        ? Results.BadRequest(new { error = "Invalid streaming services." })
-        : Results.Ok(choices);
+    // Radarr reads the changed export only every 12 hours on its own.
+    await downloadClient.RefreshListsAsync(cancellationToken);
+    return Results.Ok(choices);
 });
 
 app.MapGet("/api/export/radarr/movies", async (
