@@ -7,7 +7,7 @@ namespace Watchlist.Infrastructure;
 
 public sealed class PlexLibraryClient(
     HttpClient httpClient,
-    IOptions<PlexOptions> options) : IPlexLibraryClient
+    IOptions<PlexOptions> options) : IPlexLibraryClient, ISeriesLibraryClient
 {
     public async Task<IReadOnlyList<PlexLibrarySectionDto>> GetSectionsAsync(CancellationToken cancellationToken)
     {
@@ -44,6 +44,45 @@ public sealed class PlexLibraryClient(
         }
 
         return movies;
+    }
+
+    public async Task<SeriesLibrary> GetSeriesAsync(CancellationToken cancellationToken)
+    {
+        Dictionary<LibraryEpisode, string> episodes = [];
+        foreach (PlexLibrarySectionDto section in await GetSectionsAsync(cancellationToken))
+        {
+            if (section.Type != "show")
+            {
+                continue;
+            }
+
+            string path = $"/library/sections/{Uri.EscapeDataString(section.Key)}/all";
+            XDocument shows = await GetXmlAsync($"{path}?type=2&includeGuids=1", cancellationToken);
+            Dictionary<string, int> tmdbIds = [];
+            foreach (XElement show in shows.Root?.Elements("Directory") ?? [])
+            {
+                string? guid = show.Elements("Guid")
+                    .Select(element => element.Attribute("id")?.Value)
+                    .FirstOrDefault(id => id?.StartsWith("tmdb://", StringComparison.OrdinalIgnoreCase) == true);
+                if (int.TryParse(guid?["tmdb://".Length..], out int tmdbId))
+                {
+                    tmdbIds[RequiredAttribute(show, "ratingKey")] = tmdbId;
+                }
+            }
+
+            XDocument videos = await GetXmlAsync($"{path}?type=4", cancellationToken);
+            foreach (XElement video in videos.Root?.Elements("Video") ?? [])
+            {
+                if (tmdbIds.TryGetValue(video.Attribute("grandparentRatingKey")?.Value ?? string.Empty, out int tmdbId)
+                    && OptionalIntAttribute(video, "parentIndex") is int season
+                    && OptionalIntAttribute(video, "index") is int episode)
+                {
+                    episodes[new LibraryEpisode(tmdbId, season, episode)] = RequiredAttribute(video, "ratingKey");
+                }
+            }
+        }
+
+        return new SeriesLibrary(await GetServerIdAsync(cancellationToken), episodes);
     }
 
     /// <summary>

@@ -677,6 +677,54 @@ public sealed class WatchlistQueryServiceTests
         }
     }
 
+    [Fact]
+    public async Task GetItemsAsync_WhenNextEpisodeIsInPlex_MarksSeriesAndLinksTheEpisode()
+    {
+        SeriesLibrary library = new(
+            "server-1",
+            new Dictionary<LibraryEpisode, string> { [new(12345, 1, 1)] = "77" });
+        WatchlistQueryService service = new(
+            new StubWatchlistReadRepository([]),
+            new StubPlexMovieInventoryRepository(),
+            new StubTvShowReadRepository(
+            [
+                CreateTvShow("tv-tmdb-12345", TvLifecycleState.Active),
+                CreateTvShow("tv-tmdb-2", TvLifecycleState.Active)
+            ]),
+            seriesLibrary: new StubSeriesLibrary(library));
+
+        IReadOnlyList<WatchlistItemDto> items = await service.GetItemsAsync(
+            new WatchlistQuery(
+                WatchlistCollection.Tv,
+                new HashSet<AvailabilityStatus>
+                {
+                    AvailabilityStatus.AvailableOnPlex,
+                    AvailabilityStatus.UnknownMatch
+                },
+                WatchlistSort.AddedDescending),
+            CancellationToken.None);
+        WatchlistItemDetailsDto? details = await service
+            .GetItemDetailsAsync("tv-tmdb-12345", CancellationToken.None);
+
+        items.ToDictionary(item => item.Id, item => item.AvailabilityStatus).Should().Equal(
+            new Dictionary<string, string>
+            {
+                ["tv-tmdb-12345"] = "available_on_plex",
+                ["tv-tmdb-2"] = "unknown_match"
+            });
+        details!.LibraryMembership.Should().Be("watchlist_and_plex");
+        details.PlexUrl.Should().Be("plex://libraries/server-1/unmatched/%2Flibrary%2Fmetadata%2F77");
+        details.PlezyUrl.Should().Be("plezy://play?server=server-1&id=77");
+    }
+
+    private sealed class StubSeriesLibrary(SeriesLibrary library) : ISeriesLibraryCache
+    {
+        public Task<SeriesLibrary> GetAsync(CancellationToken cancellationToken)
+        {
+            return Task.FromResult(library);
+        }
+    }
+
     private static TvShow CreateTvShow(string id, TvLifecycleState lifecycleState)
     {
         int tmdbId = int.Parse(id["tv-tmdb-".Length..], System.Globalization.CultureInfo.InvariantCulture);
