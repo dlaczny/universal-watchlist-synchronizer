@@ -19,15 +19,11 @@ public sealed class SeasonAutomationService(
     /// <summary>The next season starts when this many episodes or fewer are left.</summary>
     private const int EpisodesLeft = 2;
 
-    /// <summary>Protects the disk when many series are added at once. The others follow later.</summary>
-    public const int DailyLimit = 5;
-
+    /// <summary>Space that stays free after everything in the download queue is finished.</summary>
     public const long MinimumFreeBytes = 200_000_000_000;
 
-    /// <summary>
-    /// TMDB often has no entry at all for a season without offers. After this time, no entry means that.
-    /// </summary>
-    private static readonly TimeSpan AvailabilityWait = TimeSpan.FromDays(1);
+    /// <summary>Space kept for a season that was just requested and is not in the queue yet.</summary>
+    public const long SeasonBytes = 50_000_000_000;
 
     /// <summary>Lists what is due now. Changes nothing.</summary>
     public async Task<IReadOnlyList<PlannedSeason>> PlanAsync(CancellationToken cancellationToken)
@@ -70,13 +66,10 @@ public sealed class SeasonAutomationService(
                 continue;
             }
 
-            DateTimeOffset dayAgo = timeProvider.GetUtcNow().AddDays(-1);
-            if (state.Followed.SelectMany(series => series.Seasons).Count(requested =>
-                    requested.RequestedAt > dayAgo
-                    && requested.Result is SeriesDownloadResult.Added or SeriesDownloadResult.SearchStarted) >= DailyLimit
-                || (await downloadClient.GetFreeBytesAsync(cancellationToken) ?? 0) < MinimumFreeBytes)
+            if ((await downloadClient.GetFreeBytesAsync(cancellationToken) ?? 0)
+                < MinimumFreeBytes + (started.Count + 1) * SeasonBytes)
             {
-                // The rest waits for the next day or for free space.
+                // The rest waits for free space.
                 break;
             }
 
@@ -217,9 +210,9 @@ public sealed class SeasonAutomationService(
                 && (selection is null || selection.Contains(offer.ProviderId)))
                     ? SeasonDecision.OnStreaming
                     : SeasonDecision.Download,
-            TvProviderState.Unknown when show.Availability.State == TvProviderState.ConfirmedUnavailable
-                || show.Availability.State == TvProviderState.Unknown && now - followed.AddedAt >= AvailabilityWait
-                    => SeasonDecision.Download,
+            // TMDB often has no entry at all for a season without offers, so the series decides.
+            TvProviderState.Unknown when show.Availability.State
+                is TvProviderState.ConfirmedUnavailable or TvProviderState.Unknown => SeasonDecision.Download,
             _ => SeasonDecision.AvailabilityUnknown
         };
     }

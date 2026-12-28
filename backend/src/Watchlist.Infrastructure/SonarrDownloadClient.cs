@@ -202,6 +202,11 @@ public sealed class SonarrDownloadClient(
                     .AsArray()
                     .FirstOrDefault(folder => folder!["path"]?.GetValue<string>().TrimEnd('/') == rootFolder.TrimEnd('/'))
                     ?["freeSpace"]?.GetValue<long>();
+                // A season pack is one download with an entry for each episode.
+                free -= (long)(await SendAsync(HttpMethod.Get, "queue/details", null, cancellationToken))!
+                    .AsArray()
+                    .GroupBy(item => item!["downloadId"]?.GetValue<string>() ?? item["id"]?.ToJsonString())
+                    .Sum(download => download.First()!["sizeleft"]?.GetValue<double>() ?? 0);
                 return SeriesDownloadResult.Added;
             },
             cancellationToken);

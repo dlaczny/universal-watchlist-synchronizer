@@ -123,13 +123,14 @@ public sealed class SonarrDownloadClientTests
     }
 
     [Fact]
-    public async Task GetFreeBytesAsync_ReadsTheFolderForNewSeries()
+    public async Task GetFreeBytesAsync_SubtractsUnfinishedDownloads()
     {
         QueueHandler handler = new(
             """[{"qualityProfileId":7,"rootFolderPath":"/tv"}]""",
-            """[{"path":"/old","freeSpace":1},{"path":"/tv/","freeSpace":500}]""");
+            """[{"path":"/old","freeSpace":1},{"path":"/tv/","freeSpace":500}]""",
+            """[{"downloadId":"a","sizeleft":100},{"downloadId":"a","sizeleft":100},{"downloadId":"b","sizeleft":50}]""");
 
-        (await CreateClient(handler).GetFreeBytesAsync(CancellationToken.None)).Should().Be(500);
+        (await CreateClient(handler).GetFreeBytesAsync(CancellationToken.None)).Should().Be(350);
         (await CreateClient(new QueueHandler("[]")).GetFreeBytesAsync(CancellationToken.None)).Should().BeNull();
     }
 
