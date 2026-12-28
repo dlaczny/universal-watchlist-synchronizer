@@ -25,7 +25,7 @@ public interface ISeriesDownloadClient
     /// <summary>Reads how far a requested season is. Changes nothing.</summary>
     Task<DownloadStatus> GetSeasonStatusAsync(int tmdbId, int seasonNumber, CancellationToken cancellationToken);
 
-    /// <summary>Free space for new series, or null when it is not known.</summary>
+    /// <summary>Free space for new series after the current downloads, or null when it is not known.</summary>
     Task<long?> GetFreeBytesAsync(CancellationToken cancellationToken);
 }
 

@@ -55,9 +55,9 @@ watchlist, so series that are already there never start by themselves.
 - A season that a chosen streaming service has, even in part, is not requested, nor
   is one whose missing episodes are all in Plex.
 - Without data for a season, the availability of the series counts. Without that too,
-  it waits a day and then takes it as not streamable.
-- It waits while Plex or Sonarr cannot be read,
-  less than 200 GB is free, or five seasons were requested within a day.
+  the season is taken as not streamable.
+- Everything due is requested at once. It waits while Plex or Sonarr cannot be read, or
+  when less than 200 GB would stay free after the queue and the new seasons (50 GB each).
 
 `GET /api/requests/series/automation` shows the followed series and what is due, and
 changes nothing.

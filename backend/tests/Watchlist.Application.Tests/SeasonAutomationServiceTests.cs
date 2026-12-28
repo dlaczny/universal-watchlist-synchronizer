@@ -11,7 +11,7 @@ public sealed class SeasonAutomationServiceTests
 
     private readonly MemoryRepository repository = new();
     private readonly FakeClient client = new();
-    private readonly MutableTimeProvider time = new();
+    private readonly FixedTimeProvider time = new();
     private readonly Dictionary<LibraryEpisode, LibraryItem> library = new() { [new(999, 1, 1)] = new("x") };
     private List<TvShow> shows = [CreateShow(1, watched: 0)];
 
@@ -96,7 +96,7 @@ public sealed class SeasonAutomationServiceTests
     [InlineData(TvProviderState.Available, Owned, false)]
     [InlineData(TvProviderState.Available, 8, true)]
     [InlineData(TvProviderState.ConfirmedUnavailable, null, true)]
-    [InlineData(TvProviderState.Unknown, null, false)]
+    [InlineData(TvProviderState.Unknown, null, true)]
     [InlineData(TvProviderState.Stale, null, false)]
     public async Task RunAsync_DownloadsOnlyWhatCannotBeStreamed(TvProviderState state, int? provider, bool requested)
     {
@@ -110,13 +110,12 @@ public sealed class SeasonAutomationServiceTests
     }
 
     [Theory]
-    [InlineData(TvProviderState.ConfirmedUnavailable, 0, true)]
-    [InlineData(TvProviderState.Unknown, 23, false)]
-    [InlineData(TvProviderState.Unknown, 24, true)]
-    [InlineData(TvProviderState.Available, 48, false)]
+    [InlineData(TvProviderState.ConfirmedUnavailable, true)]
+    [InlineData(TvProviderState.Unknown, true)]
+    [InlineData(TvProviderState.Stale, false)]
+    [InlineData(TvProviderState.Available, false)]
     public async Task RunAsync_WhenTheSeasonHasNoAvailability_UsesTheSeries(
         TvProviderState seriesState,
-        int hours,
         bool requested)
     {
         await RunAsync();
@@ -124,8 +123,6 @@ public sealed class SeasonAutomationServiceTests
         {
             Availability = new TvProviderAvailability(seriesState, "PL", Now, null, [])
         });
-        await RunAsync();
-        time.Now = Now.AddHours(hours);
 
         await RunAsync();
 
@@ -153,7 +150,7 @@ public sealed class SeasonAutomationServiceTests
     {
         await RunAsync();
         shows.Add(CreateShow(2, 0));
-        client.FreeBytes = SeasonAutomationService.MinimumFreeBytes - 1;
+        client.FreeBytes = SeasonAutomationService.MinimumFreeBytes;
         await RunAsync();
         client.FreeBytes = null;
         await RunAsync();
@@ -182,16 +179,18 @@ public sealed class SeasonAutomationServiceTests
     }
 
     [Fact]
-    public async Task RunAsync_StopsAtTheDailyLimit()
+    public async Task RunAsync_RequestsEverythingAtOnceWhileThereIsSpace()
     {
         await RunAsync();
         shows.AddRange(Enumerable.Range(10, 8).Select(id => CreateShow(id, 0)));
+        client.FreeBytes = SeasonAutomationService.MinimumFreeBytes + 3 * SeasonAutomationService.SeasonBytes;
 
         await RunAsync();
-        await RunAsync();
+        client.Requested.Should().HaveCount(3);
 
-        client.Requested.Should().HaveCount(SeasonAutomationService.DailyLimit);
-        (await CreateService().PlanAsync(CancellationToken.None)).Should().HaveCount(3);
+        client.FreeBytes = long.MaxValue;
+        await RunAsync();
+        client.Requested.Should().HaveCount(8);
     }
 
     private Task RunAsync()
@@ -325,10 +324,8 @@ public sealed class SeasonAutomationServiceTests
         }
     }
 
-    private sealed class MutableTimeProvider : TimeProvider
+    private sealed class FixedTimeProvider : TimeProvider
     {
-        public DateTimeOffset Now { get; set; } = SeasonAutomationServiceTests.Now;
-
         public override DateTimeOffset GetUtcNow()
         {
             return Now;
