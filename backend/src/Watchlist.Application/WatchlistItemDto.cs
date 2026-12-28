@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Watchlist.Domain;
 
 namespace Watchlist.Application;
 
@@ -25,6 +26,29 @@ public sealed record WatchlistItemDto(
     DateTimeOffset AddedAt,
     DateTimeOffset UpdatedAt)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? TmdbId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Genres { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? RuntimeMinutes { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OriginalLanguage { get; init; }
+
+    /// <summary>Whether the owner of the Plex token has watched the movie. Null outside the library.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Watched { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MovieRatings? Ratings { get; init; }
+
+    /// <summary>Present only in streaming search results that are not on the watchlist.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<StreamingLinkDto>? StreamingLinks { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TvBrowseDto? Tv { get; init; }
 }

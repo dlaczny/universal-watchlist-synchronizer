@@ -153,7 +153,7 @@ public sealed class JustWatchStreamingLinkClient(
         return null;
     }
 
-    private static IReadOnlyList<StreamingLink> ToLinks(
+    internal static IReadOnlyList<StreamingLink> ToLinks(
         JsonElement offers,
         IReadOnlyList<int> ownedProviderIds)
     {

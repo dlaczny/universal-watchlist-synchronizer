@@ -25,6 +25,7 @@ if (builder.Environment.IsProduction()
 builder.Services.AddWatchlistInfrastructure(builder.Configuration);
 builder.Services.AddScoped<WatchlistQueryService>();
 builder.Services.AddScoped<WatchlistExportService>();
+builder.Services.AddScoped<StreamingSearchService>();
 builder.Services.AddExceptionHandler<MongoUnavailableExceptionHandler>();
 builder.Services.AddProblemDetails();
 builder.Services.AddOutputCache(options => options.SizeLimit = 150 * 1024 * 1024);
@@ -79,6 +80,44 @@ app.MapGet("/api/watchlist/{id}", async (
     WatchlistItemDetailsDto? item = await queryService.GetItemDetailsAsync(id, cancellationToken);
 
     return item is null ? Results.NotFound() : Results.Ok(ToBackendDetailImageUrls(item));
+});
+
+app.MapGet("/api/search", async (
+    string? query,
+    StreamingSearchService searchService,
+    CancellationToken cancellationToken) =>
+{
+    string text = query?.Trim() ?? string.Empty;
+    if (text.Length is < StreamingSearchService.MinimumQueryLength or > 100)
+    {
+        return Results.BadRequest(new { error = "Invalid query." });
+    }
+
+    IReadOnlyList<WatchlistItemDto>? items = await searchService.SearchAsync(text, cancellationToken);
+
+    return items is null
+        ? Results.Json(
+            new { error = "Streaming search is unavailable." },
+            statusCode: StatusCodes.Status503ServiceUnavailable)
+        : Results.Ok(items.Select(ToBackendImageUrls).ToList());
+});
+
+app.MapGet("/api/settings/streaming-services", async (
+    StreamingServiceSelectionService selectionService,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await selectionService.GetAsync(cancellationToken)));
+
+app.MapPut("/api/settings/streaming-services", async (
+    StreamingServiceSelectionRequest request,
+    StreamingServiceSelectionService selectionService,
+    CancellationToken cancellationToken) =>
+{
+    IReadOnlyList<StreamingServiceChoiceDto>? choices =
+        await selectionService.SaveAsync(request, cancellationToken);
+
+    return choices is null
+        ? Results.BadRequest(new { error = "Invalid streaming services." })
+        : Results.Ok(choices);
 });
 
 app.MapGet("/api/export/radarr/movies", async (

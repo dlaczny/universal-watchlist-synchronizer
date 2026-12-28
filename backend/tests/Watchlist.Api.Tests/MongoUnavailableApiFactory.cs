@@ -25,6 +25,8 @@ public sealed class MongoUnavailableApiFactory : WebApplicationFactory<Program>
             SeededApiFactory.RemoveDataProtectionKeyRingHostedService(services);
             SeededApiFactory.RemoveLegacyTvMigrationHostedService(services);
             SeededApiFactory.RemoveTvIndexHostedService(services);
+            services.RemoveAll<IStreamingServiceSelectionRepository>();
+            services.AddSingleton<IStreamingServiceSelectionRepository, InMemoryServiceSelectionRepository>();
             services.AddSingleton<IWatchlistReadRepository, ThrowingWatchlistReadRepository>();
             services.AddSingleton<IWatchlistExportRepository, ThrowingWatchlistExportRepository>();
         });

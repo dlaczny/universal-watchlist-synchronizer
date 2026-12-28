@@ -1,0 +1,309 @@
+using System.Globalization;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Watchlist.Application;
+using Watchlist.Domain;
+
+namespace Watchlist.Infrastructure;
+
+/// <summary>
+/// Searches streaming catalogs and reads ratings through JustWatch's unofficial GraphQL API.
+/// Every failure is reported as "unavailable" and never fails a sync.
+/// </summary>
+public sealed class JustWatchCatalogClient(
+    IHttpClientFactory httpClientFactory,
+    IOptions<JustWatchOptions> options,
+    TmdbEnrichmentSettings settings,
+    ILogger<JustWatchCatalogClient> logger) : IStreamingCatalogClient, IMovieRatingsSource
+{
+    private const string ImageBaseUrl = "https://images.justwatch.com";
+
+    private const string SearchQuery =
+        """
+        query SearchMovies($country: Country!, $language: Language!, $owned: TitleFilter, $any: TitleFilter) {
+          owned: popularTitles(country: $country, filter: $owned, first: 40) { edges { node { ...movie } } }
+          any: popularTitles(country: $country, filter: $any, first: 10) { edges { node { ...movie } } }
+        }
+        fragment movie on Movie {
+          content(country: $country, language: $language) {
+            title
+            originalTitle
+            originalReleaseYear
+            shortDescription
+            runtime
+            posterUrl(profile: S332, format: JPG)
+            backdrops(profile: S1440, format: JPG) { backdropUrl }
+            genres { shortName }
+            externalIds { tmdbId }
+            scoring { imdbScore tomatoMeter }
+          }
+          offers(country: $country, platform: WEB) {
+            monetizationType
+            package { packageId clearName }
+            standardWebURL
+            androidUrl: deeplinkURL(platform: ANDROID)
+            androidTvUrl: deeplinkURL(platform: ANDROID_TV)
+          }
+        }
+        """;
+
+    // JustWatch codes to the genre names that TMDB uses.
+    private static readonly Dictionary<string, string> GenreNames = new(StringComparer.Ordinal)
+    {
+        ["act"] = "Action",
+        ["ani"] = "Animation",
+        ["cmy"] = "Comedy",
+        ["crm"] = "Crime",
+        ["doc"] = "Documentary",
+        ["drm"] = "Drama",
+        ["fml"] = "Family",
+        ["fnt"] = "Fantasy",
+        ["hrr"] = "Horror",
+        ["hst"] = "History",
+        ["msc"] = "Music",
+        ["rma"] = "Romance",
+        ["scf"] = "Science Fiction",
+        ["trl"] = "Thriller",
+        ["war"] = "War",
+        ["wsn"] = "Western"
+    };
+
+    public string Name => "justwatch";
+
+    public bool IsEnabled => options.Value.Enabled;
+
+    public int BatchSize => 20;
+
+    public async Task<IReadOnlyList<StreamingCatalogMovie>?> SearchAsync(
+        string query,
+        string region,
+        IReadOnlyList<int> providerIds,
+        CancellationToken cancellationToken)
+    {
+        if (!IsEnabled)
+        {
+            return null;
+        }
+
+        string[] packages = providerIds
+            .Select(StreamingServices.Find)
+            .Where(service => service is not null)
+            .Select(service => service!.JustWatchCode)
+            .ToArray();
+        string[] movieType = ["MOVIE"];
+        using JsonDocument? document = await PostAsync(
+            SearchQuery,
+            new
+            {
+                country = region,
+                language = options.Value.Language,
+                // With no chosen service, nothing gets links and only known movies remain.
+                owned = packages.Length == 0
+                    ? (object)new { searchQuery = query, objectTypes = movieType }
+                    : new { searchQuery = query, objectTypes = movieType, packages },
+                any = new { searchQuery = query, objectTypes = movieType }
+            },
+            cancellationToken);
+        if (document is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            JsonElement data = document.RootElement.GetProperty("data");
+            return Nodes(data, "owned")
+                .Concat(Nodes(data, "any"))
+                .Select(node => ToMovie(node, providerIds))
+                .Where(movie => movie is not null)
+                .Select(movie => movie!)
+                .ToArray();
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException)
+        {
+            return Unavailable<IReadOnlyList<StreamingCatalogMovie>>(exception);
+        }
+    }
+
+    public async Task<IReadOnlyDictionary<int, MovieRatings>?> GetAsync(
+        IReadOnlyList<MovieRatingsRequest> movies,
+        CancellationToken cancellationToken)
+    {
+        StringBuilder query = new("query MovieRatings($country: Country!");
+        Dictionary<string, object> variables = new() { ["country"] = settings.ProviderRegion };
+        for (int index = 0; index < movies.Count; index++)
+        {
+            MovieRatingsRequest movie = movies[index];
+            query.Append(CultureInfo.InvariantCulture, $", $f{index}: TitleFilter");
+            Dictionary<string, object> filter = new()
+            {
+                ["searchQuery"] = movie.Title,
+                ["objectTypes"] = new[] { "MOVIE" }
+            };
+            if (movie.Year is int year)
+            {
+                filter["releaseYear"] = new { min = year - 1, max = year + 1 };
+            }
+
+            variables[string.Create(CultureInfo.InvariantCulture, $"f{index}")] = filter;
+        }
+
+        query.Append(") {");
+        for (int index = 0; index < movies.Count; index++)
+        {
+            query.Append(CultureInfo.InvariantCulture, $" m{index}: popularTitles(country: $country, filter: $f{index}, first: 8)")
+                .Append(" { edges { node { ... on Movie { content(country: $country, language: \"en\")")
+                .Append(" { externalIds { tmdbId } scoring { imdbScore tomatoMeter } } } } } }");
+        }
+
+        query.Append(" }");
+        using JsonDocument? document = await PostAsync(query.ToString(), variables, cancellationToken);
+        if (document is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            JsonElement data = document.RootElement.GetProperty("data");
+            Dictionary<int, MovieRatings> ratings = [];
+            for (int index = 0; index < movies.Count; index++)
+            {
+                foreach (JsonElement node in Nodes(data, string.Create(CultureInfo.InvariantCulture, $"m{index}")))
+                {
+                    JsonElement content = node.GetProperty("content");
+                    if (GetTmdbId(content) == movies[index].TmdbId)
+                    {
+                        ratings[movies[index].TmdbId] = ToRatings(content);
+                        break;
+                    }
+                }
+            }
+
+            return ratings;
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException)
+        {
+            return Unavailable<IReadOnlyDictionary<int, MovieRatings>>(exception);
+        }
+    }
+
+    private async Task<JsonDocument?> PostAsync(
+        string query,
+        object variables,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using HttpResponseMessage response = await httpClientFactory
+                .CreateClient(JustWatchStreamingLinkClient.HttpClientName)
+                .PostAsJsonAsync(options.Value.GraphQlUrl, new { query, variables }, cancellationToken);
+            response.EnsureSuccessStatusCode();
+            await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is HttpRequestException
+            or OperationCanceledException
+            or JsonException)
+        {
+            return Unavailable<JsonDocument>(exception);
+        }
+    }
+
+    private T? Unavailable<T>(Exception exception)
+        where T : class
+    {
+        logger.LogWarning("JustWatch catalog is unavailable ({ErrorType}).", exception.GetType().Name);
+        return null;
+    }
+
+    private static IEnumerable<JsonElement> Nodes(JsonElement data, string alias)
+    {
+        return data.GetProperty(alias)
+            .GetProperty("edges")
+            .EnumerateArray()
+            .Select(edge => edge.GetProperty("node"))
+            .Where(node => node.TryGetProperty("content", out _));
+    }
+
+    private static StreamingCatalogMovie? ToMovie(JsonElement node, IReadOnlyList<int> providerIds)
+    {
+        JsonElement content = node.GetProperty("content");
+        string? title = GetString(content, "title");
+        if (GetTmdbId(content) is not int tmdbId || string.IsNullOrWhiteSpace(title))
+        {
+            return null;
+        }
+
+        return new StreamingCatalogMovie(
+            tmdbId,
+            title,
+            GetString(content, "originalTitle"),
+            (int?)GetNumber(content, "originalReleaseYear"),
+            GetString(content, "shortDescription"),
+            ToImageUrl(GetString(content, "posterUrl")),
+            content.GetProperty("backdrops").EnumerateArray()
+                .Select(backdrop => ToImageUrl(GetString(backdrop, "backdropUrl")))
+                .FirstOrDefault(),
+            (int?)GetNumber(content, "runtime"),
+            content.GetProperty("genres").EnumerateArray()
+                .Select(genre => GetString(genre, "shortName"))
+                .Where(code => code is not null && GenreNames.ContainsKey(code))
+                .Select(code => GenreNames[code!])
+                .ToArray(),
+            ToRatings(content),
+            JustWatchStreamingLinkClient.ToLinks(node.GetProperty("offers"), providerIds)
+                .Select(link => link with
+                {
+                    ProviderName = StreamingServices.Find(link.ProviderId)?.Name ?? link.ProviderName
+                })
+                .ToArray());
+    }
+
+    private static MovieRatings ToRatings(JsonElement content)
+    {
+        return content.TryGetProperty("scoring", out JsonElement scoring)
+            && scoring.ValueKind == JsonValueKind.Object
+                ? new MovieRatings(
+                    GetNumber(scoring, "imdbScore"),
+                    (int?)GetNumber(scoring, "tomatoMeter"),
+                    null,
+                    null)
+                : MovieRatings.None;
+    }
+
+    private static int? GetTmdbId(JsonElement content)
+    {
+        return content.TryGetProperty("externalIds", out JsonElement ids)
+            && ids.ValueKind == JsonValueKind.Object
+            && int.TryParse(GetString(ids, "tmdbId"), CultureInfo.InvariantCulture, out int tmdbId)
+                ? tmdbId
+                : null;
+    }
+
+    private static string? ToImageUrl(string? path)
+    {
+        return path is not null && path.StartsWith('/') ? ImageBaseUrl + path : null;
+    }
+
+    private static string? GetString(JsonElement element, string name)
+    {
+        return element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+    }
+
+    private static double? GetNumber(JsonElement element, string name)
+    {
+        return element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number
+            ? value.GetDouble()
+            : null;
+    }
+}

@@ -127,6 +127,9 @@ public sealed class MongoWatchlistItemDocument
             ReleasedOnVod = ReleasedOnVod,
             VodRegions = VodRegions,
             OwnedServiceAvailability = OwnedServiceAvailability,
+            SubscriptionProviderIds = WatchProviders.TryGetValue("PL", out MongoRegionWatchProvidersDocument? region)
+                ? region.Flatrate.Select(provider => provider.ProviderId).ToArray()
+                : [],
             StreamingLinks = StreamingLinks.Select(link => link.ToDomain()).ToArray()
         };
     }

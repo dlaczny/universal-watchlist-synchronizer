@@ -36,6 +36,7 @@ services:
       Tmdb__AccessToken: ${TMDB_ACCESS_TOKEN:?TMDB_ACCESS_TOKEN is required}
       Plex__BaseUrl: ${PLEX_URL:?PLEX_URL is required}
       Plex__Token: ${PLEX_TOKEN:?PLEX_TOKEN is required}
+      MdbList__ApiKey: ${MDBLIST_API_KEY:-}
       Scrob__Enabled: "false"
       TV_SYNC_APPLY: "false"
     ports:

@@ -14,4 +14,11 @@ public sealed record PlexMovieDto(
     string? Summary = null,
     string? PosterPath = null,
     string? BackdropPath = null,
-    string? ServerId = null);
+    string? ServerId = null)
+{
+    public IReadOnlyList<string> Genres { get; init; } = [];
+
+    public int? RuntimeMinutes { get; init; }
+
+    public bool Watched { get; init; }
+}

@@ -25,5 +25,9 @@ public sealed class MongoDbOptions
 
     public string TraktConnectionsCollectionName { get; init; } = "trakt_connections";
 
+    public string MovieRatingsCollectionName { get; init; } = "movie_ratings";
+
+    public string SettingsCollectionName { get; init; } = "settings";
+
     public string TmdbProviderCatalogCollectionName { get; init; } = "tmdb_provider_catalog";
 }

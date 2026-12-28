@@ -134,7 +134,7 @@ public sealed class TmdbMovieEnrichmentService(
         IReadOnlyList<string> vodRegions = GetVodRegions(metadata.Providers);
         IReadOnlyList<StreamingLink>? streamingLinks = await GetStreamingLinksAsync(
             details,
-            ownedServiceAvailability,
+            metadata.Providers,
             cancellationToken);
 
         return new TmdbMovieMetadataUpdate(
@@ -167,10 +167,11 @@ public sealed class TmdbMovieEnrichmentService(
 
     private async Task<IReadOnlyList<StreamingLink>?> GetStreamingLinksAsync(
         TmdbMovieDetailsDto details,
-        IReadOnlyList<string> ownedServiceAvailability,
+        TmdbMovieProviderDataDto providers,
         CancellationToken cancellationToken)
     {
-        if (ownedServiceAvailability.Count == 0)
+        if (!providers.Regions.TryGetValue(settings.ProviderRegion, out TmdbRegionWatchProvidersDto? region)
+            || !region.Flatrate.Any(provider => settings.LinkProviderIds.Contains(provider.ProviderId)))
         {
             return [];
         }
@@ -196,7 +197,7 @@ public sealed class TmdbMovieEnrichmentService(
                 details.TmdbId,
                 titles,
                 settings.ProviderRegion,
-                settings.OwnedProviderIds),
+                settings.LinkProviderIds),
             cancellationToken);
     }
 

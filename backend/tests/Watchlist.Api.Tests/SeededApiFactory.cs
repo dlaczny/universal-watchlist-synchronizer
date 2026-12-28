@@ -70,6 +70,13 @@ public sealed class SeededApiFactory(
             RemoveTraktHostedService(services);
             RemoveLegacyTvMigrationHostedService(services);
             RemoveTvIndexHostedService(services);
+            services.RemoveAll<IMovieRatingsRepository>();
+            services.RemoveAll<IStreamingServiceSelectionRepository>();
+            services.RemoveAll<IStreamingCatalogClient>();
+            services.RemoveAll<IMovieRatingsSource>();
+            services.AddSingleton<IMovieRatingsRepository, InMemoryMovieRatingsRepository>();
+            services.AddSingleton<IStreamingServiceSelectionRepository, InMemoryServiceSelectionRepository>();
+            services.AddSingleton<IStreamingCatalogClient, SeededStreamingCatalogClient>();
             services.AddSingleton<IWatchlistReadRepository, SeededWatchlistReadRepository>();
             services.AddSingleton<ITvShowReadRepository>(
                 _ => new SeededTvShowReadRepository(serveLegacyTvGeneration));

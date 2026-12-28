@@ -23,6 +23,9 @@ public sealed record WatchlistItem(
 
     public IReadOnlyList<string> OwnedServiceAvailability { get; init; } = [];
 
+    /// <summary>Provider IDs of every subscription service in Poland that has the title.</summary>
+    public IReadOnlyList<int> SubscriptionProviderIds { get; init; } = [];
+
     public IReadOnlyList<StreamingLink> StreamingLinks { get; init; } = [];
 
     public string? PlexRatingKey { get; init; }

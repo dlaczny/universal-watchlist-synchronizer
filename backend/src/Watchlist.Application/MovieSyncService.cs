@@ -4,7 +4,8 @@ public sealed class MovieSyncService(
     ILetterboxdMovieSyncService letterboxdSyncService,
     ITmdbMovieEnrichmentService tmdbMovieEnrichmentService,
     IPlexMovieSyncService plexMovieSyncService,
-    TimeProvider timeProvider) : IMovieSyncService
+    TimeProvider timeProvider,
+    IMovieRatingsRefreshService? ratingsRefreshService = null) : IMovieSyncService
 {
     public async Task<MovieSyncResultDto> SyncAsync(CancellationToken cancellationToken)
     {
@@ -16,6 +17,11 @@ public sealed class MovieSyncService(
             await tmdbMovieEnrichmentService.SyncMoviesAsync(cancellationToken);
         PlexMovieSyncResultDto plexMovies =
             await plexMovieSyncService.SyncMoviesAsync(cancellationToken);
+
+        if (ratingsRefreshService is not null)
+        {
+            await ratingsRefreshService.RefreshAsync(cancellationToken);
+        }
 
         DateTimeOffset finishedAt = timeProvider.GetUtcNow();
         string status = IsComplete(letterboxd, tmdbMovies, plexMovies)

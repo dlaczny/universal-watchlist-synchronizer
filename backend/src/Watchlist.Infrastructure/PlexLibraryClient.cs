@@ -155,7 +155,18 @@ public sealed class PlexLibraryClient(
             video.Attribute("summary")?.Value,
             video.Attribute("thumb")?.Value,
             video.Attribute("art")?.Value,
-            serverId);
+            serverId)
+        {
+            Genres = video.Elements("Genre")
+                .Select(genre => genre.Attribute("tag")?.Value)
+                .Where(genre => !string.IsNullOrWhiteSpace(genre))
+                .Select(genre => genre!)
+                .ToArray(),
+            RuntimeMinutes = OptionalIntAttribute(video, "duration") is int milliseconds and > 0
+                ? (int)Math.Round(milliseconds / 60000d)
+                : null,
+            Watched = OptionalIntAttribute(video, "viewCount") > 0
+        };
     }
 
     private static string RequiredAttribute(XElement element, string name)

@@ -8,6 +8,9 @@ public sealed class JustWatchOptions
 
     public string GraphQlUrl { get; init; } = "https://apis.justwatch.com/graphql";
 
+    /// <summary>Language of titles and descriptions in streaming search.</summary>
+    public string Language { get; init; } = "pl";
+
     public TimeSpan HttpTimeout { get; init; } = TimeSpan.FromSeconds(10);
 
     public TimeSpan CacheLifetime { get; init; } = TimeSpan.FromHours(12);

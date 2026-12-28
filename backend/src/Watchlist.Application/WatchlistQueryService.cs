@@ -9,7 +9,9 @@ namespace Watchlist.Application;
 public sealed class WatchlistQueryService(
     IWatchlistReadRepository repository,
     IPlexMovieInventoryRepository plexRepository,
-    ITvShowReadRepository tvRepository)
+    ITvShowReadRepository tvRepository,
+    IStreamingServiceSelectionRepository? serviceSelection = null,
+    IMovieRatingsRepository? ratingsRepository = null)
 {
     public WatchlistQueryService(IWatchlistReadRepository repository)
         : this(
@@ -41,6 +43,7 @@ public sealed class WatchlistQueryService(
         CancellationToken cancellationToken)
     {
         List<WatchlistItemDto> browseItems = [];
+        IReadOnlyList<int>? selection = await GetSelectionAsync(cancellationToken);
 
         if (query.Collection is WatchlistCollection.All or WatchlistCollection.Movie)
         {
@@ -48,7 +51,7 @@ public sealed class WatchlistQueryService(
             browseItems.AddRange(items
                 .Where(item => item.MediaType == MediaType.Movie)
                 .Where(item => query.Availability.Contains(item.AvailabilityStatus))
-                .Select(ToDto));
+                .Select(item => ToDto(ApplySelection(item, selection))));
         }
 
         if (query.Collection is WatchlistCollection.All or WatchlistCollection.Tv)
@@ -84,7 +87,7 @@ public sealed class WatchlistQueryService(
             _ => browseItems.OrderByDescending(item => item.AddedAt)
         };
 
-        return sortedItems.ToList();
+        return await AddRatingsAsync(sortedItems, cancellationToken);
     }
 
     /// <summary>
@@ -112,7 +115,7 @@ public sealed class WatchlistQueryService(
 
         if (item is not null)
         {
-            return ToDto(item);
+            return ToDto(ApplySelection(item, await GetSelectionAsync(cancellationToken)));
         }
 
         string? plexRatingKey = TryParsePlexMovieId(id);
@@ -155,7 +158,7 @@ public sealed class WatchlistQueryService(
                 && !string.IsNullOrEmpty(item.PlexRatingKey)
                 ? await plexRepository.GetMovieAsync(item.PlexRatingKey, cancellationToken)
                 : null;
-            return ToDetailsDto(item) with { PlexUrl = ToPlexUrl(libraryMovie) };
+            return ToDetailsDto(ApplySelection(item, await GetSelectionAsync(cancellationToken))) with { PlexUrl = ToPlexUrl(libraryMovie) };
         }
 
         string? plexRatingKey = TryParsePlexMovieId(id);
@@ -166,6 +169,57 @@ public sealed class WatchlistQueryService(
 
         PlexMovieDto? plexMovie = await plexRepository.GetMovieAsync(plexRatingKey, cancellationToken);
         return plexMovie is null ? null : ToPlexOnlyDetailsDto(plexMovie);
+    }
+
+    private async Task<IReadOnlyList<int>?> GetSelectionAsync(CancellationToken cancellationToken)
+    {
+        return serviceSelection is null ? null : await serviceSelection.GetAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Shows only the services that the user chose. Without a choice, the configured services stay.
+    /// </summary>
+    private static WatchlistItem ApplySelection(WatchlistItem item, IReadOnlyList<int>? selection)
+    {
+        return selection is null
+            ? item
+            : item with
+            {
+                OwnedServiceAvailability = StreamingServices.All
+                    .Where(service => selection.Contains(service.ProviderId)
+                        && item.SubscriptionProviderIds.Contains(service.ProviderId))
+                    .Select(service => service.Name)
+                    .ToArray(),
+                StreamingLinks = item.StreamingLinks
+                    .Where(link => selection.Contains(link.ProviderId))
+                    .ToArray()
+            };
+    }
+
+    private async Task<IReadOnlyList<WatchlistItemDto>> AddRatingsAsync(
+        IEnumerable<WatchlistItemDto> items,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyDictionary<int, StoredMovieRatings>? ratings = ratingsRepository is null
+            ? null
+            : await ratingsRepository.GetAllAsync(cancellationToken);
+        HashSet<int> watchedTmdbIds = (await plexRepository.GetMoviesAsync(cancellationToken))
+            .Where(movie => movie.Watched && movie.TmdbId is not null)
+            .Select(movie => movie.TmdbId!.Value)
+            .ToHashSet();
+
+        return items
+            .Select(item => item.TmdbId is not int tmdbId
+                ? item
+                : item with
+                {
+                    Ratings = ratings?.GetValueOrDefault(tmdbId)?.Ratings,
+                    Watched = item.Watched
+                        ?? (item.AvailabilityStatus == "available_on_plex"
+                            ? watchedTmdbIds.Contains(tmdbId)
+                            : null)
+                })
+            .ToList();
     }
 
     private static bool MatchesBrowseState(TvShow show, TvBrowseState state)
@@ -450,7 +504,22 @@ public sealed class WatchlistQueryService(
             item.VodRegions,
             item.OwnedServiceAvailability,
             item.AddedAt,
-            item.UpdatedAt);
+            item.UpdatedAt)
+        {
+            // Letterboxd movies use their TMDB ID as source ID.
+            TmdbId = item.Source == WatchlistSource.Letterboxd
+                && int.TryParse(item.SourceId, CultureInfo.InvariantCulture, out int tmdbId)
+                    ? tmdbId
+                    : null,
+            Genres = NullIfEmpty(item.Genres),
+            RuntimeMinutes = item.RuntimeMinutes,
+            OriginalLanguage = item.OriginalLanguage
+        };
+    }
+
+    private static IReadOnlyList<string>? NullIfEmpty(IReadOnlyList<string> values)
+    {
+        return values.Count == 0 ? null : values;
     }
 
     private static WatchlistItemDetailsDto ToDetailsDto(WatchlistItem item)
@@ -486,12 +555,7 @@ public sealed class WatchlistQueryService(
             action.Target)
         {
             StreamingLinks = item.StreamingLinks
-                .Select(link => new StreamingLinkDto(
-                    link.ProviderId,
-                    link.ProviderName,
-                    link.WebUrl,
-                    link.AndroidUrl,
-                    link.AndroidTvUrl))
+                .Select(StreamingLinkDto.FromDomain)
                 .ToArray()
         };
     }
@@ -520,7 +584,13 @@ public sealed class WatchlistQueryService(
             [],
             ["plex"],
             timestamp,
-            timestamp);
+            timestamp)
+        {
+            TmdbId = movie.TmdbId,
+            Genres = NullIfEmpty(movie.Genres),
+            RuntimeMinutes = movie.RuntimeMinutes,
+            Watched = movie.Watched
+        };
     }
 
     private static WatchlistItemDetailsDto ToPlexOnlyDetailsDto(PlexMovieDto movie)
@@ -548,8 +618,8 @@ public sealed class WatchlistQueryService(
             ["plex"],
             timestamp,
             timestamp,
-            [],
-            null,
+            movie.Genres,
+            movie.RuntimeMinutes,
             null,
             null,
             null,

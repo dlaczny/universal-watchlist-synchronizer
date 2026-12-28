@@ -138,7 +138,12 @@ public static class DependencyInjection
                 tmdbOptions.ProviderRegion,
                 tmdbOptions.OwnedProviderIds,
                 tmdbOptions.MetadataRefreshInterval,
-                tmdbOptions.ProviderCacheLifetime);
+                tmdbOptions.ProviderCacheLifetime)
+            {
+                LinkProviderIds = tmdbOptions.OwnedProviderIds
+                    .Union(StreamingServices.All.Select(service => service.ProviderId))
+                    .ToArray()
+            };
         });
         services.AddSingleton<IMongoClient>(serviceProvider =>
         {
@@ -226,6 +231,26 @@ public static class DependencyInjection
             httpClient.MaxResponseContentBufferSize = 4 * 1024 * 1024;
         });
         services.AddSingleton<IStreamingLinkClient, JustWatchStreamingLinkClient>();
+        services.AddOptions<MdbListOptions>()
+            .Bind(configuration.GetSection(MdbListOptions.SectionName))
+            .Validate(
+                options => Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out Uri? uri)
+                    && uri.Scheme == Uri.UriSchemeHttps,
+                "MdbList:BaseUrl must be an absolute HTTPS URL.")
+            .ValidateOnStart();
+        services.AddHttpClient(MdbListRatingsSource.HttpClientName, httpClient =>
+            httpClient.Timeout = TimeSpan.FromSeconds(30));
+        services.AddSingleton<JustWatchCatalogClient>();
+        services.AddSingleton<IStreamingCatalogClient>(serviceProvider =>
+            serviceProvider.GetRequiredService<JustWatchCatalogClient>());
+        // Order matters: MDBList knows every rating, JustWatch only two of them.
+        services.AddSingleton<IMovieRatingsSource, MdbListRatingsSource>();
+        services.AddSingleton<IMovieRatingsSource>(serviceProvider =>
+            serviceProvider.GetRequiredService<JustWatchCatalogClient>());
+        services.AddSingleton<IMovieRatingsRepository, MongoMovieRatingsRepository>();
+        services.AddSingleton<IStreamingServiceSelectionRepository, MongoStreamingServiceSelectionRepository>();
+        services.AddScoped<IMovieRatingsRefreshService, MovieRatingsRefreshService>();
+        services.AddScoped<StreamingServiceSelectionService>();
         services.AddScoped<ILetterboxdMovieSyncService, LetterboxdMovieSyncService>();
         services.AddScoped<ITmdbMovieEnrichmentService, TmdbMovieEnrichmentService>();
         services.AddHttpClient(TmdbTvMetadataClient.HttpClientName, (serviceProvider, httpClient) =>

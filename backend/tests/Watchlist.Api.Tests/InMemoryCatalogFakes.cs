@@ -1,0 +1,88 @@
+using Watchlist.Application;
+using Watchlist.Domain;
+
+namespace Watchlist.Api.Tests;
+
+internal sealed class InMemoryMovieRatingsRepository : IMovieRatingsRepository
+{
+    private readonly Dictionary<int, StoredMovieRatings> stored = new()
+    {
+        [646] = new(646, new MovieRatings(7.2, 95, 78, 3.6), "seed", DateTimeOffset.UnixEpoch)
+    };
+
+    public Task<IReadOnlyDictionary<int, StoredMovieRatings>> GetAllAsync(CancellationToken cancellationToken)
+    {
+        return Task.FromResult<IReadOnlyDictionary<int, StoredMovieRatings>>(stored);
+    }
+
+    public Task SaveAsync(IReadOnlyList<StoredMovieRatings> ratings, CancellationToken cancellationToken)
+    {
+        foreach (StoredMovieRatings entry in ratings)
+        {
+            stored[entry.TmdbId] = entry;
+        }
+
+        return Task.CompletedTask;
+    }
+}
+
+internal sealed class InMemoryServiceSelectionRepository : IStreamingServiceSelectionRepository
+{
+    private IReadOnlyList<int>? selected;
+
+    public Task<IReadOnlyList<int>?> GetAsync(CancellationToken cancellationToken)
+    {
+        return Task.FromResult(selected);
+    }
+
+    public Task SaveAsync(IReadOnlyList<int> providerIds, CancellationToken cancellationToken)
+    {
+        selected = providerIds;
+        return Task.CompletedTask;
+    }
+}
+
+internal sealed class SeededStreamingCatalogClient : IStreamingCatalogClient
+{
+    public Task<IReadOnlyList<StreamingCatalogMovie>?> SearchAsync(
+        string query,
+        string region,
+        IReadOnlyList<int> providerIds,
+        CancellationToken cancellationToken)
+    {
+        if (query == "awaria")
+        {
+            return Task.FromResult<IReadOnlyList<StreamingCatalogMovie>?>(null);
+        }
+
+        IReadOnlyList<StreamingLink> links = providerIds.Contains(119)
+            ? [new StreamingLink(119, "Amazon Prime Video", "https://app.primevideo.com/1", null, null)]
+            : [];
+        return Task.FromResult<IReadOnlyList<StreamingCatalogMovie>?>(
+        [
+            CreateMovie(603, "Matrix", "The Matrix", links),
+            CreateMovie(646, "Doktor No (Matrix)", "Dr. No", []),
+            CreateMovie(999, "Niezwiązany", "Unrelated", links)
+        ]);
+    }
+
+    private static StreamingCatalogMovie CreateMovie(
+        int tmdbId,
+        string title,
+        string originalTitle,
+        IReadOnlyList<StreamingLink> links)
+    {
+        return new StreamingCatalogMovie(
+            tmdbId,
+            title,
+            originalTitle,
+            1999,
+            "Opis",
+            "https://images.justwatch.com/poster/1/s332/matrix.jpg",
+            null,
+            136,
+            ["Action"],
+            new MovieRatings(8.7, 83, null, null),
+            links);
+    }
+}

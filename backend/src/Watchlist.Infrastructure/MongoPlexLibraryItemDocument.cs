@@ -29,6 +29,12 @@ public sealed class MongoPlexLibraryItemDocument
 
     public string? ServerId { get; init; }
 
+    public IReadOnlyList<string> Genres { get; init; } = [];
+
+    public int? RuntimeMinutes { get; init; }
+
+    public bool Watched { get; init; }
+
     public string? PlexGuid { get; init; }
 
     public string? ImdbId { get; init; }
@@ -55,7 +61,12 @@ public sealed class MongoPlexLibraryItemDocument
             Summary,
             PosterPath,
             BackdropPath,
-            ServerId);
+            ServerId)
+        {
+            Genres = Genres,
+            RuntimeMinutes = RuntimeMinutes,
+            Watched = Watched
+        };
     }
 
     public static MongoPlexLibraryItemDocument FromDto(PlexMovieDto movie, DateTimeOffset lastSeenAt)
@@ -73,6 +84,9 @@ public sealed class MongoPlexLibraryItemDocument
             LibrarySectionKey = movie.LibrarySectionKey,
             LibrarySectionTitle = movie.LibrarySectionTitle,
             ServerId = movie.ServerId,
+            Genres = movie.Genres,
+            RuntimeMinutes = movie.RuntimeMinutes,
+            Watched = movie.Watched,
             PlexGuid = movie.PlexGuid,
             ImdbId = movie.ImdbId,
             TmdbId = movie.TmdbId,

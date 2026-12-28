@@ -17,6 +17,9 @@ public sealed record TmdbEnrichmentSettings(
         init => _ownedProviderIds = Snapshot(value);
     }
 
+    /// <summary>Services for which app links are read, also when the user does not have them now.</summary>
+    public IReadOnlyList<int> LinkProviderIds { get; init; } = Snapshot(OwnedProviderIds);
+
     public TimeSpan MetadataRefreshInterval { get; init; } =
         EnsurePositive(MetadataRefreshInterval, nameof(MetadataRefreshInterval));
 
