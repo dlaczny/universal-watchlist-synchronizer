@@ -145,4 +145,21 @@
     <string name="series_download_not_configured">Pobieranie seriali nie jest jeszcze ustawione na domowym serwerze.</string>
     <string name="series_download_failed">Sonarr nie przyjął zlecenia. Spróbuj później.</string>
     <string name="trakt_notice">Seriale pochodzą z Twojego konta Trakt. Aplikacja korzysta z Trakta, ale Trakt jej nie popiera ani nie certyfikuje.</string>
+    <string name="watched_one">Oznacz jako obejrzany</string>
+    <string name="watched_up_to">Oznacz wszystkie do tego odcinka (%1$d)</string>
+    <string name="watched_choose">Zaznacz kilka odcinków</string>
+    <string name="watched_choose_help">Zaznacz obejrzane odcinki, także w innych sezonach.</string>
+    <string name="watched_save_selected">Zapisz zaznaczone (%1$d)</string>
+    <string name="watched_season">Oznacz cały sezon</string>
+    <string name="watched_next">Oznacz %1$s jako obejrzany</string>
+    <string name="watched_undo">Cofnij</string>
+    <string name="watched_saving">Zapisuję w Trakcie…</string>
+    <string name="watched_saved">Zapisano w Trakcie. Odcinki: %1$d.</string>
+    <string name="watched_undone">Cofnięto w Trakcie.</string>
+    <string name="watched_nothing">Nie ma czego zmieniać.</string>
+    <string name="watched_not_connected">Domowy serwer nie ma połączenia z Twoim kontem Trakt.</string>
+    <string name="watched_failed">Trakt tego nie zapisał. Spróbuj później.</string>
+    <string name="watched_question">Obejrzany %1$s?</string>
+    <string name="watched_yes">Tak, zapisz</string>
+    <string name="watched_no">Jeszcze nie</string>
 </resources>

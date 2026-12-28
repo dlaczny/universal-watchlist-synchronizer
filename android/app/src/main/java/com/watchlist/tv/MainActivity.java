@@ -65,6 +65,7 @@ public final class MainActivity extends Activity {
     // Survives rotation, so the screen does not start empty.
     private static List<WatchlistItem> items = List.of();
     private static long loadedAt;
+    private static boolean outdated;
 
     private final ExecutorService apiExecutor = Executors.newSingleThreadExecutor();
     // Separate, because a Plex refresh can keep the other thread busy.
@@ -106,6 +107,11 @@ public final class MainActivity extends Activity {
     private WatchlistItem heroItem;
     private final Runnable showHero = () -> renderHero(heroItem);
 
+    /** Loads the titles again when this screen comes back, after a change made on another one. */
+    static void reloadOnReturn() {
+        outdated = true;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -130,7 +136,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (items.isEmpty() || SystemClock.elapsedRealtime() - loadedAt > RELOAD_AFTER_MS) {
+        if (items.isEmpty() || outdated || SystemClock.elapsedRealtime() - loadedAt > RELOAD_AFTER_MS) {
             load();
         }
     }
@@ -193,6 +199,7 @@ public final class MainActivity extends Activity {
                 onMain(() -> {
                     loading = false;
                     loadedAt = SystemClock.elapsedRealtime();
+                    outdated = false;
                     show(loaded);
                     refreshAvailability();
                 });

@@ -1,8 +1,11 @@
 package com.watchlist.tv;
 
 import java.io.Serializable;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -63,6 +66,36 @@ public final class SeriesInfo implements Serializable {
             }
         }
         return current;
+    }
+
+    /** Today as an ISO date. */
+    static String today() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+    }
+
+    /** Aired episodes of the season that are not watched yet. */
+    static List<Episode> unwatched(Season season, String today) {
+        List<Episode> result = new ArrayList<>();
+        for (Episode episode : season.episodes) {
+            if (episode.canMark(today)) {
+                result.add(episode);
+            }
+        }
+        return result;
+    }
+
+    /** Unwatched episodes from the first season up to and including the given one. */
+    List<Episode> unwatchedUpTo(Episode last, String today) {
+        List<Episode> result = new ArrayList<>();
+        for (Season season : seasons) {
+            for (Episode episode : unwatched(season, today)) {
+                if (episode.season < last.season
+                        || episode.season == last.season && episode.number <= last.number) {
+                    result.add(episode);
+                }
+            }
+        }
+        return result;
     }
 
     /** Reads the "tv" object of a title, or returns null for a film. */
@@ -174,6 +207,11 @@ public final class SeriesInfo implements Serializable {
         /** Short name such as S3E4. */
         String code() {
             return "S" + season + "E" + number;
+        }
+
+        /** Whether the episode has aired and is not watched. Dates are ISO dates. */
+        boolean canMark(String today) {
+            return !watched && !airDate.isEmpty() && airDate.compareTo(today) <= 0;
         }
 
         String label() {
