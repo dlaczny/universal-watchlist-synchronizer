@@ -29,9 +29,10 @@ public sealed class SonarrDownloadClient(
                 }
 
                 bool exists = IsInSonarr(series);
+                JsonObject[] library = await GetLibraryAsync(cancellationToken);
                 (int profileId, string rootFolder) = exists
                     ? (series["qualityProfileId"]!.GetValue<int>(), series["rootFolderPath"]!.GetValue<string>())
-                    : await GetAddSettingsAsync(cancellationToken);
+                    : GetAddSettings(library);
                 JsonNode profile = (await SendAsync(
                     HttpMethod.Get,
                     $"qualityprofile/{profileId}",
@@ -45,7 +46,10 @@ public sealed class SonarrDownloadClient(
                     exists,
                     profile["name"]!.GetValue<string>(),
                     rootFolder,
-                    RegularSeasons(series).Select(season => ToPreview(season, exists)).ToArray());
+                    RegularSeasons(series).Select(season => ToPreview(season, exists)).ToArray())
+                {
+                    EstimatedEpisodeBytes = EstimateEpisodeBytes(library, profileId, series)
+                };
                 return SeriesDownloadResult.Added;
             },
             cancellationToken);
@@ -81,7 +85,7 @@ public sealed class SonarrDownloadClient(
         JsonObject requestedSeason,
         CancellationToken cancellationToken)
     {
-        (int profileId, string rootFolder) = await GetAddSettingsAsync(cancellationToken);
+        (int profileId, string rootFolder) = GetAddSettings(await GetLibraryAsync(cancellationToken));
         MonitorOnly(series, requestedSeason);
         series["qualityProfileId"] = profileId;
         series["rootFolderPath"] = rootFolder;
@@ -157,12 +161,117 @@ public sealed class SonarrDownloadClient(
             : found;
     }
 
-    private async Task<(int ProfileId, string RootFolder)> GetAddSettingsAsync(CancellationToken cancellationToken)
+    public async Task<DownloadStatus> GetSeasonStatusAsync(
+        int tmdbId,
+        int seasonNumber,
+        CancellationToken cancellationToken)
     {
-        JsonObject[] series = (await SendAsync(HttpMethod.Get, "series", null, cancellationToken))!
+        DownloadStatus status = new(DownloadStates.None);
+        SeriesDownloadResult result = await RunAsync(
+            async () =>
+            {
+                JsonObject? series = (await GetLibraryAsync(cancellationToken))
+                    .FirstOrDefault(candidate => candidate["tmdbId"]?.GetValue<int>() == tmdbId);
+                JsonObject? season = series is null
+                    ? null
+                    : RegularSeasons(series).FirstOrDefault(candidate => SeasonNumber(candidate) == seasonNumber);
+                if (series is not null && season is not null)
+                {
+                    status = await GetSeasonStatusAsync(series, season, cancellationToken);
+                }
+
+                return SeriesDownloadResult.Added;
+            },
+            cancellationToken);
+        return result switch
+        {
+            SeriesDownloadResult.Added => status,
+            SeriesDownloadResult.NotConfigured => new DownloadStatus(DownloadStates.NotConfigured),
+            _ => new DownloadStatus(DownloadStates.Unavailable)
+        };
+    }
+
+    private async Task<DownloadStatus> GetSeasonStatusAsync(
+        JsonObject series,
+        JsonObject season,
+        CancellationToken cancellationToken)
+    {
+        int id = series["id"]!.GetValue<int>();
+        int number = SeasonNumber(season);
+        // A season pack is one download with an entry for each episode.
+        DownloadStatus[] downloads = (await SendAsync(
+                HttpMethod.Get,
+                $"queue/details?seriesId={id}",
+                null,
+                cancellationToken))!
+            .AsArray()
+            .Where(item => item!["seasonNumber"]?.GetValue<int>() == number)
+            .GroupBy(item => item!["downloadId"]?.GetValue<string>() ?? item["id"]?.ToJsonString())
+            .Select(group => RadarrDownloadClient.ToStatus(group.First()!))
+            .ToArray();
+        if (downloads.Length > 0)
+        {
+            bool importing = downloads.All(download => download.Status == DownloadStates.Importing);
+            return new DownloadStatus(
+                importing ? DownloadStates.Importing : DownloadStates.Downloading,
+                importing ? null : (int)downloads.Average(download => download.Progress ?? 100),
+                downloads.Max(download => download.MinutesLeft),
+                downloads.Any(download => download.Stalled));
+        }
+
+        JsonNode? statistics = season["statistics"];
+        int files = statistics?["episodeFileCount"]?.GetValue<int>() ?? 0;
+        if (ToPreview(season, true).Complete
+            || files > 0 && files >= (statistics?["episodeCount"]?.GetValue<int>() ?? int.MaxValue))
+        {
+            return new DownloadStatus(DownloadStates.Downloaded);
+        }
+
+        if (!IsMonitored(series) || !IsMonitored(season))
+        {
+            return new DownloadStatus(DownloadStates.None);
+        }
+
+        bool searching = (await SendAsync(HttpMethod.Get, "command", null, cancellationToken))!
+            .AsArray()
+            .Any(command => command!["status"]?.GetValue<string>() is "queued" or "started"
+                && command["body"]?["seriesId"]?.GetValue<int>() == id
+                && (command["name"]?.GetValue<string>() is "SeriesSearch" or "MissingEpisodeSearch"
+                    || command["name"]?.GetValue<string>() == "SeasonSearch"
+                    && command["body"]!["seasonNumber"]?.GetValue<int>() == number));
+        return new DownloadStatus(searching ? DownloadStates.Searching : DownloadStates.Waiting);
+    }
+
+    private async Task<JsonObject[]> GetLibraryAsync(CancellationToken cancellationToken)
+    {
+        return (await SendAsync(HttpMethod.Get, "series", null, cancellationToken))!
             .AsArray()
             .Select(node => node!.AsObject())
             .ToArray();
+    }
+
+    /// <summary>Uses the size of a downloaded minute in the same quality profile.</summary>
+    private static long? EstimateEpisodeBytes(JsonObject[] library, int profileId, JsonObject series)
+    {
+        double bytes = 0;
+        double minutes = 0;
+        foreach (JsonObject item in library.Where(item => item["qualityProfileId"]?.GetValue<int>() == profileId))
+        {
+            double itemMinutes = (item["runtime"]?.GetValue<double>() ?? 0)
+                * (item["statistics"]?["episodeFileCount"]?.GetValue<double>() ?? 0);
+            if (itemMinutes > 0)
+            {
+                minutes += itemMinutes;
+                bytes += item["statistics"]!["sizeOnDisk"]?.GetValue<double>() ?? 0;
+            }
+        }
+
+        double runtime = series["runtime"]?.GetValue<double>() ?? 0;
+        return bytes > 0 && runtime > 0 ? (long)(bytes / minutes * runtime) : null;
+    }
+
+    private (int ProfileId, string RootFolder) GetAddSettings(JsonObject[] series)
+    {
         if (series.Length == 0)
         {
             throw new InvalidOperationException("Sonarr has no series to copy settings from.");

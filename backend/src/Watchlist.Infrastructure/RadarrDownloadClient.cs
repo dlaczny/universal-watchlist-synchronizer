@@ -130,7 +130,7 @@ public sealed class RadarrDownloadClient(
         }
     }
 
-    private static DownloadStatus ToStatus(JsonNode download)
+    internal static DownloadStatus ToStatus(JsonNode download)
     {
         double size = download["size"]?.GetValue<double>() ?? 0;
         double left = download["sizeleft"]?.GetValue<double>() ?? 0;

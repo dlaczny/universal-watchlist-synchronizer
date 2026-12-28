@@ -2,7 +2,10 @@
 
 ## 2026-12-28
 
-- Restored [Trakt](integrations/trakt_source.md) as an optional, read-only TV source.
+- Added series pages, saving watched episodes to
+  [Trakt](integrations/trakt_source.md), and season requests to
+  [Sonarr](integrations/sonarr.md) of at most one season ahead.
+- Restored [Trakt](integrations/trakt_source.md) as an optional TV source.
 - Added a read-only [Sonarr](integrations/sonarr.md) preview and single-season
   requests to the backend.
 - Resumed Android TV work at the user's explicit request.

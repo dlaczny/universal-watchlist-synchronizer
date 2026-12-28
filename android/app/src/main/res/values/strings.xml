@@ -157,4 +157,8 @@
     <string name="watched_question">Watched %1$s?</string>
     <string name="watched_yes">Yes, save</string>
     <string name="watched_no">Not yet</string>
+    <string name="series_download_size">(%1$d ep., about %2$d GB)</string>
+    <string name="series_download_too_far">You can download at most one season ahead of what you have watched.</string>
+    <string name="series_offer">Download season %1$d?</string>
+    <string name="series_offer_no">Not now</string>
 </resources>

@@ -21,6 +21,7 @@ separate TV worker keeps its own Sonarr client and gates.
 |---|---|
 | `GET /api/requests/series/{tmdbId}` | Read-only preview: title, whether it is in Sonarr, quality profile, folder, and each regular season with its files. |
 | `POST /api/requests/series` with `{ "tmdbId", "seasonNumber" }` | Monitors that season and searches for its missing episodes. |
+| `GET /api/requests/series/{tmdbId}/seasons/{seasonNumber}` | State of a requested season, with the same fields as for a movie. |
 
 The POST status is `added`, `search_started`, or `already_downloaded`. Errors
 are `404 not_found`, `503 not_configured`, and `502 unavailable`.
@@ -34,6 +35,11 @@ are `404 not_found`, `503 not_configured`, and `502 unavailable`.
   was unmonitored, only the requested season is turned on.
 - A new series gets the quality profile and folder that most series in Sonarr
   use. `Sonarr:QualityProfileId` overrides the profile.
+- A request may be at most one season ahead of the newest season with a watched
+  episode; a series that was not started allows its first season. The preview
+  names the limit as `maxSeason`, and a later season returns `too_far_ahead`.
+- `estimatedEpisodeBytes` comes from the downloaded episodes in the same quality
+  profile.
 - Nothing is ever removed from Sonarr.
 
 # Configuration

@@ -59,6 +59,13 @@ and movie requests.
 - Both tabs show a poster grid with one source at a time. Filters cover genre, decade,
   runtime, ratings, original language, and unwatched. A title without the value does
   not match.
+- The series lists hold only the watchlist and the started series with a next
+  episode, as in Trakt. Search still finds the others.
+- A series page opens the next episode, and lists seasons and episodes. One, several,
+  or all episodes up to one can be marked as watched, with undo. After five minutes
+  in a streaming app, the page asks whether the opened episode was watched.
+- With at most two episodes left in a season, the page asks once about downloading
+  the next one, unless the series can be streamed.
 - Mood shelves hold unwatched titles that can be played now. The backend decides the
   moods with trial rules in `MoodShelves`. The Movies tab has a chip for each shelf and
   series.

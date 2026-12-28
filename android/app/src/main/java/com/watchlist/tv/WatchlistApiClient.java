@@ -87,6 +87,11 @@ public final class WatchlistApiClient {
         return SeasonDownloads.parse(send("GET", "/api/requests/series/" + tmdbId, null).body);
     }
 
+    /** Reads how far a requested season is. */
+    DownloadStatus getSeasonStatus(int tmdbId, int seasonNumber) throws IOException, JSONException {
+        return parseDownloadStatus(get("/api/requests/series/" + tmdbId + "/seasons/" + seasonNumber));
+    }
+
     /** Asks the backend to download a season. Returns its status, also when the request was refused. */
     String requestSeason(int tmdbId, int seasonNumber) throws IOException, JSONException {
         JSONObject request = new JSONObject().put("tmdbId", tmdbId).put("seasonNumber", seasonNumber);

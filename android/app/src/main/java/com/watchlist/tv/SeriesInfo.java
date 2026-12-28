@@ -84,6 +84,32 @@ public final class SeriesInfo implements Serializable {
         return result;
     }
 
+    /**
+     * Season worth downloading now, or zero: the one to start next, or the one after a season with
+     * at most two episodes left.
+     */
+    int seasonToOffer(String today) {
+        if (next == null || watchedEpisodes == 0) {
+            return 0;
+        }
+        boolean found = false;
+        for (Season season : seasons) {
+            if (found) {
+                return season.airedEpisodes > 0 ? season.number : 0;
+            }
+            if (season.number == next.season) {
+                if (season.watchedEpisodes == 0) {
+                    return season.number;
+                }
+                if (unwatched(season, today).size() > 2) {
+                    return 0;
+                }
+                found = true;
+            }
+        }
+        return 0;
+    }
+
     /** Unwatched episodes from the first season up to and including the given one. */
     List<Episode> unwatchedUpTo(Episode last, String today) {
         List<Episode> result = new ArrayList<>();

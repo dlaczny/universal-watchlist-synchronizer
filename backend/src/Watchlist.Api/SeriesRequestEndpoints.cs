@@ -8,7 +8,7 @@ public static class SeriesRequestEndpoints
     {
         endpoints.MapGet("/api/requests/series/{tmdbId:int}", async (
             int tmdbId,
-            ISeriesDownloadClient downloadClient,
+            SeriesRequestService requests,
             CancellationToken cancellationToken) =>
         {
             if (tmdbId <= 0)
@@ -16,23 +16,29 @@ public static class SeriesRequestEndpoints
                 return Results.BadRequest(new { error = "Invalid series." });
             }
 
-            SeriesDownloadPreviewResult result = await downloadClient.PreviewAsync(tmdbId, cancellationToken);
+            SeriesDownloadPreviewResult result = await requests.PreviewAsync(tmdbId, cancellationToken);
             return result.Preview is null
                 ? ToResponse(result.Error ?? SeriesDownloadResult.Unavailable)
                 : Results.Ok(result.Preview);
         });
 
+        endpoints.MapGet("/api/requests/series/{tmdbId:int}/seasons/{seasonNumber:int}", async (
+            int tmdbId,
+            int seasonNumber,
+            ISeriesDownloadClient downloadClient,
+            CancellationToken cancellationToken) =>
+            tmdbId > 0 && seasonNumber > 0
+                ? Results.Ok(await downloadClient.GetSeasonStatusAsync(tmdbId, seasonNumber, cancellationToken))
+                : Results.BadRequest(new { error = "Invalid season." }));
+
         endpoints.MapPost("/api/requests/series", async (
             SeriesDownloadRequest request,
-            ISeriesDownloadClient downloadClient,
+            SeriesRequestService requests,
             CancellationToken cancellationToken) =>
         {
             return request.TmdbId <= 0 || request.SeasonNumber <= 0
                 ? Results.BadRequest(new { error = "Invalid season." })
-                : ToResponse(await downloadClient.RequestSeasonAsync(
-                    request.TmdbId,
-                    request.SeasonNumber,
-                    cancellationToken));
+                : ToResponse(await requests.RequestSeasonAsync(request, cancellationToken));
         });
 
         return endpoints;
@@ -46,6 +52,7 @@ public static class SeriesRequestEndpoints
             SeriesDownloadResult.SearchStarted => Results.Ok(new { status = "search_started" }),
             SeriesDownloadResult.AlreadyDownloaded => Results.Ok(new { status = "already_downloaded" }),
             SeriesDownloadResult.NotFound => Results.NotFound(new { status = "not_found" }),
+            SeriesDownloadResult.TooFarAhead => Results.Conflict(new { status = "too_far_ahead" }),
             SeriesDownloadResult.NotConfigured => Results.Json(
                 new { status = "not_configured" },
                 statusCode: StatusCodes.Status503ServiceUnavailable),

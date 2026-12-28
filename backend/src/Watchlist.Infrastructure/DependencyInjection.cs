@@ -259,6 +259,7 @@ public static class DependencyInjection
             .Validate(options => string.IsNullOrWhiteSpace(options.BaseUrl)
                 || Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out _), "Sonarr:BaseUrl must be absolute.")
             .ValidateOnStart();
+        services.AddTransient<SeriesRequestService>();
         services.AddHttpClient<ISeriesDownloadClient, SonarrDownloadClient>(httpClient =>
             httpClient.Timeout = TimeSpan.FromSeconds(60));
         services.AddOptions<MdbListOptions>()

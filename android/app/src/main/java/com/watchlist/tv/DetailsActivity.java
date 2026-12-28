@@ -2,6 +2,7 @@ package com.watchlist.tv;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
@@ -259,6 +260,7 @@ public final class DetailsActivity extends Activity {
                     render(details);
                     showMessage(details.isPlexOnly() ? getString(R.string.message_plex_only_detail) : "");
                     renderActions(details);
+                    offerNextSeason(details);
                 });
             } catch (Exception exception) {
                 onMain(() -> {
@@ -411,10 +413,72 @@ public final class DetailsActivity extends Activity {
                 if (loaded != null) {
                     showChanged(loaded);
                 }
+                if (loaded != null && result.isSaved() && !takeBack) {
+                    offerNextSeason(loaded);
+                }
                 showMessage(result.isSaved() && takeBack
                         ? getString(R.string.watched_undone)
                         : getString(result.message(), result.episodes.size()));
             });
+        });
+    }
+
+    /** Asks once for each season, and never when the series can be streamed. */
+    private void offerNextSeason(WatchlistItemDetails details) {
+        SeriesInfo series = details.series();
+        int number = series == null || !details.streamingLinks().isEmpty()
+                ? 0
+                : series.seasonToOffer(SeriesInfo.today());
+        SharedPreferences asked = getSharedPreferences("offered_seasons", MODE_PRIVATE);
+        String key = item.id() + ":" + number;
+        if (number == 0 || asked.contains(key)) {
+            return;
+        }
+        apiExecutor.execute(() -> {
+            SeasonDownloads downloads;
+            try {
+                downloads = apiClient.getSeasonDownloads(series.tmdbId);
+            } catch (Exception exception) {
+                return;
+            }
+            if (!downloads.canOffer(number)) {
+                return;
+            }
+            int aired = 0;
+            for (SeriesInfo.Season season : series.seasons) {
+                aired = season.number == number ? season.airedEpisodes : aired;
+            }
+            int episodes = aired;
+            int gigabytes = downloads.missingGigabytes(number, episodes);
+            onMain(() -> {
+                if (!started) {
+                    return;
+                }
+                asked.edit().putBoolean(key, true).apply();
+                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle(getString(R.string.series_offer, number))
+                        .setMessage(gigabytes == 0
+                                ? details.title()
+                                : details.title() + " " + getString(R.string.series_download_size, episodes, gigabytes))
+                        .setPositiveButton(R.string.action_download, (dialog, which) -> requestSeason(series.tmdbId, number))
+                        .setNegativeButton(R.string.series_offer_no, null)
+                        .show();
+            });
+        });
+    }
+
+    private void requestSeason(int tmdbId, int number) {
+        showMessage(getString(R.string.series_download_requesting));
+        apiExecutor.execute(() -> {
+            String status;
+            try {
+                status = apiClient.requestSeason(tmdbId, number);
+            } catch (Exception exception) {
+                status = "unavailable";
+            }
+            boolean accepted = "added".equals(status) || "search_started".equals(status);
+            onMain(() -> showMessage(getString(
+                    accepted ? R.string.series_download_started : R.string.series_download_failed)));
         });
     }
 

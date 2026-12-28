@@ -13,8 +13,9 @@ version: 1.0.0
 # Role
 
 `Trakt:Enabled=true` makes one connected Trakt account the TV source instead of
-Scrob. It is off by default. The backend only reads Trakt. It never writes
-history, lists, or ratings.
+Scrob. It is off by default. Reads never change the account. The
+only writes are the watched episodes described below; lists and ratings stay
+untouched.
 
 `TraktTvSource` fills the same source contract as the Scrob collector, so TMDB
 enrichment, generations, exports, and clients do not change. Contract fields
@@ -33,6 +34,18 @@ service, implement `IScrobTvSourceCollector` and `ITvSourceFingerprintReader`.
 The last two are read until an empty page, because their page counts are not
 reliable. Shows without a TMDB ID and specials are skipped. If the account
 changes during a read, nothing is published and the previous generation stays.
+
+# What Is Written
+
+| Cause | Trakt request |
+|---|---|
+| `POST /api/watched/episodes` from the app | `POST /sync/history` for the aired episodes that are not watched yet. |
+| `POST /api/watched/episodes/undo` | `POST /sync/history/remove`, only for episodes that the backend saved within a day. |
+| An episode watched in Plex in the last three days | `POST /sync/history`, checked every ten minutes. |
+
+The app shows a change at once; the next sync confirms it.
+`Trakt__SavePlexHistory=false` (`TRAKT_SAVE_PLEX_HISTORY` in the home stack)
+turns the Plex part off.
 
 # Set Up
 

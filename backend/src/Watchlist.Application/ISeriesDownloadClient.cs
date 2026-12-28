@@ -7,7 +7,8 @@ public enum SeriesDownloadResult
     AlreadyDownloaded = 2,
     NotConfigured = 3,
     Unavailable = 4,
-    NotFound = 5
+    NotFound = 5,
+    TooFarAhead = 6
 }
 
 public interface ISeriesDownloadClient
@@ -20,6 +21,9 @@ public interface ISeriesDownloadClient
         int tmdbId,
         int seasonNumber,
         CancellationToken cancellationToken);
+
+    /// <summary>Reads how far a requested season is. Changes nothing.</summary>
+    Task<DownloadStatus> GetSeasonStatusAsync(int tmdbId, int seasonNumber, CancellationToken cancellationToken);
 }
 
 public sealed record SeriesDownloadRequest(int TmdbId, int SeasonNumber);
@@ -35,7 +39,14 @@ public sealed record SeriesDownloadPreview(
     bool InSonarr,
     string QualityProfile,
     string RootFolder,
-    IReadOnlyList<SeriesSeasonPreview> Seasons);
+    IReadOnlyList<SeriesSeasonPreview> Seasons)
+{
+    /// <summary>Newest season that may be requested now.</summary>
+    public int MaxSeason { get; init; }
+
+    /// <summary>Size of one episode, estimated from the episodes that are already downloaded.</summary>
+    public long? EstimatedEpisodeBytes { get; init; }
+}
 
 /// <summary>Episode counts are null until the series is in the download manager.</summary>
 public sealed record SeriesSeasonPreview(
