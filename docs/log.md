@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+- Added [automatic season requests](integrations/sonarr.md) for series that are added
+  to the Trakt watchlist.
 - Added series pages, saving watched episodes to
   [Trakt](integrations/trakt_source.md), and season requests to
   [Sonarr](integrations/sonarr.md) of at most one season ahead.

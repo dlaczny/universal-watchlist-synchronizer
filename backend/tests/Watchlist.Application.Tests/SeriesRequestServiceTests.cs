@@ -84,6 +84,11 @@ public sealed class SeriesRequestServiceTests
         {
             throw new NotSupportedException();
         }
+
+        public Task<long?> GetFreeBytesAsync(CancellationToken cancellationToken)
+        {
+            throw new NotSupportedException();
+        }
     }
 
     private sealed class StubShows(TvShow show) : ITvShowReadRepository

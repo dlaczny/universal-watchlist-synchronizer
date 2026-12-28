@@ -191,6 +191,23 @@ public sealed class SonarrDownloadClient(
         };
     }
 
+    public async Task<long?> GetFreeBytesAsync(CancellationToken cancellationToken)
+    {
+        long? free = null;
+        await RunAsync(
+            async () =>
+            {
+                (_, string rootFolder) = GetAddSettings(await GetLibraryAsync(cancellationToken));
+                free = (await SendAsync(HttpMethod.Get, "rootfolder", null, cancellationToken))!
+                    .AsArray()
+                    .FirstOrDefault(folder => folder!["path"]?.GetValue<string>().TrimEnd('/') == rootFolder.TrimEnd('/'))
+                    ?["freeSpace"]?.GetValue<long>();
+                return SeriesDownloadResult.Added;
+            },
+            cancellationToken);
+        return free;
+    }
+
     private async Task<DownloadStatus> GetSeasonStatusAsync(
         JsonObject series,
         JsonObject season,

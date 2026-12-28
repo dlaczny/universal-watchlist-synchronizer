@@ -260,6 +260,13 @@ public static class DependencyInjection
                 || Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out _), "Sonarr:BaseUrl must be absolute.")
             .ValidateOnStart();
         services.AddTransient<SeriesRequestService>();
+        services.AddSingleton<ISeasonAutomationRepository, MongoSeasonAutomationRepository>();
+        services.AddTransient<SeasonAutomationService>();
+        if (configuration.GetValue<bool>($"{SonarrOptions.SectionName}:{nameof(SonarrOptions.AutomaticSeasons)}"))
+        {
+            services.AddHostedService<SeasonAutomationHostedService>();
+        }
+
         services.AddHttpClient<ISeriesDownloadClient, SonarrDownloadClient>(httpClient =>
             httpClient.Timeout = TimeSpan.FromSeconds(60));
         services.AddOptions<MdbListOptions>()

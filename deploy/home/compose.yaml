@@ -41,6 +41,8 @@ services:
       Radarr__ApiKey: ${RADARR_API_KEY:-}
       Sonarr__BaseUrl: ${SONARR_URL:-}
       Sonarr__ApiKey: ${SONARR_API_KEY:-}
+      # Seasons of series added to the Trakt watchlist download by themselves.
+      Sonarr__AutomaticSeasons: ${SONARR_AUTOMATIC_SEASONS:-true}
       # Set TRAKT_ENABLED=true and TRAKT_CLIENT_ID to turn TV shows on.
       Trakt__Enabled: ${TRAKT_ENABLED:-false}
       # Episodes watched in Plex are saved to the Trakt account.
