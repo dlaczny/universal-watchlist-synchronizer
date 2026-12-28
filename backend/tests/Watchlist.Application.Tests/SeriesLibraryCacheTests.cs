@@ -36,7 +36,7 @@ public sealed class SeriesLibraryCacheTests
             Calls++;
             return Fails
                 ? Task.FromException<SeriesLibrary>(new PlexUnavailableException("offline"))
-                : Task.FromResult(new SeriesLibrary("server", new Dictionary<LibraryEpisode, string>()));
+                : Task.FromResult(new SeriesLibrary("server", new Dictionary<LibraryEpisode, LibraryItem>()));
         }
     }
 

@@ -48,7 +48,7 @@ public sealed class PlexLibraryClient(
 
     public async Task<SeriesLibrary> GetSeriesAsync(CancellationToken cancellationToken)
     {
-        Dictionary<LibraryEpisode, string> episodes = [];
+        Dictionary<LibraryEpisode, LibraryItem> episodes = [];
         foreach (PlexLibrarySectionDto section in await GetSectionsAsync(cancellationToken))
         {
             if (section.Type != "show")
@@ -77,7 +77,12 @@ public sealed class PlexLibraryClient(
                     && OptionalIntAttribute(video, "parentIndex") is int season
                     && OptionalIntAttribute(video, "index") is int episode)
                 {
-                    episodes[new LibraryEpisode(tmdbId, season, episode)] = RequiredAttribute(video, "ratingKey");
+                    bool watched = OptionalIntAttribute(video, "viewCount") > 0;
+                    episodes[new LibraryEpisode(tmdbId, season, episode)] = new LibraryItem(
+                        RequiredAttribute(video, "ratingKey"),
+                        watched && OptionalIntAttribute(video, "lastViewedAt") is int seconds
+                            ? DateTimeOffset.FromUnixTimeSeconds(seconds)
+                            : null);
                 }
             }
         }

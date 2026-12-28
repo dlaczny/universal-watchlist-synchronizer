@@ -165,7 +165,7 @@ public sealed class PlexLibraryClientTests
                 """,
             ["/library/sections/2/all?type=4"] = """
                 <MediaContainer>
-                  <Video ratingKey="21" grandparentRatingKey="10" parentIndex="2" index="3" />
+                  <Video ratingKey="21" grandparentRatingKey="10" parentIndex="2" index="3" viewCount="1" lastViewedAt="1767225600" />
                   <Video ratingKey="22" grandparentRatingKey="11" parentIndex="1" index="1" />
                   <Video ratingKey="23" grandparentRatingKey="10" />
                 </MediaContainer>
@@ -176,7 +176,10 @@ public sealed class PlexLibraryClientTests
         SeriesLibrary library = await client.GetSeriesAsync(CancellationToken.None);
 
         library.ServerId.Should().Be("server-1");
-        library.Episodes.Should().Equal(new Dictionary<LibraryEpisode, string> { [new(100, 2, 3)] = "21" });
+        library.Episodes.Should().Equal(new Dictionary<LibraryEpisode, LibraryItem>
+        {
+            [new(100, 2, 3)] = new("21", DateTimeOffset.FromUnixTimeSeconds(1767225600))
+        });
     }
 
     private static PlexLibraryClient CreateClient(

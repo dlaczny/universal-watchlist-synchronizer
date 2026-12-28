@@ -14,7 +14,8 @@ public sealed class WatchlistQueryService(
     IMovieRatingsRepository? ratingsRepository = null,
     IMovieThemesRepository? themesRepository = null,
     ISeriesLinkClient? seriesLinkClient = null,
-    ISeriesLibraryCache? seriesLibrary = null)
+    ISeriesLibraryCache? seriesLibrary = null,
+    RecentlyWatchedEpisodes? recentlyWatched = null)
 {
     public WatchlistQueryService(IWatchlistReadRepository repository)
         : this(
@@ -65,7 +66,7 @@ public sealed class WatchlistQueryService(
                 || query.Availability.Contains(AvailabilityStatus.AvailableOnPlex))
             {
                 DateTimeOffset now = DateTimeOffset.UtcNow;
-                IEnumerable<TvShow> shows = (generation?.Shows ?? []).Select(show => TvNextEpisode.Complete(show, now));
+                IEnumerable<TvShow> shows = (generation?.Shows ?? []).Select(show => CompleteProgress(show, now));
                 SeriesLibrary library = generation is null
                     ? SeriesLibrary.Empty
                     : await GetSeriesLibraryAsync(cancellationToken);
@@ -114,7 +115,7 @@ public sealed class WatchlistQueryService(
             EnsureSchemaV3(generation);
             TvShow? tvShow = generation?.Shows.SingleOrDefault(
                 show => string.Equals(show.Id, id, StringComparison.Ordinal));
-            tvShow = tvShow is null ? null : TvNextEpisode.Complete(tvShow, DateTimeOffset.UtcNow);
+            tvShow = tvShow is null ? null : CompleteProgress(tvShow, DateTimeOffset.UtcNow);
             return tvShow is null ? null : ToTvDto(
                 tvShow,
                 await GetSelectionAsync(cancellationToken),
@@ -158,7 +159,7 @@ public sealed class WatchlistQueryService(
             EnsureSchemaV3(generation);
             TvShow? tvShow = generation?.Shows.SingleOrDefault(
                 show => string.Equals(show.Id, id, StringComparison.Ordinal));
-            tvShow = tvShow is null ? null : TvNextEpisode.Complete(tvShow, DateTimeOffset.UtcNow);
+            tvShow = tvShow is null ? null : CompleteProgress(tvShow, DateTimeOffset.UtcNow);
             return tvShow is null ? null : await GetTvDetailsAsync(tvShow, cancellationToken);
         }
 
@@ -303,6 +304,11 @@ public sealed class WatchlistQueryService(
             .ToArray();
     }
 
+    private TvShow CompleteProgress(TvShow show, DateTimeOffset now)
+    {
+        return TvNextEpisode.Complete(recentlyWatched?.Apply(show) ?? show, now);
+    }
+
     private async Task<SeriesLibrary> GetSeriesLibraryAsync(CancellationToken cancellationToken)
     {
         return seriesLibrary is null ? SeriesLibrary.Empty : await seriesLibrary.GetAsync(cancellationToken);
@@ -315,7 +321,7 @@ public sealed class WatchlistQueryService(
         return episode is null
             ? null
             : library.Episodes.GetValueOrDefault(
-                new LibraryEpisode(GetRequiredTmdbId(show), episode.SeasonNumber, episode.EpisodeNumber));
+                new LibraryEpisode(GetRequiredTmdbId(show), episode.SeasonNumber, episode.EpisodeNumber))?.Key;
     }
 
     private static bool MatchesBrowseState(TvShow show, TvBrowseState state)

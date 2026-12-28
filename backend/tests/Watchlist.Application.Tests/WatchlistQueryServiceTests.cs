@@ -682,7 +682,7 @@ public sealed class WatchlistQueryServiceTests
     {
         SeriesLibrary library = new(
             "server-1",
-            new Dictionary<LibraryEpisode, string> { [new(12345, 1, 1)] = "77" });
+            new Dictionary<LibraryEpisode, LibraryItem> { [new(12345, 1, 1)] = new("77") });
         WatchlistQueryService service = new(
             new StubWatchlistReadRepository([]),
             new StubPlexMovieInventoryRepository(),

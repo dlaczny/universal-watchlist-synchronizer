@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
@@ -14,7 +15,7 @@ namespace Watchlist.Infrastructure;
 public sealed class TraktTvClient(
     IHttpClientFactory httpClientFactory,
     IOptions<TraktOptions> options,
-    TimeProvider? timeProvider = null) : ITraktTvClient, ITraktProgressClient
+    TimeProvider? timeProvider = null) : ITraktTvClient, ITraktProgressClient, ITraktHistoryClient
 {
     public const string HttpClientName = "TraktTv";
 
@@ -297,6 +298,61 @@ public sealed class TraktTvClient(
             .ToArray();
     }
 
+    public Task AddEpisodesAsync(
+        string accessToken,
+        IReadOnlyDictionary<LibraryEpisode, DateTimeOffset> episodes,
+        CancellationToken cancellationToken)
+    {
+        return ChangeHistoryAsync(
+            "/sync/history",
+            accessToken,
+            episodes.Keys,
+            episode => new { number = episode.EpisodeNumber, watched_at = episodes[episode].UtcDateTime },
+            cancellationToken);
+    }
+
+    public Task RemoveEpisodesAsync(
+        string accessToken,
+        IReadOnlyCollection<LibraryEpisode> episodes,
+        CancellationToken cancellationToken)
+    {
+        return ChangeHistoryAsync(
+            "/sync/history/remove",
+            accessToken,
+            episodes,
+            episode => new { number = episode.EpisodeNumber },
+            cancellationToken);
+    }
+
+    private async Task ChangeHistoryAsync(
+        string path,
+        string accessToken,
+        IEnumerable<LibraryEpisode> episodes,
+        Func<LibraryEpisode, object> toItem,
+        CancellationToken cancellationToken)
+    {
+        object body = new
+        {
+            shows = episodes.GroupBy(episode => episode.SeriesTmdbId).Select(show => new
+            {
+                ids = new { tmdb = show.Key },
+                seasons = show.GroupBy(episode => episode.SeasonNumber).Select(season => new
+                {
+                    number = season.Key,
+                    episodes = season.Select(toItem)
+                })
+            })
+        };
+        using HttpClient httpClient = CreateHttpClient();
+        using HttpResponseMessage response = await SendAsync(
+            httpClient,
+            path,
+            accessToken,
+            cancellationToken,
+            body).ConfigureAwait(false);
+        EnsureSuccess(response);
+    }
+
     /// <summary>Trakt sends placeholder page counts here, so only an empty page ends the list.</summary>
     private async Task<IReadOnlyList<TResponse>> ReadUntilEmptyAsync<TResponse>(
         string accessToken,
@@ -422,13 +478,17 @@ public sealed class TraktTvClient(
         HttpClient httpClient,
         string requestPath,
         string accessToken,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        object? body = null)
     {
         string normalizedAccessToken = NormalizeCredential(accessToken);
         string clientId = NormalizeCredential(options.Value.ClientId);
         for (int retryCount = 0; ; retryCount++)
         {
-            using HttpRequestMessage request = new(HttpMethod.Get, requestPath);
+            using HttpRequestMessage request = new(body is null ? HttpMethod.Get : HttpMethod.Post, requestPath)
+            {
+                Content = body is null ? null : JsonContent.Create(body)
+            };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", normalizedAccessToken);
             request.Headers.TryAddWithoutValidation("trakt-api-version", "2");
             request.Headers.TryAddWithoutValidation("trakt-api-key", clientId);
