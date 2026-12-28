@@ -102,7 +102,8 @@ public sealed class MdbListRatingsSource(
             Get("imdb"),
             Round(Get("tomatoes")),
             Round(Get("metacritic")),
-            Get("letterboxd"));
+            // MDBList doubles Letterboxd's scale of 0 to 5.
+            Get("letterboxd") / 2);
 
         double? Get(string source) => bySource.TryGetValue(source, out double number) ? number : null;
     }

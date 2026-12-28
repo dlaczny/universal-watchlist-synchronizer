@@ -53,7 +53,7 @@ public sealed class MovieRatingsTests
             """
             [{"id":111,"title":"Scarface","ratings":[
                {"source":"imdb","value":8.3},{"source":"tomatoes","value":78},
-               {"source":"metacritic","value":65},{"source":"letterboxd","value":4.1},
+               {"source":"metacritic","value":65},{"source":"letterboxd","value":8.2},
                {"source":"trakt","value":null}]},
              {"ids":{"tmdb":238},"ratings":[{"source":"metacritic","value":100}]}]
             """);
