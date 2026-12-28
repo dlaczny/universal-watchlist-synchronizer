@@ -24,17 +24,37 @@ public class CatalogTest {
 
     @Test
     public void filter_selectsTitlesInSourceOrder() {
-        assertEquals("none,hbo,both", ids(Catalog.filter(items, Catalog.FILTER_ALL, false)));
-        assertEquals("hbo,both", ids(Catalog.filter(items, Catalog.FILTER_STREAMING, false)));
-        assertEquals("both", ids(Catalog.filter(items, Catalog.PRIME, false)));
-        assertEquals("plex,both", ids(Catalog.filter(items, Catalog.PLEX, false)));
-        assertEquals("plex", ids(Catalog.filter(items, Catalog.FILTER_PLEX_ONLY, false)));
-        assertEquals("none", ids(Catalog.filter(items, Catalog.FILTER_UNAVAILABLE, false)));
+        assertEquals("none,hbo,both", ids(Catalog.filter(items, Catalog.FILTER_ALL)));
+        assertEquals("hbo,both", ids(Catalog.filter(items, Catalog.FILTER_STREAMING)));
+        assertEquals("both", ids(Catalog.filter(items, Catalog.PRIME)));
+        assertEquals("plex,both", ids(Catalog.filter(items, Catalog.PLEX)));
+        assertEquals("plex", ids(Catalog.filter(items, Catalog.FILTER_PLEX_ONLY)));
+        assertEquals("none", ids(Catalog.filter(items, Catalog.FILTER_UNAVAILABLE)));
     }
 
     @Test
-    public void filter_whenAlphabetical_ignoresPolishMarks() {
-        assertEquals("both,hbo,none", ids(Catalog.filter(items, Catalog.FILTER_ALL, true)));
+    public void filters_leavesOutServicesWithoutTitles() {
+        assertEquals(
+                List.of(Catalog.FILTER_ALL, Catalog.FILTER_STREAMING, Catalog.HBO, Catalog.PRIME, Catalog.PLEX,
+                        Catalog.FILTER_UNAVAILABLE, Catalog.FILTER_PLEX_ONLY),
+                Catalog.filters(items));
+        assertEquals(
+                List.of(Catalog.SKYSHOWTIME, "netflix"),
+                Catalog.streamingServices(List.of(item("n", "N", 2000, "not_on_plex", "watchlist", "Netflix", "SkyShowtime"))));
+    }
+
+    @Test
+    public void titlesLosingEveryService_countsOnlyTitlesOutsidePlex() {
+        StreamingService hbo = new StreamingService(1899, "HBO Max", true);
+        StreamingService prime = new StreamingService(119, "Amazon Prime Video", false);
+        assertEquals(0, Catalog.titlesLosingEveryService(items, List.of(hbo, prime)));
+        hbo.selected = false;
+        assertEquals(1, Catalog.titlesLosingEveryService(items, List.of(hbo, prime)));
+    }
+
+    @Test
+    public void merge_keepsLocalOrderAndSkipsKnownTitles() {
+        assertEquals("hbo,both,none", ids(Catalog.merge(List.of(onHbo, onBoth), List.of(onBoth, nowhere))));
     }
 
     @Test

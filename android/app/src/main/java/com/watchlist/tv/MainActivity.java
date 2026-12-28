@@ -1,6 +1,8 @@
 package com.watchlist.tv;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -38,21 +40,24 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 
-/** Home, Browse, and Search. A bottom bar switches them on phones, a left rail on TV. */
+/** Home, Browse, Search, and the streaming service choice. A bottom bar switches them on phones, a left rail on TV. */
 public final class MainActivity extends Activity {
     private static final String STATE_SECTION = "section";
     private static final String STATE_FILTER = "filter";
-    private static final String STATE_ALPHABETICAL = "alphabetical";
+    private static final String STATE_FILTERS = "filters";
     private static final String STATE_QUERY = "query";
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final int HOME = 0;
     private static final int BROWSE = 1;
     private static final int SEARCH = 2;
+    private static final int SERVICES = 3;
     private static final int ROW_LIMIT = 20;
     private static final int TV_RAIL_DP = 92;
     private static final int TV_HERO_DP = 236;
     private static final long RELOAD_AFTER_MS = 10 * 60 * 1000;
+    private static final long SEARCH_DELAY_MS = 350;
+    private static final int MINIMUM_SEARCH_LENGTH = 2;
     private static final long DAY_MS = 24 * 60 * 60 * 1000;
 
     // Survives rotation, so the screen does not start empty.
@@ -60,8 +65,10 @@ public final class MainActivity extends Activity {
     private static long loadedAt;
 
     private final ExecutorService apiExecutor = Executors.newSingleThreadExecutor();
+    // Separate, because a Plex refresh can keep the other thread busy.
+    private final ExecutorService searchExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final LinearLayout[] navigationItems = new LinearLayout[3];
+    private final LinearLayout[] navigationItems = new LinearLayout[4];
 
     private WatchlistApiClient apiClient;
     private RemoteImageLoader imageLoader;
@@ -72,8 +79,13 @@ public final class MainActivity extends Activity {
     private boolean availabilityRefreshed;
     private int section = HOME;
     private String filter = Catalog.FILTER_ALL;
-    private boolean alphabetical;
+    private Filters filters = new Filters();
+    private Dialog dialog;
     private String query = "";
+    private List<WatchlistItem> found = List.of();
+    private SearchState searchState = SearchState.LOCAL;
+    private int searchNumber;
+    private final Runnable searchStreaming = () -> searchBackend(false);
     private int topInset;
 
     private FrameLayout content;
@@ -81,6 +93,7 @@ public final class MainActivity extends Activity {
     private PosterAdapter gridAdapter;
     private TextView gridMessage;
     private Runnable updateGrid;
+    private Runnable focusResults;
 
     private ImageView heroBackdrop;
     private TextView heroTitle;
@@ -100,7 +113,7 @@ public final class MainActivity extends Activity {
         if (savedInstanceState != null) {
             section = savedInstanceState.getInt(STATE_SECTION);
             filter = savedInstanceState.getString(STATE_FILTER, filter);
-            alphabetical = savedInstanceState.getBoolean(STATE_ALPHABETICAL);
+            filters = (Filters) savedInstanceState.getSerializable(STATE_FILTERS);
             query = savedInstanceState.getString(STATE_QUERY, query);
         }
 
@@ -124,7 +137,7 @@ public final class MainActivity extends Activity {
         super.onSaveInstanceState(state);
         state.putInt(STATE_SECTION, section);
         state.putString(STATE_FILTER, filter);
-        state.putBoolean(STATE_ALPHABETICAL, alphabetical);
+        state.putSerializable(STATE_FILTERS, filters);
         state.putString(STATE_QUERY, query);
     }
 
@@ -132,7 +145,11 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         destroyed = true;
         mainHandler.removeCallbacksAndMessages(null);
+        if (dialog != null) {
+            dialog.dismiss();
+        }
         apiExecutor.shutdownNow();
+        searchExecutor.shutdownNow();
         imageLoader.close();
         super.onDestroy();
     }
@@ -206,6 +223,7 @@ public final class MainActivity extends Activity {
     }
 
     private void show(List<WatchlistItem> loaded) {
+        boolean wasEmpty = items.isEmpty();
         boolean changed = !signature(loaded).equals(signature(items));
         items = loaded;
         if (!changed) {
@@ -213,7 +231,7 @@ public final class MainActivity extends Activity {
         }
         if (updateGrid != null) {
             updateGrid.run();
-        } else {
+        } else if (section != SERVICES || wasEmpty) {
             showSection(section);
         }
     }
@@ -221,14 +239,18 @@ public final class MainActivity extends Activity {
     private static List<String> signature(List<WatchlistItem> list) {
         List<String> signature = new ArrayList<>();
         for (WatchlistItem item : list) {
-            signature.add(item.id() + item.title() + item.posterUrl() + Catalog.services(item));
+            signature.add(item.id() + item.title() + item.posterUrl() + Catalog.services(item) + item.facts());
         }
         return signature;
     }
 
     private void inBackground(Runnable work) {
+        inBackground(apiExecutor, work);
+    }
+
+    private void inBackground(ExecutorService executor, Runnable work) {
         try {
-            apiExecutor.execute(work);
+            executor.execute(work);
         } catch (RejectedExecutionException ignored) {
             // The Activity is tearing down.
         }
@@ -288,6 +310,7 @@ public final class MainActivity extends Activity {
         addNavigationItem(bar, HOME, R.drawable.ic_home, R.string.nav_home);
         addNavigationItem(bar, BROWSE, R.drawable.ic_browse, R.string.nav_browse);
         addNavigationItem(bar, SEARCH, R.drawable.ic_search, R.string.nav_search);
+        addNavigationItem(bar, SERVICES, R.drawable.ic_services, R.string.nav_services);
         return bar;
     }
 
@@ -337,6 +360,7 @@ public final class MainActivity extends Activity {
         boolean navigationFocused = navigation.hasFocus();
         section = target;
         updateGrid = null;
+        focusResults = null;
         heroItem = null;
         mainHandler.removeCallbacks(showHero);
         imageLoader.forgetPending();
@@ -349,7 +373,7 @@ public final class MainActivity extends Activity {
 
         View view = items.isEmpty()
                 ? createStatusView()
-                : target == HOME ? createHome() : target == BROWSE ? createBrowse() : createSearch();
+                : target == HOME ? createHome() : target == BROWSE ? createBrowse() : target == SEARCH ? createSearch() : createServices();
         content.addView(view, new FrameLayout.LayoutParams(MATCH, MATCH));
         styleNavigation();
         if (television && !navigationFocused) {
@@ -399,7 +423,7 @@ public final class MainActivity extends Activity {
         addRow(scroll, rows, R.string.row_streaming, Catalog.FILTER_STREAMING);
         addRow(scroll, rows, R.string.row_recent, Catalog.FILTER_ALL);
         addRow(scroll, rows, R.string.row_plex, Catalog.PLEX);
-        for (String service : List.of(Catalog.HBO, Catalog.PRIME, Catalog.SKYSHOWTIME, Catalog.CRUNCHYROLL)) {
+        for (String service : Catalog.streamingServices(items)) {
             addRow(scroll, rows, 0, service);
         }
         addRow(scroll, rows, R.string.row_unavailable, Catalog.FILTER_UNAVAILABLE);
@@ -497,8 +521,19 @@ public final class MainActivity extends Activity {
         }
         heroItem = item;
         heroTitle.setText(item.title());
-        heroMeta.setText(item.year() == null ? "" : String.valueOf(item.year()));
-        heroMeta.setVisibility(item.year() == null ? View.GONE : View.VISIBLE);
+        List<String> facts = new ArrayList<>();
+        if (item.year() != null) {
+            facts.add(String.valueOf(item.year()));
+        }
+        if (item.facts().runtimeMinutes != null) {
+            facts.add(WatchlistItemDetails.formatRuntime(item.facts().runtimeMinutes));
+        }
+        String ratings = item.facts().ratingsSummary(television ? 2 : 1);
+        if (!ratings.isEmpty()) {
+            facts.add(ratings);
+        }
+        heroMeta.setText(String.join("  \u2022  ", facts));
+        heroMeta.setVisibility(facts.isEmpty() ? View.GONE : View.VISIBLE);
         heroOverview.setText(item.overview());
         Ui.showServices(heroServices, item);
         imageLoader.load(heroBackdrop, item.backdropUrl(), Math.min(1280, dp(television ? 586 : 400)), null);
@@ -506,7 +541,7 @@ public final class MainActivity extends Activity {
 
     /** Adds a poster row; empty rows are left out. A zero title uses the filter name. */
     private void addRow(ScrollView scroll, LinearLayout rows, int titleId, String rowFilter) {
-        List<WatchlistItem> all = Catalog.filter(items, rowFilter, false);
+        List<WatchlistItem> all = Catalog.filter(items, rowFilter);
         List<WatchlistItem> rowItems = new ArrayList<>();
         for (WatchlistItem item : all) {
             boolean plexOnly = Catalog.matches(item, Catalog.FILTER_PLEX_ONLY);
@@ -556,6 +591,7 @@ public final class MainActivity extends Activity {
             more.showMore(getString(R.string.row_more));
             more.setOnClickListener(view -> {
                 filter = rowFilter;
+                filters.clear();
                 showSection(BROWSE);
             });
         }
@@ -589,8 +625,8 @@ public final class MainActivity extends Activity {
         TextView count = Ui.text(this, 14, Ui.TEXT_MUTED, false);
         titles.addView(count);
         header.addView(titles, new LinearLayout.LayoutParams(0, WRAP, 1));
-        TextView sort = Ui.button(this, "", Ui.SURFACE_HIGH, Ui.TEXT);
-        header.addView(sort, new LinearLayout.LayoutParams(WRAP, dp(44)));
+        TextView filterButton = Ui.button(this, "", Ui.SURFACE_HIGH, Ui.TEXT);
+        header.addView(filterButton, new LinearLayout.LayoutParams(WRAP, dp(44)));
         column.addView(header);
 
         LinearLayout chips = new LinearLayout(this);
@@ -606,10 +642,15 @@ public final class MainActivity extends Activity {
         column.addView(gridFrame, new LinearLayout.LayoutParams(MATCH, 0, 1));
 
         updateGrid = () -> {
-            List<WatchlistItem> shown = Catalog.filter(items, filter, alphabetical);
+            List<WatchlistItem> shown = filters.apply(Catalog.filter(items, filter));
             title.setText(Ui.serviceName(this, filter));
             count.setText(getResources().getQuantityString(R.plurals.title_count, shown.size(), shown.size()));
-            sort.setText(alphabetical ? R.string.sort_alphabetical : R.string.sort_date_added);
+            int active = filters.count();
+            filterButton.setText(active == 0
+                    ? getString(R.string.filters_button)
+                    : getString(R.string.filters_button_count, active));
+            Ui.styleButton(
+                    filterButton, active == 0 ? Ui.SURFACE_HIGH : Ui.ACCENT, active == 0 ? Ui.TEXT : Ui.BACKGROUND);
             for (int index = 0; index < chips.getChildCount(); index++) {
                 TextView chip = (TextView) chips.getChildAt(index);
                 boolean selected = filter.equals(chip.getTag());
@@ -617,15 +658,19 @@ public final class MainActivity extends Activity {
             }
             showInGrid(shown, getString(R.string.message_empty));
         };
-        sort.setOnClickListener(view -> {
-            alphabetical = !alphabetical;
-            updateGrid.run();
-            grid.setSelection(0);
+        Runnable update = updateGrid;
+        filterButton.setOnClickListener(view -> {
+            dialog = new FilterDialog(this, television, Catalog.filter(items, filter), filters, () -> {
+                update.run();
+                grid.setSelection(0);
+            });
+            dialog.show();
         });
-        for (String option : Catalog.FILTERS) {
-            if (Catalog.filter(items, option, false).isEmpty() && !option.equals(filter)) {
-                continue;
-            }
+        List<String> options = Catalog.filters(items);
+        if (!options.contains(filter)) {
+            filter = Catalog.FILTER_ALL;
+        }
+        for (String option : options) {
             TextView chip = Ui.button(this, Ui.serviceName(this, option), Ui.SURFACE_HIGH, Ui.TEXT);
             chip.setTag(option);
             chip.setTextSize(15);
@@ -678,14 +723,33 @@ public final class MainActivity extends Activity {
         GridView grid = createGrid(gridFrame);
         column.addView(gridFrame, new LinearLayout.LayoutParams(MATCH, 0, 1));
 
+        TextView everywhere = Ui.button(this, getString(R.string.search_everywhere), Ui.SURFACE_HIGH, Ui.TEXT);
+        everywhere.setOnClickListener(view -> {
+            hideKeyboard();
+            searchBackend(true);
+        });
+        LinearLayout.LayoutParams everywhereParams = new LinearLayout.LayoutParams(television ? WRAP : MATCH, dp(48));
+        everywhereParams.setMargins(edge, dp(8), edge, dp(television ? 24 : 10));
+        column.addView(everywhere, everywhereParams);
+
+        focusResults = () -> {
+            if (television && gridAdapter.getCount() > 0) {
+                grid.requestFocus();
+            }
+        };
         updateGrid = () -> {
-            List<WatchlistItem> found = Catalog.search(items, query);
+            List<WatchlistItem> shown = Catalog.merge(Catalog.search(items, query), found);
             boolean blank = Catalog.normalize(query).isEmpty();
-            count.setText(getResources().getQuantityString(R.plurals.title_count, found.size(), found.size()));
-            count.setVisibility(found.isEmpty() ? View.INVISIBLE : View.VISIBLE);
-            showInGrid(found, blank
+            String titles = getResources().getQuantityString(R.plurals.title_count, shown.size(), shown.size());
+            String state = searchState.message == 0 ? "" : getString(searchState.message);
+            count.setText(shown.isEmpty() ? state : state.isEmpty() ? titles : titles + "  \u2022  " + state);
+            showInGrid(shown, blank
                     ? getString(R.string.search_prompt)
-                    : getString(R.string.search_no_results, query.trim()));
+                    : searchState.running ? "" : getString(R.string.search_no_results, query.trim()));
+            boolean offer = query.trim().length() >= MINIMUM_SEARCH_LENGTH
+                    && searchState != SearchState.EVERYWHERE
+                    && searchState != SearchState.EVERYWHERE_RUNNING;
+            everywhere.setVisibility(offer ? View.VISIBLE : View.GONE);
         };
         input.setText(query);
         input.setSelection(query.length());
@@ -701,7 +765,7 @@ public final class MainActivity extends Activity {
             @Override
             public void afterTextChanged(Editable text) {
                 query = text.toString();
-                updateGrid.run();
+                scheduleSearch();
             }
         });
         input.setOnEditorActionListener((view, action, event) -> {
@@ -709,17 +773,196 @@ public final class MainActivity extends Activity {
                 return false;
             }
             hideKeyboard();
-            if (television && gridAdapter.getCount() > 0) {
-                grid.requestFocus();
-            }
+            focusResults.run();
             return true;
         });
         updateGrid.run();
+        if (searchState == SearchState.LOCAL && !query.isEmpty()) {
+            scheduleSearch();
+        }
         if (!television && query.isEmpty()) {
             input.requestFocus();
             input.post(() -> inputMethodManager().showSoftInput(input, 0));
         }
         return column;
+    }
+
+    private void scheduleSearch() {
+        searchNumber++;
+        found = List.of();
+        mainHandler.removeCallbacks(searchStreaming);
+        boolean search = query.trim().length() >= MINIMUM_SEARCH_LENGTH;
+        searchState = search ? SearchState.STREAMING_RUNNING : SearchState.LOCAL;
+        if (search) {
+            mainHandler.postDelayed(searchStreaming, SEARCH_DELAY_MS);
+        }
+        refreshSearch();
+    }
+
+    private void searchBackend(boolean everywhere) {
+        int number = ++searchNumber;
+        String text = query.trim();
+        mainHandler.removeCallbacks(searchStreaming);
+        searchState = everywhere ? SearchState.EVERYWHERE_RUNNING : SearchState.STREAMING_RUNNING;
+        refreshSearch();
+        inBackground(searchExecutor, () -> {
+            List<WatchlistItem> result = null;
+            try {
+                result = apiClient.search(text, everywhere);
+            } catch (Exception ignored) {
+                // The state below tells the user.
+            }
+            List<WatchlistItem> loaded = result;
+            onMain(() -> {
+                if (number != searchNumber) {
+                    return;
+                }
+                if (loaded == null) {
+                    searchState = everywhere ? SearchState.EVERYWHERE_FAILED : SearchState.STREAMING_FAILED;
+                } else {
+                    found = everywhere ? Catalog.merge(found, loaded) : loaded;
+                    searchState = everywhere ? SearchState.EVERYWHERE : SearchState.STREAMING;
+                }
+                refreshSearch();
+                if (everywhere && section == SEARCH) {
+                    focusResults.run();
+                }
+            });
+        });
+    }
+
+    private void refreshSearch() {
+        if (section == SEARCH && updateGrid != null) {
+            updateGrid.run();
+        }
+    }
+
+    private enum SearchState {
+        LOCAL(0, false),
+        STREAMING_RUNNING(R.string.search_streaming, true),
+        STREAMING(0, false),
+        STREAMING_FAILED(R.string.search_streaming_failed, false),
+        EVERYWHERE_RUNNING(R.string.search_everywhere_running, true),
+        EVERYWHERE(0, false),
+        EVERYWHERE_FAILED(R.string.search_everywhere_failed, false);
+
+        final int message;
+        final boolean running;
+
+        SearchState(int message, boolean running) {
+            this.message = message;
+            this.running = running;
+        }
+    }
+
+    // Streaming services
+
+    private View createServices() {
+        int edge = dp(television ? 28 : 16);
+        LinearLayout column = createColumn();
+        column.setPadding(edge, dp(television ? 24 : 12), edge, dp(24));
+        TextView title = Ui.text(this, 26, Ui.TEXT, true);
+        title.setText(R.string.services_title);
+        column.addView(title);
+        TextView help = Ui.text(this, 15, Ui.TEXT_MUTED, false);
+        help.setText(R.string.services_help);
+        help.setPadding(0, dp(4), 0, dp(16));
+        column.addView(help);
+        LinearLayout choices = createColumn();
+        column.addView(choices);
+        TextView message = Ui.text(this, 15, Ui.TEXT_MUTED, false);
+        message.setText(R.string.message_loading);
+        message.setPadding(0, dp(12), 0, 0);
+        column.addView(message);
+
+        inBackground(searchExecutor, () -> {
+            try {
+                List<StreamingService> services = apiClient.getStreamingServices();
+                onMain(() -> {
+                    message.setText("");
+                    showServiceChoices(choices, message, services);
+                });
+            } catch (Exception exception) {
+                onMain(() -> message.setText(R.string.services_failed));
+            }
+        });
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFocusable(false);
+        scroll.addView(column);
+        return scroll;
+    }
+
+    private void showServiceChoices(LinearLayout choices, TextView message, List<StreamingService> services) {
+        LinearLayout row = null;
+        for (int index = 0; index < services.size(); index++) {
+            if (index % 2 == 0) {
+                row = new LinearLayout(this);
+                choices.addView(row, new LinearLayout.LayoutParams(television ? dp(560) : MATCH, WRAP));
+            }
+            StreamingService service = services.get(index);
+            TextView button = Ui.singleLine(Ui.button(this, "", Ui.SURFACE_HIGH, Ui.TEXT));
+            button.setPadding(dp(8), 0, dp(8), 0);
+            Runnable style = () -> {
+                button.setText(service.selected ? "\u2713  " + service.name : service.name);
+                button.setSelected(service.selected);
+                Ui.styleButton(
+                        button,
+                        service.selected ? Ui.ACCENT : Ui.SURFACE_HIGH,
+                        service.selected ? Ui.BACKGROUND : Ui.TEXT_MUTED);
+            };
+            style.run();
+            button.setOnClickListener(view -> {
+                service.selected = !service.selected;
+                style.run();
+                message.setText("");
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(50), 1);
+            params.setMargins(0, 0, dp(index % 2 == 0 ? 10 : 0), dp(10));
+            row.addView(button, params);
+        }
+
+        TextView save = Ui.button(this, getString(R.string.services_save), Color.WHITE, Ui.BACKGROUND);
+        save.setOnClickListener(view -> confirmServices(services, message));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(television ? dp(220) : MATCH, dp(50));
+        params.topMargin = dp(8);
+        choices.addView(save, params);
+        if (television && !navigation.hasFocus()) {
+            choices.requestFocus();
+        }
+    }
+
+    private void confirmServices(List<StreamingService> services, TextView message) {
+        int downloads = Catalog.titlesLosingEveryService(items, services);
+        if (downloads == 0) {
+            saveServices(services, message);
+            return;
+        }
+        dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setMessage(getResources().getQuantityString(R.plurals.services_confirm, downloads, downloads))
+                .setPositiveButton(R.string.services_confirm_yes, (view, which) -> saveServices(services, message))
+                .setNegativeButton(R.string.action_cancel, null)
+                .show();
+    }
+
+    private void saveServices(List<StreamingService> services, TextView message) {
+        message.setText(R.string.message_loading);
+        inBackground(searchExecutor, () -> {
+            try {
+                apiClient.saveStreamingServices(services);
+                onMain(() -> message.setText(R.string.services_saved));
+                List<WatchlistItem> loaded = apiClient.getWatchlist();
+                onMain(() -> {
+                    // The current screen does not show titles, so it stays as it is.
+                    items = loaded;
+                    found = List.of();
+                    searchState = SearchState.LOCAL;
+                });
+            } catch (Exception exception) {
+                onMain(() -> message.setText(R.string.services_failed));
+            }
+        });
     }
 
     // Grid

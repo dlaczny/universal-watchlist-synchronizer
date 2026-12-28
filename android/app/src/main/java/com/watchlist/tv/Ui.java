@@ -14,6 +14,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Shared colours, sizes, and small views. */
@@ -139,6 +140,22 @@ final class Ui {
                 return "SkyShowtime";
             case Catalog.CRUNCHYROLL:
                 return "Crunchyroll";
+            case "netflix":
+                return "Netflix";
+            case "disney+":
+                return "Disney+";
+            case "apple tv":
+                return "Apple TV";
+            case "canal+":
+                return "CANAL+";
+            case "player":
+                return "Player";
+            case "polsat box go":
+                return "Polsat Box Go";
+            case "cda premium":
+                return "CDA Premium";
+            case "mubi":
+                return "MUBI";
             case Catalog.FILTER_ALL:
                 return context.getString(R.string.filter_all);
             case Catalog.FILTER_STREAMING:
@@ -149,6 +166,44 @@ final class Ui {
                 return context.getString(R.string.filter_unavailable);
             default:
                 return service;
+        }
+    }
+
+    /** Genres come from the backend in English. */
+    static String genreName(Context context, String genre) {
+        int name = genreNameId(genre);
+        return name == 0 ? genre : context.getString(name);
+    }
+
+    static List<String> genreNames(Context context, List<String> genres) {
+        List<String> names = new ArrayList<>();
+        for (String genre : genres) {
+            names.add(genreName(context, genre));
+        }
+        return names;
+    }
+
+    private static int genreNameId(String genre) {
+        switch (genre) {
+            case "Action": return R.string.genre_action;
+            case "Adventure": return R.string.genre_adventure;
+            case "Animation": return R.string.genre_animation;
+            case "Comedy": return R.string.genre_comedy;
+            case "Crime": return R.string.genre_crime;
+            case "Documentary": return R.string.genre_documentary;
+            case "Drama": return R.string.genre_drama;
+            case "Family": return R.string.genre_family;
+            case "Fantasy": return R.string.genre_fantasy;
+            case "History": return R.string.genre_history;
+            case "Horror": return R.string.genre_horror;
+            case "Music": return R.string.genre_music;
+            case "Mystery": return R.string.genre_mystery;
+            case "Romance": return R.string.genre_romance;
+            case "Science Fiction": return R.string.genre_science_fiction;
+            case "Thriller": return R.string.genre_thriller;
+            case "War": return R.string.genre_war;
+            case "Western": return R.string.genre_western;
+            default: return 0;
         }
     }
 
