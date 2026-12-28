@@ -88,6 +88,7 @@
     <string name="download_state_waiting">Zlecone. Nie ma jeszcze pliku, Radarr szuka dalej.</string>
     <string name="download_state_progress">Pobieranie: %1$d%%</string>
     <string name="download_state_progress_time">Pobieranie: %1$d%%, zostało około %2$s</string>
+    <string name="download_state_slow">Pobieranie bardzo wolne: %1$d%%</string>
     <string name="download_state_stalled">Pobieranie utknęło na %1$d%%. Zajrzyj do Radarra.</string>
     <string name="download_state_importing">Pobrane. Przenoszę do biblioteki…</string>
     <string name="download_state_import_problem">Pobrane, ale Radarr nie mógł przenieść pliku do biblioteki.</string>

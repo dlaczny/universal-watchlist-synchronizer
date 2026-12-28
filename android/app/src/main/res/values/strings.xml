@@ -85,6 +85,7 @@
     <string name="download_state_waiting">Requested. No file found yet; Radarr keeps looking.</string>
     <string name="download_state_progress">Downloading: %1$d%%</string>
     <string name="download_state_progress_time">Downloading: %1$d%%, about %2$s left</string>
+    <string name="download_state_slow">Downloading very slowly: %1$d%%</string>
     <string name="download_state_stalled">The download is stuck at %1$d%%. Check it in Radarr.</string>
     <string name="download_state_importing">Downloaded. Moving it to the library…</string>
     <string name="download_state_import_problem">Downloaded, but Radarr could not move it to the library.</string>

@@ -9,6 +9,9 @@ import android.widget.TextView;
 
 /** One line about a download, with a progress bar while it runs. */
 final class DownloadStatusView extends LinearLayout {
+    /** A longer estimate only says that few people share the file. */
+    private static final int LONGEST_ESTIMATE_MINUTES = 24 * 60;
+
     private final TextView label;
     private final ProgressBar bar;
 
@@ -46,6 +49,9 @@ final class DownloadStatusView extends LinearLayout {
             case DownloadStatus.DOWNLOADING:
                 if (status.stalled) {
                     return context.getString(R.string.download_state_stalled, status.progress);
+                }
+                if (status.minutesLeft != null && status.minutesLeft > LONGEST_ESTIMATE_MINUTES) {
+                    return context.getString(R.string.download_state_slow, status.progress);
                 }
                 return status.minutesLeft == null
                         ? context.getString(R.string.download_state_progress, status.progress)
