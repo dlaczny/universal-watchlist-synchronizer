@@ -117,12 +117,17 @@ public final class WatchlistItemDetails {
                 item.vodReleaseKnown(), item.releasedOnVod(),
                 item.vodRegions(), item.ownedServiceAvailability(),
                 item.addedAt(), item.updatedAt(),
-                List.of(), null, null, null, null,
+                item.facts().genres, item.facts().runtimeMinutes, item.facts().language, null, null,
                 "", false, null,
-                List.of(), null);
+                item.facts().links, null);
     }
 
     public String metadataSummary() {
+        return metadataSummary(genres);
+    }
+
+    /** Year, length, language, and genres; the caller may translate the genre names. */
+    public String metadataSummary(List<String> genreNames) {
         List<String> parts = new ArrayList<>();
         if (year != null) {
             parts.add(String.valueOf(year));
@@ -133,8 +138,8 @@ public final class WatchlistItemDetails {
         if (originalLanguage != null && !originalLanguage.isEmpty()) {
             parts.add(originalLanguage.toUpperCase(Locale.ROOT));
         }
-        if (!genres.isEmpty()) {
-            parts.add(String.join(", ", genres));
+        if (!genreNames.isEmpty()) {
+            parts.add(String.join(", ", genreNames));
         }
         if (tmdbVoteAverage != null && tmdbVoteCount != null && tmdbVoteCount >= 10) {
             parts.add(String.format(Locale.US, "%.1f TMDB", tmdbVoteAverage));
@@ -163,7 +168,7 @@ public final class WatchlistItemDetails {
                 : "plezy://open";
     }
 
-    private static String formatRuntime(int minutes) {
+    static String formatRuntime(int minutes) {
         int hours = minutes / 60;
         int remainingMinutes = minutes % 60;
         if (hours <= 0) {

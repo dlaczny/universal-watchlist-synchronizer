@@ -17,6 +17,9 @@
   phones, English and Polish.
 - Movie details carry `plexUrl`, so library titles open on their own page in
   Plex. The backend caches proxied artwork in memory.
+- Added ratings ([MDBList](integrations/mdblist.md), JustWatch), Browse filters,
+  search in streaming catalogs and beyond, a choice of streaming services, and
+  movie requests to [Radarr](integrations/radarr.md).
 
 ## 2026-07-19
 

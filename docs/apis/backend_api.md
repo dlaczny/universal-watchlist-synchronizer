@@ -97,6 +97,28 @@ streamingLinks[]: { providerId, providerName, webUrl, androidUrl, androidTvUrl }
 `androidUrl` and `androidTvUrl` are nullable. `androidTvUrl` may be an Android
 `intent://` URI. See [JustWatch](../integrations/justwatch.md).
 
+Browse and detail rows of movies carry `tmdbId`, `genres`, `runtimeMinutes`,
+`originalLanguage`, `watched`, and `ratings: { imdb, rottenTomatoes, metacritic,
+letterboxd }`. Each rating is nullable. See [MDBList](../integrations/mdblist.md).
+
+# Search, Services, And Requests
+
+| Endpoint | Contract |
+|---|---|
+| `GET /api/search?query=&scope=` | Movies by title. `scope=streaming` (default) searches the chosen services, `scope=everywhere` any movie. |
+| `GET /api/settings/streaming-services` | Known services: `[{ providerId, name, selected }]`. |
+| `PUT /api/settings/streaming-services` | Saves `{ providerIds: [] }`, asks Radarr to read its lists, and returns the services. |
+| `POST /api/requests/movies` | Adds `{ tmdbId }` to [Radarr](../integrations/radarr.md) and starts a search. |
+
+Search accepts 2 to 100 characters, otherwise `400`, and returns `503` when its
+source does not answer. A movie already on the watchlist or in Plex comes back as
+that row. Other movies have `libraryMembership=not_on_watchlist` and an ID that
+`GET /api/watchlist/{id}` does not know, so search rows carry `streamingLinks`.
+
+A request returns `status=added|search_started|already_downloaded`, `503` with
+`not_configured` without a Radarr key, or `502` with `unavailable`. These routes
+have no sign-in, so the API must stay inside the home network.
+
 # Movie Sync
 
 `POST /api/sync/movies` is the production source-refresh operation. It runs:

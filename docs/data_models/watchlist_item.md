@@ -35,8 +35,10 @@ watchlist so their watched authorization and event history remain auditable.
 | `overview` | Summary text. |
 | `posterUrl` | Backend-relative or absolute poster URL. |
 | `backdropUrl` | Backend-relative or absolute backdrop URL. |
-| `genres` | Detail-view genres. |
-| `runtimeMinutes` | Detail runtime. |
+| `genres` | English genre names from TMDB or Plex. |
+| `runtimeMinutes` | Runtime. |
+| `ratings` | IMDb (0-10), Rotten Tomatoes and Metacritic (0-100), Letterboxd (0-5); each nullable. |
+| `watched` | Watched in Plex, when known. |
 | `originalLanguage` | TMDB original language. |
 | `tmdbVoteAverage`, `tmdbVoteCount` | TMDB rating metadata. |
 
@@ -46,7 +48,7 @@ watchlist so their watched authorization and event history remain auditable.
 |---|---|
 | `releaseStatus` | `released`, `unreleased`, or `unknown`. |
 | `availabilityStatus` | `available_on_plex`, `not_on_plex`, `unreleased`, or `unknown_match`. |
-| `libraryMembership` | `watchlist`, `watchlist_and_plex`, or `plex_only`. |
+| `libraryMembership` | `watchlist`, `watchlist_and_plex`, `plex_only`, or `not_on_watchlist` for search results. |
 | `vodReleaseKnown` | True when TMDB provider enrichment is known. |
 | `releasedOnVod` | True when PL or US has stream, rent, or buy provider data. |
 | `vodRegions` | Regions that contributed VOD release evidence. |

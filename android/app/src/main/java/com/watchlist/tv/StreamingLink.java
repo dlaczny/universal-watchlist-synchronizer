@@ -1,11 +1,13 @@
 package com.watchlist.tv;
 
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 /** Links that open one title on one owned streaming service. */
-public final class StreamingLink {
+public final class StreamingLink implements Serializable {
+    private static final long serialVersionUID = 1L;
     private final String providerName;
     private final String webUrl;
     private final String androidUrl;

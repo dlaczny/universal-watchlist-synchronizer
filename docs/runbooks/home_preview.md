@@ -13,8 +13,9 @@ version: 0.1.0
 # Scope
 
 `deploy/home/compose.yaml` runs MongoDB, the backend, and a small refresh loop.
-It only reads Letterboxd, TMDB, JustWatch, and Plex. The movie worker is not
-part of the stack, so nothing reaches Radarr or the Plex Watchlist. TV shows are
+It reads Letterboxd, TMDB, JustWatch, MDBList, and Plex. The movie worker is not
+part of the stack. Radarr can read `/api/export/radarr/movies` as an import list,
+and with a Radarr key the app can request a movie. TV shows are
 off until [Trakt](../integrations/trakt_source.md) is enabled.
 
 Keep port 5000 inside the home network. The stack has no sign-in.
@@ -39,9 +40,17 @@ Keep port 5000 inside the home network. The stack has no sign-in.
 | `PLEX_URL` | Plex LAN address, for example `http://192.0.2.10:32400`. |
 | `PLEX_TOKEN` | Plex token. |
 | `SYNC_API_KEY` | Any long random text. The refresh loop and the Trakt sign-in use it. |
+| `RADARR_URL`, `RADARR_API_KEY` | Optional, for requests from the app. |
+| `MDBLIST_API_KEY` | Optional, for Metacritic and Letterboxd ratings. |
 | `WATCHLIST_API_PORT` | Optional, `5000` by default. |
 | `TRAKT_ENABLED` | Optional. `true` turns TV shows on. |
 | `TRAKT_CLIENT_ID` | Client ID of your Trakt app, needed with `TRAKT_ENABLED`. |
+
+`bash deploy/home/add-keys.sh <radarr-url>` asks for the optional keys on the
+Docker host, checks them, and keeps the other values.
+
+`bash deploy/home/connect-trakt.sh` asks for the Trakt Client ID, turns TV shows
+on, and shows the code to confirm on Trakt.
 
 # Check
 

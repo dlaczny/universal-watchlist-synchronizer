@@ -1,6 +1,8 @@
 package com.watchlist.tv;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import java.util.List;
 import org.junit.Test;
@@ -42,6 +44,45 @@ public class WatchlistApiClientTest {
         assertEquals("US", item.vodRegions().get(1));
         assertEquals("Amazon Prime Video", item.ownedServiceAvailability().get(0));
         assertEquals("Max", item.ownedServiceAvailability().get(1));
+    }
+
+    @Test
+    public void parseItems_parsesFactsRatingsAndLinks() throws Exception {
+        String json = "[{\"id\":\"vod-movie-603\",\"mediaType\":\"movie\",\"source\":\"justwatch\","
+                + "\"sourceId\":\"603\",\"title\":\"Matrix\",\"releaseStatus\":\"released\","
+                + "\"availabilityStatus\":\"not_on_plex\",\"libraryMembership\":\"not_on_watchlist\","
+                + "\"addedAt\":\"\",\"updatedAt\":\"\",\"tmdbId\":603,\"genres\":[\"Action\"],"
+                + "\"runtimeMinutes\":136,\"watched\":false,"
+                + "\"ratings\":{\"imdb\":8.7,\"rottenTomatoes\":83,\"metacritic\":null,\"letterboxd\":null},"
+                + "\"streamingLinks\":[{\"providerId\":119,\"providerName\":\"Amazon Prime Video\","
+                + "\"webUrl\":\"https://app.primevideo.com/1\",\"androidUrl\":null,\"androidTvUrl\":null}]}]";
+
+        WatchlistItem item = WatchlistApiClient.parseItems(json).get(0);
+
+        assertTrue(item.isOutsideLibrary());
+        assertEquals(Integer.valueOf(603), item.facts().tmdbId);
+        assertEquals(Integer.valueOf(136), item.facts().runtimeMinutes);
+        assertEquals(Integer.valueOf(83), item.facts().rottenTomatoes);
+        assertNull(item.facts().metacritic);
+        assertEquals("Amazon Prime Video", item.facts().links.get(0).providerName());
+        assertEquals(1, WatchlistItemDetails.fromItem(item).streamingLinks().size());
+    }
+
+    @Test
+    public void buildSearchPath_escapesQuery() throws Exception {
+        assertEquals(
+                "/api/search?scope=everywhere&query=ojciec+%26+c%C3%B3rka",
+                WatchlistApiClient.buildSearchPath("ojciec & c\u00f3rka", true));
+    }
+
+    @Test
+    public void parseStreamingServices_readsChoice() throws Exception {
+        StreamingService service = WatchlistApiClient.parseStreamingServices(
+                "[{\"providerId\":8,\"name\":\"Netflix\",\"selected\":true}]").get(0);
+
+        assertEquals(8, service.providerId);
+        assertEquals("Netflix", service.name);
+        assertTrue(service.selected);
     }
 
     @Test

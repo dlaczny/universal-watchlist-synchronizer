@@ -1,7 +1,7 @@
 ---
 type: System
 title: Android TV Client
-description: Read-only Android TV client optimized for remote navigation and backend-owned DTOs.
+description: Android client for TV, phones, and tablets, optimized for remote navigation and backend-owned DTOs.
 tags:
   - android
   - android-tv
@@ -13,8 +13,9 @@ version: 0.2.0
 # Overview
 
 The Android client lives under `android/`. The user resumed feature work on
-2026-12-28; deployment has not restarted. The client is read-only and consumes
-backend DTOs through `WatchlistApiClient`.
+2026-12-28; deployment has not restarted. The client consumes backend DTOs
+through `WatchlistApiClient`. It changes two things: the chosen streaming services
+and movie requests.
 
 # Runtime Contract
 
@@ -29,7 +30,7 @@ backend DTOs through `WatchlistApiClient`.
 
 | Class | Responsibility |
 |---|---|
-| `MainActivity` | Home, Browse, and Search screens, navigation, loading, startup availability refresh. |
+| `MainActivity` | Home, Browse, Search, and My VOD screens, navigation, loading, startup availability refresh. |
 | `DetailsActivity` | One title, first from browse data, then refreshed from `GET /api/watchlist/{id}`, with a button for each app that can open it. |
 | `WatchlistApiClient` | Builds backend paths, performs HTTP GET/POST calls, parses JSON DTOs, resolves relative image URLs. |
 | `StreamingLink` | One owned service's links and the order in which to try them. |
@@ -37,6 +38,9 @@ backend DTOs through `WatchlistApiClient`.
 | `WatchlistItem` | Serializable browse item DTO used by the UI. |
 | `WatchlistItemDetails` | Detail DTO and metadata summary formatting. |
 | `Catalog` | Pure logic: owned services of a title, filters, sorting, search, pick for the day. |
+| `TitleFacts` | Genres, runtime, language, ratings, and links of a title. |
+| `Filters`, `FilterDialog` | Filter and sort logic, and its full-screen dialog. |
+| `StreamingService` | One service and whether the user has it. |
 | `PosterCard`, `PosterAdapter` | Poster with service badges and focus highlight; reuse of posters in the grid. |
 | `Ui` | Shared colours, buttons, service names, and badges. |
 | `RemoteImageLoader` | Loads images at display size, newest request first, with a memory cache. |
@@ -47,9 +51,14 @@ backend DTOs through `WatchlistApiClient`.
 - Home shows poster rows: on your streaming services, recently added, ready in
   Plex, one row per service, not available yet, and Plex-only titles. Empty rows
   are hidden. A row holds 20 titles and then links to the full list in Browse.
-- Browse shows a poster grid with one filter at a time and two sort orders.
-- Search looks through the watchlist and the Plex library by title and year. It
-  ignores case and diacritics and works locally on the loaded list.
+- Browse shows a poster grid with one source at a time. Filters cover genre, decade,
+  runtime, ratings, original language, and unwatched. A title without the value does
+  not match.
+- Search looks through the loaded list at once and then through the chosen services.
+  A button below the results searches all movies. Titles outside the library and the
+  services have a `Download` button.
+- My VOD chooses the services. When movies would lose their only service, a dialog
+  shows how many Radarr will download before saving.
 - Details show `Open in Plex` for library titles and one `Open in ...` button
   per [streaming link](../integrations/justwatch.md). `plexUrl` opens the title's
   page in Plex. When Plezy is installed the button is `Play in Plezy` instead.
@@ -79,7 +88,7 @@ Use only D-pad navigation, Select, and Back:
 1. Confirm focus starts on the first poster and the top area describes it.
 2. Confirm Down and Up move between rows and Left reaches the rail.
 3. Confirm Browse filters and sorting change the grid.
-4. Confirm Search finds a title and Down reaches the results.
+4. Confirm Search finds a title and Down reaches the results and the button.
 5. Confirm details open and Back returns to the same poster.
 6. Confirm each `Open in ...` button opens the title in its TV app.
 7. Confirm `Open in Plex` opens the title's page, not Plex Home.

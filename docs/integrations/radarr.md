@@ -40,6 +40,15 @@ ledger. The first collection is baseline-only. A never-Letterboxd row that
 later disappears manually is not deleted by the worker; its observation may
 authorize only exact Plex-watchlist cleanup.
 
+# Requests From The App
+
+`POST /api/requests/movies` lets the backend add one movie and start a search. It
+copies the quality profile, folder, and minimum availability of the first Radarr
+import list. It monitors an existing movie without a file again, and changes
+nothing when a file exists. After a change of the chosen streaming services the
+backend starts `ImportListSync`. The backend never removes movies or files.
+Settings: `Radarr:BaseUrl` and `Radarr:ApiKey`.
+
 # Configuration
 
 ```text

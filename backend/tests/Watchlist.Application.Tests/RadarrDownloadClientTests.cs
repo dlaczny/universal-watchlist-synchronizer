@@ -61,6 +61,20 @@ public sealed class RadarrDownloadClientTests
             .Should().Be(MovieDownloadResult.NotConfigured);
     }
 
+    [Fact]
+    public async Task RefreshListsAsync_StartsListSyncAndIgnoresFailures()
+    {
+        QueueHandler handler = new("{}", null);
+        RadarrDownloadClient client = CreateClient(handler);
+
+        await client.RefreshListsAsync(CancellationToken.None);
+        await client.RefreshListsAsync(CancellationToken.None);
+        await CreateClient(handler, string.Empty).RefreshListsAsync(CancellationToken.None);
+
+        handler.Requests.Should().HaveCount(2);
+        handler.Requests[0].Should().StartWith("POST /api/v3/command").And.Contain("ImportListSync");
+    }
+
     private static RadarrDownloadClient CreateClient(HttpMessageHandler handler, string apiKey = "test-key")
     {
         return new RadarrDownloadClient(

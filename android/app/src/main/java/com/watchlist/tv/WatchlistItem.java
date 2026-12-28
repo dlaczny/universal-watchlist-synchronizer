@@ -9,6 +9,7 @@ public final class WatchlistItem implements Serializable {
     public static final String MEMBERSHIP_WATCHLIST = "watchlist";
     public static final String MEMBERSHIP_WATCHLIST_AND_PLEX = "watchlist_and_plex";
     public static final String MEMBERSHIP_PLEX_ONLY = "plex_only";
+    public static final String MEMBERSHIP_NONE = "not_on_watchlist";
 
     private static final long serialVersionUID = 1L;
     private final String id;
@@ -29,6 +30,7 @@ public final class WatchlistItem implements Serializable {
     private final List<String> ownedServiceAvailability;
     private final String addedAt;
     private final String updatedAt;
+    private final TitleFacts facts;
 
     public WatchlistItem(
             String id,
@@ -123,6 +125,32 @@ public final class WatchlistItem implements Serializable {
             List<String> ownedServiceAvailability,
             String addedAt,
             String updatedAt) {
+        this(
+                id, mediaType, source, sourceId, title, year, overview, posterUrl, backdropUrl,
+                releaseStatus, availabilityStatus, libraryMembership, vodReleaseKnown, releasedOnVod,
+                vodRegions, ownedServiceAvailability, addedAt, updatedAt, TitleFacts.NONE);
+    }
+
+    public WatchlistItem(
+            String id,
+            String mediaType,
+            String source,
+            String sourceId,
+            String title,
+            Integer year,
+            String overview,
+            String posterUrl,
+            String backdropUrl,
+            String releaseStatus,
+            String availabilityStatus,
+            String libraryMembership,
+            boolean vodReleaseKnown,
+            boolean releasedOnVod,
+            List<String> vodRegions,
+            List<String> ownedServiceAvailability,
+            String addedAt,
+            String updatedAt,
+            TitleFacts facts) {
         this.id = id;
         this.mediaType = mediaType;
         this.source = source;
@@ -141,6 +169,16 @@ public final class WatchlistItem implements Serializable {
         this.ownedServiceAvailability = Collections.unmodifiableList(new ArrayList<>(ownedServiceAvailability));
         this.addedAt = addedAt;
         this.updatedAt = updatedAt;
+        this.facts = facts;
+    }
+
+    public TitleFacts facts() {
+        return facts;
+    }
+
+    /** Whether this is a search result that is neither on the watchlist nor in Plex. */
+    public boolean isOutsideLibrary() {
+        return MEMBERSHIP_NONE.equals(libraryMembership);
     }
 
     public String id() {

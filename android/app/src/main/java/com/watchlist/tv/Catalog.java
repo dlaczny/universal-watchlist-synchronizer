@@ -21,10 +21,8 @@ final class Catalog {
     static final String FILTER_PLEX_ONLY = "plex_only";
     static final String FILTER_UNAVAILABLE = "unavailable";
 
-    /** Filters in display order. */
-    static final List<String> FILTERS = List.of(
-            FILTER_ALL, FILTER_STREAMING, HBO, PRIME, SKYSHOWTIME, CRUNCHYROLL,
-            PLEX, FILTER_UNAVAILABLE, FILTER_PLEX_ONLY);
+    /** Streaming services in display order; services without a constant follow them. */
+    private static final List<String> SERVICE_ORDER = List.of(HBO, PRIME, SKYSHOWTIME, CRUNCHYROLL);
 
     private static final String AVAILABLE_ON_PLEX = "available_on_plex";
 
@@ -41,6 +39,54 @@ final class Catalog {
             services.add(serviceKey(provider));
         }
         return new ArrayList<>(services);
+    }
+
+    /** Streaming services that have at least one title now, without Plex. */
+    static List<String> streamingServices(List<WatchlistItem> items) {
+        Set<String> present = new LinkedHashSet<>();
+        for (WatchlistItem item : items) {
+            present.addAll(services(item));
+        }
+        present.remove(PLEX);
+        Set<String> ordered = new LinkedHashSet<>(SERVICE_ORDER);
+        ordered.retainAll(present);
+        ordered.addAll(present);
+        return new ArrayList<>(ordered);
+    }
+
+    /** Filters in display order; those without titles are left out. */
+    static List<String> filters(List<WatchlistItem> items) {
+        List<String> candidates = new ArrayList<>(List.of(FILTER_ALL, FILTER_STREAMING));
+        candidates.addAll(streamingServices(items));
+        candidates.addAll(List.of(PLEX, FILTER_UNAVAILABLE, FILTER_PLEX_ONLY));
+        List<String> filters = new ArrayList<>();
+        for (String candidate : candidates) {
+            if (!filter(items, candidate).isEmpty()) {
+                filters.add(candidate);
+            }
+        }
+        return filters;
+    }
+
+    /**
+     * Number of watchlist titles outside Plex that would be on no service any more. Radarr starts
+     * to download these.
+     */
+    static int titlesLosingEveryService(List<WatchlistItem> items, List<StreamingService> chosen) {
+        Set<String> kept = new LinkedHashSet<>();
+        for (StreamingService service : chosen) {
+            if (service.selected) {
+                kept.add(serviceKey(service.name));
+            }
+        }
+        int count = 0;
+        for (WatchlistItem item : items) {
+            List<String> services = services(item);
+            if (matches(item, FILTER_STREAMING) && !services.contains(PLEX) && Collections.disjoint(services, kept)) {
+                count++;
+            }
+        }
+        return count;
     }
 
     static String serviceKey(String providerName) {
@@ -74,15 +120,12 @@ final class Catalog {
         }
     }
 
-    static List<WatchlistItem> filter(List<WatchlistItem> items, String filter, boolean alphabetical) {
+    static List<WatchlistItem> filter(List<WatchlistItem> items, String filter) {
         List<WatchlistItem> result = new ArrayList<>();
         for (WatchlistItem item : items) {
             if (matches(item, filter)) {
                 result.add(item);
             }
-        }
-        if (alphabetical) {
-            Collections.sort(result, (first, second) -> normalize(first.title()).compareTo(normalize(second.title())));
         }
         return result;
     }
@@ -107,6 +150,26 @@ final class Catalog {
         }
         starting.addAll(containing);
         return starting;
+    }
+
+    /** Local results first, then the backend's results that are not among them. */
+    static List<WatchlistItem> merge(List<WatchlistItem> local, List<WatchlistItem> remote) {
+        List<WatchlistItem> merged = new ArrayList<>(local);
+        Set<String> ids = new LinkedHashSet<>();
+        for (WatchlistItem item : local) {
+            ids.add(identity(item));
+        }
+        for (WatchlistItem item : remote) {
+            if (ids.add(identity(item))) {
+                merged.add(item);
+            }
+        }
+        return merged;
+    }
+
+    /** The same movie has another ID in each search. */
+    private static String identity(WatchlistItem item) {
+        return item.facts().tmdbId == null ? item.id() : item.mediaType() + item.facts().tmdbId;
     }
 
     /** One watchable watchlist title for the day; it changes daily and needs artwork. */

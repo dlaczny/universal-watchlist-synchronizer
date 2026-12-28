@@ -44,6 +44,8 @@ changes during a read, nothing is published and the previous generation stays.
 4. `GET /api/integrations/trakt/status` returns `connected`. The next change
    check collects TV shows.
 
+With the home stack, `deploy/home/connect-trakt.sh` does steps 2 to 4.
+
 | Setting | Value |
 |---|---|
 | `Trakt__Enabled` | `true` |

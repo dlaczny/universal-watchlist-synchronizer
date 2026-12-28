@@ -4,8 +4,10 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,6 +18,8 @@ import org.json.JSONObject;
 public final class WatchlistApiClient {
     static final String WATCHLIST_PATH = "/api/watchlist?collection=all"
             + "&availability=plex,not_on_plex,unreleased,unknown_match&sort=added_desc";
+
+    private static final String STREAMING_SERVICES_PATH = "/api/settings/streaming-services";
 
     private final String baseUrl;
 
@@ -31,6 +35,51 @@ public final class WatchlistApiClient {
     public WatchlistItemDetails getWatchlistItemDetails(String id) throws IOException, JSONException {
         String json = get(buildWatchlistDetailPath(id));
         return parseItemDetails(json, baseUrl);
+    }
+
+    /** Titles on the chosen streaming services, or any title when searching everywhere. */
+    public List<WatchlistItem> search(String query, boolean everywhere) throws IOException, JSONException {
+        return parseItems(get(buildSearchPath(query, everywhere)), baseUrl);
+    }
+
+    static String buildSearchPath(String query, boolean everywhere) throws IOException {
+        return "/api/search?scope=" + (everywhere ? "everywhere" : "streaming")
+                + "&query=" + URLEncoder.encode(query, "UTF-8");
+    }
+
+    public List<StreamingService> getStreamingServices() throws IOException, JSONException {
+        return parseStreamingServices(get(STREAMING_SERVICES_PATH));
+    }
+
+    public List<StreamingService> saveStreamingServices(List<StreamingService> services)
+            throws IOException, JSONException {
+        JSONArray selected = new JSONArray();
+        for (StreamingService service : services) {
+            if (service.selected) {
+                selected.put(service.providerId);
+            }
+        }
+        Response response = send("PUT", STREAMING_SERVICES_PATH, new JSONObject().put("providerIds", selected).toString());
+        return parseStreamingServices(response.requireSuccess());
+    }
+
+    static List<StreamingService> parseStreamingServices(String json) throws JSONException {
+        JSONArray array = new JSONArray(json);
+        List<StreamingService> services = new ArrayList<>();
+        for (int index = 0; index < array.length(); index++) {
+            JSONObject service = array.getJSONObject(index);
+            services.add(new StreamingService(
+                    service.getInt("providerId"),
+                    service.getString("name"),
+                    service.getBoolean("selected")));
+        }
+        return services;
+    }
+
+    /** Asks the backend to download a movie. Returns its status, also when the request was refused. */
+    public String requestMovie(int tmdbId) throws IOException, JSONException {
+        Response response = send("POST", "/api/requests/movies", new JSONObject().put("tmdbId", tmdbId).toString());
+        return new JSONObject(response.body).optString("status", "unavailable");
     }
 
     public static String buildAvailabilityRefreshPath() {
@@ -79,10 +128,37 @@ public final class WatchlistApiClient {
                     parseStringArray(item.optJSONArray("vodRegions")),
                     parseStringArray(item.optJSONArray("ownedServiceAvailability")),
                     item.getString("addedAt"),
-                    item.getString("updatedAt")));
+                    item.getString("updatedAt"),
+                    parseFacts(item)));
         }
 
         return items;
+    }
+
+    private static TitleFacts parseFacts(JSONObject item) throws JSONException {
+        JSONObject ratings = item.optJSONObject("ratings");
+        if (ratings == null) {
+            ratings = new JSONObject();
+        }
+        return new TitleFacts(
+                nullableInt(item, "tmdbId"),
+                parseStringArray(item.optJSONArray("genres")),
+                nullableInt(item, "runtimeMinutes"),
+                nullableString(item, "originalLanguage"),
+                item.has("watched") && !item.isNull("watched") ? item.getBoolean("watched") : null,
+                nullableDouble(ratings, "imdb"),
+                nullableInt(ratings, "rottenTomatoes"),
+                nullableInt(ratings, "metacritic"),
+                nullableDouble(ratings, "letterboxd"),
+                parseStreamingLinks(item.optJSONArray("streamingLinks")));
+    }
+
+    private static Integer nullableInt(JSONObject object, String name) throws JSONException {
+        return object.has(name) && !object.isNull(name) ? object.getInt(name) : null;
+    }
+
+    private static Double nullableDouble(JSONObject object, String name) throws JSONException {
+        return object.has(name) && !object.isNull(name) ? object.getDouble(name) : null;
     }
 
     public static WatchlistItemDetails parseItemDetails(String json) throws JSONException {
@@ -188,47 +264,55 @@ public final class WatchlistApiClient {
     }
 
     private String get(String path) throws IOException {
-        URL url = new URL(baseUrl + path);
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-        connection.setConnectTimeout(5000);
-        connection.setReadTimeout(15000);
-        connection.setRequestMethod("GET");
-
-        int statusCode = connection.getResponseCode();
-        InputStream stream = statusCode >= 200 && statusCode < 300
-                ? connection.getInputStream()
-                : connection.getErrorStream();
-        String body = readAll(stream);
-        connection.disconnect();
-
-        if (statusCode < 200 || statusCode >= 300) {
-            throw new IOException("Backend returned HTTP " + statusCode + ": " + body);
-        }
-
-        return body;
+        return send("GET", path, null).requireSuccess();
     }
 
     private String post(String path) throws IOException {
-        URL url = new URL(baseUrl + path);
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        return send("POST", path, "").requireSuccess();
+    }
+
+    private Response send(String method, String path, String body) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(baseUrl + path).openConnection();
         connection.setConnectTimeout(5000);
-        connection.setReadTimeout(30000);
-        connection.setRequestMethod("POST");
-        connection.setDoOutput(true);
-        connection.setFixedLengthStreamingMode(0);
+        // Changes can wait for Plex or Radarr.
+        connection.setReadTimeout(body == null ? 15000 : 70000);
+        connection.setRequestMethod(method);
+        if (body != null) {
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            connection.setDoOutput(true);
+            connection.setFixedLengthStreamingMode(bytes.length);
+            if (bytes.length > 0) {
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            }
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(bytes);
+            }
+        }
 
         int statusCode = connection.getResponseCode();
         InputStream stream = statusCode >= 200 && statusCode < 300
                 ? connection.getInputStream()
                 : connection.getErrorStream();
-        String body = readAll(stream);
+        String content = readAll(stream);
         connection.disconnect();
+        return new Response(statusCode, content);
+    }
 
-        if (statusCode < 200 || statusCode >= 300) {
-            throw new IOException("Backend returned HTTP " + statusCode + ": " + body);
+    private static final class Response {
+        final int statusCode;
+        final String body;
+
+        Response(int statusCode, String body) {
+            this.statusCode = statusCode;
+            this.body = body;
         }
 
-        return body;
+        String requireSuccess() throws IOException {
+            if (statusCode < 200 || statusCode >= 300) {
+                throw new IOException("Backend returned HTTP " + statusCode + ": " + body);
+            }
+            return body;
+        }
     }
 
     private static String readAll(InputStream stream) throws IOException {

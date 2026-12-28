@@ -41,6 +41,7 @@ public final class DetailsActivity extends Activity {
     private ImageView posterView;
     private TextView titleView;
     private TextView metadataView;
+    private TextView ratingsView;
     private LinearLayout servicesView;
     private LinearLayout actionsView;
     private TextView messageView;
@@ -65,7 +66,14 @@ public final class DetailsActivity extends Activity {
         createViews();
         setContentView(television ? createTelevisionLayout() : createHandheldLayout());
         render(WatchlistItemDetails.fromItem(item));
-        fetchDetails();
+        if (item.isOutsideLibrary()) {
+            // A search result carries everything; the backend stores no details for it.
+            WatchlistItemDetails details = WatchlistItemDetails.fromItem(item);
+            showMessage(getString(R.string.message_outside_library));
+            renderActions(details);
+        } else {
+            fetchDetails();
+        }
     }
 
     @Override
@@ -100,6 +108,9 @@ public final class DetailsActivity extends Activity {
         metadataView = Ui.text(this, television ? 16 : 14, Ui.TEXT_MUTED, false);
         metadataView.setLineSpacing(0, 1.15f);
         metadataView.setPadding(0, dp(8), 0, 0);
+        ratingsView = Ui.text(this, television ? 16 : 14, Ui.TEXT, true);
+        ratingsView.setLineSpacing(0, 1.15f);
+        ratingsView.setPadding(0, dp(8), 0, 0);
         servicesView = new LinearLayout(this);
         servicesView.setPadding(0, dp(12), 0, 0);
         actionsView = new LinearLayout(this);
@@ -129,6 +140,7 @@ public final class DetailsActivity extends Activity {
         column.setPadding(dp(40), 0, 0, 0);
         column.addView(titleView);
         column.addView(metadataView);
+        column.addView(ratingsView);
         column.addView(servicesView);
         column.addView(overviewView, spaced(18));
         column.addView(actionsView, spaced(24));
@@ -160,6 +172,7 @@ public final class DetailsActivity extends Activity {
         titles.addView(servicesView);
         heading.addView(titles, new LinearLayout.LayoutParams(0, WRAP, 1));
         column.addView(heading);
+        column.addView(ratingsView, spaced(8));
         column.addView(actionsView, spaced(22));
         column.addView(messageView, spaced(6));
         column.addView(overviewView, spaced(14));
@@ -222,9 +235,12 @@ public final class DetailsActivity extends Activity {
 
     private void render(WatchlistItemDetails details) {
         titleView.setText(details.title());
-        String metadata = details.metadataSummary();
+        String metadata = details.metadataSummary(Ui.genreNames(this, details.genres()));
         metadataView.setText(metadata);
         metadataView.setVisibility(metadata.isEmpty() ? View.GONE : View.VISIBLE);
+        String ratings = item.facts().ratingsSummary(4);
+        ratingsView.setText(ratings);
+        ratingsView.setVisibility(ratings.isEmpty() ? View.GONE : View.VISIBLE);
         Ui.showServices(servicesView, item);
         overviewView.setText(details.overview() == null || details.overview().isEmpty()
                 ? getString(R.string.message_no_description)
@@ -245,15 +261,62 @@ public final class DetailsActivity extends Activity {
         }
         for (StreamingLink link : details.streamingLinks()) {
             String service = Catalog.serviceKey(link.providerName());
-            String name = Catalog.FILTERS.contains(service) ? Ui.serviceName(this, service) : link.providerName();
+            String name = Ui.serviceName(this, service);
+            if (name.equals(service)) {
+                name = link.providerName();
+            }
+            String appName = name;
             addAction(
                     getString(R.string.action_open_in, name),
                     service,
-                    name,
+                    appName,
                     () -> ExternalAppLauncher.openStreamingLink(this, link));
+        }
+        if (item.isOutsideLibrary() && details.streamingLinks().isEmpty() && item.facts().tmdbId != null) {
+            addDownloadAction(item.facts().tmdbId);
         }
         if (television && actionsView.getChildCount() > 0) {
             actionsView.getChildAt(0).requestFocus();
+        }
+    }
+
+    private void addDownloadAction(int tmdbId) {
+        TextView button = Ui.button(this, getString(R.string.action_download), Ui.ACCENT, Ui.BACKGROUND);
+        button.setOnClickListener(view -> {
+            button.setEnabled(false);
+            showMessage(getString(R.string.download_requesting));
+            apiExecutor.execute(() -> {
+                String status;
+                try {
+                    status = apiClient.requestMovie(tmdbId);
+                } catch (Exception exception) {
+                    status = "unavailable";
+                }
+                String result = status;
+                onMain(() -> showDownloadResult(button, result));
+            });
+        });
+        addButton(button);
+    }
+
+    private void showDownloadResult(TextView button, String status) {
+        switch (status) {
+            case "added":
+            case "search_started":
+                button.setText(R.string.action_download_requested);
+                showMessage(getString(R.string.download_started));
+                break;
+            case "already_downloaded":
+                button.setText(R.string.action_download_requested);
+                showMessage(getString(R.string.download_exists));
+                break;
+            case "not_configured":
+                button.setEnabled(true);
+                showMessage(getString(R.string.download_not_configured));
+                break;
+            default:
+                button.setEnabled(true);
+                showMessage(getString(R.string.download_failed));
         }
     }
 
@@ -266,6 +329,10 @@ public final class DetailsActivity extends Activity {
         TextView button = Ui.button(this, label, Ui.serviceColor(service), Ui.serviceTextColor(service));
         button.setOnClickListener(view -> showMessage(
                 open.open() ? "" : getString(R.string.message_app_not_opened, appName)));
+        addButton(button);
+    }
+
+    private void addButton(TextView button) {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(television ? WRAP : MATCH, dp(52));
         params.setMargins(0, 0, dp(television ? 14 : 0), dp(television ? 0 : 10));
         actionsView.addView(button, params);
