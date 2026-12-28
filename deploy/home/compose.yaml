@@ -1,0 +1,72 @@
+# Home preview: reads Letterboxd, TMDB, JustWatch and Plex, and serves the Android app.
+# It has no movie worker, so nothing is sent to Radarr or to the Plex Watchlist.
+name: watchlist-home
+
+services:
+  mongo:
+    image: mongo:8.0.40@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+    command: ["mongod", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    restart: unless-stopped
+    mem_limit: 768m
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ ping: 1 }).ok"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  watchlist-api:
+    build:
+      context: ../..
+      dockerfile: backend/src/Watchlist.Api/Dockerfile
+    restart: unless-stopped
+    init: true
+    mem_limit: 512m
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      MongoDb__ConnectionString: mongodb://mongo:27017
+      Letterboxd__WatchlistUrl: ${LETTERBOXD_WATCHLIST_URL:?LETTERBOXD_WATCHLIST_URL is required}
+      Tmdb__AccessToken: ${TMDB_ACCESS_TOKEN:?TMDB_ACCESS_TOKEN is required}
+      Plex__BaseUrl: ${PLEX_URL:?PLEX_URL is required}
+      Plex__Token: ${PLEX_TOKEN:?PLEX_TOKEN is required}
+      Scrob__Enabled: "false"
+      TV_SYNC_APPLY: "false"
+    ports:
+      - "${WATCHLIST_API_PORT:-5000}:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      mongo:
+        condition: service_healthy
+    logging: *logging
+
+  # Refreshes movies at start and then every six hours.
+  refresh:
+    image: curlimages/curl:8.17.0
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          if curl --silent --show-error --fail --max-time 3600 --output /dev/null \
+            --request POST http://watchlist-api:8080/api/sync/movies
+          then echo "movie refresh finished"; sleep 21600
+          else echo "movie refresh failed; next try in 15 minutes"; sleep 900
+          fi
+        done
+    depends_on:
+      watchlist-api:
+        condition: service_healthy
+    logging: *logging
+
+volumes:
+  mongo-data:

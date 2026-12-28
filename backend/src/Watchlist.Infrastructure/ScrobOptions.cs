@@ -4,6 +4,11 @@ public sealed class ScrobOptions
 {
     public const string SectionName = "Scrob";
 
+    /// <summary>
+    /// Turns the TV source off, so movies can run without a Scrob server.
+    /// </summary>
+    public bool Enabled { get; init; } = true;
+
     public string BaseUrl { get; init; } = "https://scrob.example.invalid";
 
     public bool AllowPrivateLanHttp { get; init; }

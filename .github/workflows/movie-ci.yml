@@ -133,5 +133,18 @@ jobs:
       - name: Build backend image
         run: docker build -f backend/src/Watchlist.Api/Dockerfile -t watchlist-api:${{ github.sha }} .
 
+      - name: Start home stack
+        env:
+          LETTERBOXD_WATCHLIST_URL: http://letterboxd.invalid/user/watchlist
+          TMDB_ACCESS_TOKEN: ci-placeholder
+          PLEX_URL: http://plex.invalid:32400
+          PLEX_TOKEN: ci-placeholder
+        run: |
+          docker compose -f deploy/home/compose.yaml up --build --detach --wait --wait-timeout 180
+          curl --fail --silent --show-error http://127.0.0.1:5000/healthz
+          curl --fail --silent --show-error "http://127.0.0.1:5000/api/watchlist?collection=movie" --output /dev/null
+          docker compose -f deploy/home/compose.yaml logs --tail 40
+          docker compose -f deploy/home/compose.yaml down --volumes
+
       - name: Build worker image
         run: docker build -t watchlist-worker:${{ github.sha }} workers/vod-filter

@@ -61,10 +61,10 @@ public static class DependencyInjection
                 IsValidScrobBaseUrl,
                 "Scrob:BaseUrl must use HTTPS or explicitly allowed private-LAN HTTP.")
             .Validate(
-                options => options.ListId > 0,
+                options => !options.Enabled || options.ListId > 0,
                 "Scrob:ListId must be positive.")
             .Validate(
-                options => !string.IsNullOrWhiteSpace(options.ApiKey),
+                options => !options.Enabled || !string.IsNullOrWhiteSpace(options.ApiKey),
                 "Scrob:ApiKey must not be empty.")
             .Validate(
                 options => options.SourcePollInterval == TimeSpan.FromMinutes(5),
@@ -253,7 +253,10 @@ public static class DependencyInjection
         services.AddHostedService<LegacyTvMigrationHostedService>();
         services.AddHostedService<MongoBootstrapHostedService>();
         services.AddHostedService<TmdbProviderCatalogHostedService>();
-        services.AddHostedService<TvSyncHostedService>();
+        if (configuration.GetValue($"{ScrobOptions.SectionName}:{nameof(ScrobOptions.Enabled)}", true))
+        {
+            services.AddHostedService<TvSyncHostedService>();
+        }
 
         return services;
     }
