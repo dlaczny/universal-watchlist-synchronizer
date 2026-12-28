@@ -17,6 +17,40 @@ public class SeriesTest {
             + "\"title\":\"Pilot\",\"airedAt\":\"2020-02-03T00:00:00+00:00\",\"watched\":false,\"watchedAt\":null}";
 
     @Test
+    public void unwatched_leavesOutWatchedAndFutureEpisodes() {
+        SeriesInfo.Episode seen = new SeriesInfo.Episode(1, 1, "", "2026-01-01", true);
+        SeriesInfo.Episode missed = new SeriesInfo.Episode(1, 2, "", "2026-01-08", false);
+        SeriesInfo.Episode current = new SeriesInfo.Episode(2, 1, "", "2026-12-28", false);
+        SeriesInfo.Episode future = new SeriesInfo.Episode(2, 2, "", "2026-12-29", false);
+        SeriesInfo info = new SeriesInfo(1, 3, 1, missed, "", true, false, null, List.of(
+                new SeriesInfo.Season(1, 2, 1, List.of(seen, missed)),
+                new SeriesInfo.Season(2, 1, 0, List.of(current, future))));
+
+        assertEquals(List.of(missed), info.unwatchedUpTo(missed, "2026-12-28"));
+        assertEquals(List.of(missed, current), info.unwatchedUpTo(future, "2026-12-28"));
+        assertEquals(List.of(current), SeriesInfo.unwatched(info.seasons.get(1), "2026-12-28"));
+    }
+
+    @Test
+    public void watchedChange_sendsAndReadsEpisodes() throws Exception {
+        SeriesInfo.Episode episode = new SeriesInfo.Episode(2, 4, "Title", "", false);
+        assertEquals(4, WatchedChange.request(7, List.of(episode)).getJSONArray("episodes").getJSONObject(0).getInt("number"));
+
+        WatchedChange change = WatchedChange.parse(
+                "{\"status\":\"saved\",\"episodes\":[{\"seasonNumber\":2,\"number\":4}]}");
+        assertTrue(change.isSaved());
+        assertEquals("S2E4", change.episodes.get(0).code());
+        assertFalse(WatchedChange.parse("{\"status\":\"unavailable\",\"episodes\":[]}").isSaved());
+    }
+
+    @Test
+    public void pendingEpisode_isAskedOnlyAfterARealVisit() {
+        assertFalse(PendingEpisode.isWorthAsking(60_000));
+        assertTrue(PendingEpisode.isWorthAsking(45 * 60_000));
+        assertFalse(PendingEpisode.isWorthAsking(24 * 60 * 60_000L));
+    }
+
+    @Test
     public void parseItems_readsProgress() throws Exception {
         WatchlistItem item = WatchlistApiClient.parseItems("[{" + TITLE + ",\"tv\":{\"tmdbId\":5,"
                 + "\"sourceMembership\":{\"scrobWatchlist\":false,\"scrobNextUp\":true},"

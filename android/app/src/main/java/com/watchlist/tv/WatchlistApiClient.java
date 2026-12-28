@@ -94,6 +94,13 @@ public final class WatchlistApiClient {
         return new JSONObject(response.body).optString("status", "unavailable");
     }
 
+    /** Marks episodes as watched in Trakt, or takes back what was marked here. */
+    WatchedChange changeWatched(int tmdbId, List<SeriesInfo.Episode> episodes, boolean undo)
+            throws IOException, JSONException {
+        String path = "/api/watched/episodes" + (undo ? "/undo" : "");
+        return WatchedChange.parse(send("POST", path, WatchedChange.request(tmdbId, episodes).toString()).body);
+    }
+
     /** Reads how far a requested movie is. */
     DownloadStatus getMovieStatus(int tmdbId) throws IOException, JSONException {
         return parseDownloadStatus(get("/api/requests/movies/" + tmdbId));

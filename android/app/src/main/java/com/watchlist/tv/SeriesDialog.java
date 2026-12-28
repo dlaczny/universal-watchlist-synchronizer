@@ -1,6 +1,7 @@
 package com.watchlist.tv;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.os.Handler;
 import android.os.Looper;
@@ -11,12 +12,14 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Full-screen seasons and episodes of a series, with a download button for each season. */
+/** Full-screen seasons and episodes of a series, to mark episodes as watched and to download a season. */
 final class SeriesDialog extends Dialog {
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -24,7 +27,9 @@ final class SeriesDialog extends Dialog {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final WatchlistApiClient apiClient;
-    private final SeriesInfo series;
+    private final String itemId;
+    private final Listener listener;
+    private final String today = SeriesInfo.today();
     private final int edge;
     private final LinearLayout chips;
     private final LinearLayout episodes;
@@ -32,15 +37,35 @@ final class SeriesDialog extends Dialog {
     private final TextView progress;
     private final TextView message;
     private final TextView download;
+    private final TextView markSeason;
+    private final TextView saveSelected;
+    private final TextView undo;
+    /** Ticked episodes while several are being chosen, otherwise null. */
+    private List<SeriesInfo.Episode> selected;
+    private List<SeriesInfo.Episode> undoable = new ArrayList<>();
+    private SeriesInfo series;
+    private boolean saving;
     private final Set<Integer> requested = new HashSet<>();
     private SeriesInfo.Season season;
     private SeasonDownloads downloads;
     private boolean requesting;
     private boolean closed;
 
-    SeriesDialog(Activity activity, boolean television, String title, SeriesInfo series, WatchlistApiClient apiClient) {
+    /** Hears about the series after its watched episodes changed. */
+    interface Listener {
+        void onChanged(WatchlistItemDetails details);
+    }
+
+    SeriesDialog(
+            Activity activity,
+            boolean television,
+            WatchlistItemDetails details,
+            WatchlistApiClient apiClient,
+            Listener listener) {
         super(activity, android.R.style.Theme_Black_NoTitleBar);
-        this.series = series;
+        series = details.series();
+        itemId = details.id();
+        this.listener = listener;
         this.apiClient = apiClient;
         edge = dp(television ? 48 : 16);
 
@@ -48,7 +73,7 @@ final class SeriesDialog extends Dialog {
         root.setBackgroundColor(Ui.BACKGROUND);
         root.setFitsSystemWindows(true);
         TextView heading = Ui.singleLine(Ui.text(activity, 26, Ui.TEXT, true));
-        heading.setText(title);
+        heading.setText(details.title());
         heading.setPadding(edge, dp(television ? 24 : 16), edge, dp(10));
         root.addView(heading);
 
@@ -60,18 +85,24 @@ final class SeriesDialog extends Dialog {
         chipScroll.addView(chips);
         root.addView(chipScroll);
 
-        LinearLayout bar = new LinearLayout(activity);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(edge, dp(12), edge, dp(6));
         progress = Ui.text(activity, 15, Ui.TEXT_MUTED, true);
-        bar.addView(progress, new LinearLayout.LayoutParams(0, WRAP, 1));
-        download = Ui.button(activity, "", Ui.ACCENT, Ui.BACKGROUND);
-        download.setVisibility(View.GONE);
-        download.setOnClickListener(view -> request());
-        bar.addView(download, new LinearLayout.LayoutParams(WRAP, dp(46)));
-        root.addView(bar);
+        progress.setPadding(edge, dp(12), edge, dp(8));
+        root.addView(progress);
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setPadding(edge, 0, edge, 0);
+        HorizontalScrollView barScroll = new HorizontalScrollView(activity);
+        barScroll.setHorizontalScrollBarEnabled(false);
+        barScroll.setFocusable(false);
+        barScroll.addView(bar);
+        root.addView(barScroll);
+        saveSelected = addBarButton(bar, Ui.ACCENT, Ui.BACKGROUND, () -> mark(selected, false));
+        undo = addBarButton(bar, Ui.ACCENT, Ui.BACKGROUND, () -> mark(undoable, true));
+        undo.setText(R.string.watched_undo);
+        markSeason = addBarButton(bar, Ui.SURFACE_HIGH, Ui.TEXT, () -> mark(SeriesInfo.unwatched(season, today), false));
+        markSeason.setText(R.string.watched_season);
+        download = addBarButton(bar, Ui.SURFACE_HIGH, Ui.TEXT, this::request);
         message = Ui.text(activity, 15, Ui.TEXT_MUTED, false);
-        message.setPadding(edge, 0, edge, dp(8));
+        message.setPadding(edge, dp(8), edge, dp(8));
         root.addView(message);
 
         episodes = column();
@@ -102,32 +133,71 @@ final class SeriesDialog extends Dialog {
         super.onStop();
     }
 
+    @Override
+    public void onBackPressed() {
+        if (selected == null) {
+            super.onBackPressed();
+        } else {
+            selected = null;
+            showEpisodes(false);
+        }
+    }
+
+    private TextView addBarButton(LinearLayout bar, int fill, int textColor, Runnable action) {
+        TextView button = Ui.button(getContext(), "", fill, textColor);
+        button.setTextSize(15);
+        button.setOnClickListener(view -> action.run());
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(WRAP, dp(44));
+        params.setMarginEnd(dp(8));
+        bar.addView(button, params);
+        return button;
+    }
+
     private TextView addChip(SeriesInfo.Season option) {
         TextView chip = Ui.button(
                 getContext(), getContext().getString(R.string.series_season, option.number), Ui.SURFACE_HIGH, Ui.TEXT);
-        chip.setTag(option);
+        chip.setTag(option.number);
         chip.setTextSize(15);
         chip.setPadding(dp(16), 0, dp(16), 0);
-        chip.setOnClickListener(view -> select(option));
+        int number = option.number;
+        chip.setOnClickListener(view -> select(find(number)));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(WRAP, dp(42));
         params.setMarginEnd(dp(8));
         chips.addView(chip, params);
         return chip;
     }
 
-    private void select(SeriesInfo.Season selected) {
-        season = selected;
+    private SeriesInfo.Season find(int number) {
+        for (SeriesInfo.Season option : series.seasons) {
+            if (option.number == number) {
+                return option;
+            }
+        }
+        return season;
+    }
+
+    private void select(SeriesInfo.Season option) {
+        season = option;
         for (int index = 0; index < chips.getChildCount(); index++) {
             TextView chip = (TextView) chips.getChildAt(index);
-            boolean on = chip.getTag() == selected;
+            boolean on = Integer.valueOf(option.number).equals(chip.getTag());
             Ui.styleButton(chip, on ? Ui.ACCENT : Ui.SURFACE_HIGH, on ? Ui.BACKGROUND : Ui.TEXT);
-        }
-        episodes.removeAllViews();
-        for (SeriesInfo.Episode episode : selected.episodes) {
-            episodes.addView(episodeRow(episode));
         }
         episodeScroll.scrollTo(0, 0);
         message.setText("");
+        showEpisodes(false);
+    }
+
+    /** Draws the season again, and keeps the remote on the same episode when asked to. */
+    private void showEpisodes(boolean keepFocus) {
+        int focused = keepFocus ? episodes.indexOfChild(episodes.getFocusedChild()) : -1;
+        episodes.removeAllViews();
+        for (SeriesInfo.Episode episode : season.episodes) {
+            episodes.addView(episodeRow(episode));
+        }
+        if (focused >= 0 && focused < episodes.getChildCount()) {
+            episodes.getChildAt(focused).requestFocus();
+        }
         showDownload();
     }
 
@@ -145,7 +215,15 @@ final class SeriesDialog extends Dialog {
                 row.setBackground(focused ? Ui.rounded(getContext(), Ui.SURFACE_HIGH, 10) : null));
 
         TextView mark = Ui.text(getContext(), 16, Ui.ACCENT, true);
-        mark.setText(episode.watched ? "\u2713" : next ? "\u25B6" : "");
+        boolean canMark = episode.canMark(today);
+        mark.setText(episode.watched
+                ? "\u2713"
+                : selected != null && canMark
+                        ? selected.contains(episode) ? "\u2611" : "\u2610"
+                        : next ? "\u25B6" : "");
+        if (canMark) {
+            row.setOnClickListener(view -> onEpisode(episode));
+        }
         row.addView(mark, new LinearLayout.LayoutParams(dp(28), WRAP));
         TextView name = Ui.text(getContext(), 16, episode.watched ? Ui.TEXT_MUTED : Ui.TEXT, next);
         name.setText(episode.title.isEmpty()
@@ -157,6 +235,80 @@ final class SeriesDialog extends Dialog {
         date.setPadding(dp(12), 0, 0, 0);
         row.addView(date);
         return row;
+    }
+
+    // Watched episodes
+
+    private void onEpisode(SeriesInfo.Episode episode) {
+        if (saving) {
+            return;
+        }
+        if (selected != null) {
+            if (!selected.remove(episode)) {
+                selected.add(episode);
+            }
+            showEpisodes(true);
+            return;
+        }
+        List<SeriesInfo.Episode> before = series.unwatchedUpTo(episode, today);
+        List<CharSequence> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        labels.add(getContext().getString(R.string.watched_one));
+        actions.add(() -> mark(List.of(episode), false));
+        if (before.size() > 1) {
+            labels.add(getContext().getString(R.string.watched_up_to, before.size()));
+            actions.add(() -> mark(before, false));
+        }
+        labels.add(getContext().getString(R.string.watched_choose));
+        actions.add(() -> {
+            selected = new ArrayList<>(List.of(episode));
+            message.setText(R.string.watched_choose_help);
+            showEpisodes(true);
+        });
+        new AlertDialog.Builder(getContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(episode.label())
+                .setItems(labels.toArray(new CharSequence[0]), (dialog, index) -> actions.get(index).run())
+                .show();
+    }
+
+    private void mark(List<SeriesInfo.Episode> marked, boolean takeBack) {
+        if (saving || marked == null || marked.isEmpty()) {
+            return;
+        }
+        saving = true;
+        selected = null;
+        MainActivity.reloadOnReturn();
+        message.setText(R.string.watched_saving);
+        showEpisodes(true);
+        executor.execute(() -> {
+            WatchedChange change;
+            WatchlistItemDetails details = null;
+            try {
+                change = apiClient.changeWatched(series.tmdbId, marked, takeBack);
+                details = apiClient.getWatchlistItemDetails(itemId);
+            } catch (Exception exception) {
+                change = new WatchedChange("unavailable", List.of());
+            }
+            WatchedChange result = change;
+            WatchlistItemDetails loaded = details;
+            onMain(() -> showChange(result, loaded, takeBack));
+        });
+    }
+
+    private void showChange(WatchedChange change, WatchlistItemDetails details, boolean takeBack) {
+        saving = false;
+        if (change.isSaved()) {
+            undoable = takeBack ? new ArrayList<>() : change.episodes;
+        }
+        if (details != null && details.series() != null) {
+            series = details.series();
+            season = find(season.number);
+            listener.onChanged(details);
+        }
+        message.setText(change.isSaved() && takeBack
+                ? getContext().getString(R.string.watched_undone)
+                : getContext().getString(change.message(), change.episodes.size()));
+        showEpisodes(true);
     }
 
     // Downloads
@@ -187,9 +339,20 @@ final class SeriesDialog extends Dialog {
                 : watched + "  \u2022  " + getContext().getString(
                         R.string.series_downloaded, state.downloadedEpisodes, state.totalEpisodes));
 
+        saveSelected.setVisibility(selected == null ? View.GONE : View.VISIBLE);
+        if (selected != null) {
+            saveSelected.setText(getContext().getString(R.string.watched_save_selected, selected.size()));
+            saveSelected.setEnabled(!selected.isEmpty());
+        }
+        undo.setVisibility(selected == null && !undoable.isEmpty() ? View.VISIBLE : View.GONE);
+        undo.setEnabled(!saving);
+        markSeason.setVisibility(
+                selected == null && !SeriesInfo.unwatched(season, today).isEmpty() ? View.VISIBLE : View.GONE);
+        markSeason.setEnabled(!saving);
+
         boolean done = requested.contains(season.number);
         boolean offer = done || requesting || state != null && !state.complete && season.airedEpisodes > 0;
-        download.setVisibility(offer ? View.VISIBLE : View.GONE);
+        download.setVisibility(offer && selected == null ? View.VISIBLE : View.GONE);
         download.setEnabled(!done && !requesting);
         download.setText(done
                 ? getContext().getString(R.string.action_download_requested)

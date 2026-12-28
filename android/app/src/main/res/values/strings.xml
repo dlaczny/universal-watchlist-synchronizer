@@ -139,4 +139,21 @@
     <string name="series_download_not_configured">Downloading series is not set up on the home server yet.</string>
     <string name="series_download_failed">Sonarr did not accept the request. Try again later.</string>
     <string name="trakt_notice">Series come from your Trakt account. This app uses Trakt but is not endorsed or certified by Trakt.</string>
+    <string name="watched_one">Mark as watched</string>
+    <string name="watched_up_to">Mark all up to this episode (%1$d)</string>
+    <string name="watched_choose">Choose several episodes</string>
+    <string name="watched_choose_help">Tick the watched episodes, also in other seasons.</string>
+    <string name="watched_save_selected">Save ticked (%1$d)</string>
+    <string name="watched_season">Mark whole season</string>
+    <string name="watched_next">Mark %1$s as watched</string>
+    <string name="watched_undo">Undo</string>
+    <string name="watched_saving">Saving in Trakt…</string>
+    <string name="watched_saved">Saved in Trakt. Episodes: %1$d.</string>
+    <string name="watched_undone">Undone in Trakt.</string>
+    <string name="watched_nothing">Nothing to change.</string>
+    <string name="watched_not_connected">The home server has no connection to your Trakt account.</string>
+    <string name="watched_failed">Trakt did not save this. Try again later.</string>
+    <string name="watched_question">Watched %1$s?</string>
+    <string name="watched_yes">Yes, save</string>
+    <string name="watched_no">Not yet</string>
 </resources>

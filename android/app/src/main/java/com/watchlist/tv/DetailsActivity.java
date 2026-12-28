@@ -1,6 +1,7 @@
 package com.watchlist.tv;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
@@ -14,10 +15,12 @@ import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -38,6 +41,8 @@ public final class DetailsActivity extends Activity {
     private boolean television;
     private boolean destroyed;
     private SeriesDialog seriesDialog;
+    /** Episodes marked on this screen, which one press takes back. */
+    private List<SeriesInfo.Episode> undoable = List.of();
 
     private ImageView backdropView;
     private ImageView posterView;
@@ -89,6 +94,7 @@ public final class DetailsActivity extends Activity {
         super.onStart();
         started = true;
         readStatus();
+        askAboutOpenedEpisode();
     }
 
     @Override
@@ -173,7 +179,12 @@ public final class DetailsActivity extends Activity {
         column.addView(servicesView);
         column.addView(progressView, spaced(14));
         column.addView(overviewView, spaced(18));
-        column.addView(actionsView, spaced(24));
+        // Several services and the series buttons may need more room than the screen has.
+        HorizontalScrollView actionsScroll = new HorizontalScrollView(this);
+        actionsScroll.setHorizontalScrollBarEnabled(false);
+        actionsScroll.setFocusable(false);
+        actionsScroll.addView(actionsView);
+        column.addView(actionsScroll, spaced(24));
         column.addView(downloadView, spaced(12));
         column.addView(messageView, spaced(12));
         row.addView(column, new LinearLayout.LayoutParams(0, WRAP, 1));
@@ -315,16 +326,17 @@ public final class DetailsActivity extends Activity {
                     getString(R.string.action_open_in, name),
                     service,
                     appName,
-                    () -> ExternalAppLauncher.openStreamingLink(this, link));
+                    () -> openStreamingLink(details, link));
         }
         if (details.series() != null && !details.series().seasons.isEmpty()) {
             TextView seasons = Ui.button(this, getString(R.string.series_seasons), Ui.SURFACE_HIGH, Ui.TEXT);
             seasons.setOnClickListener(view -> {
-                seriesDialog = new SeriesDialog(this, television, details.title(), details.series(), apiClient);
+                seriesDialog = new SeriesDialog(this, television, details, apiClient, this::showChanged);
                 seriesDialog.show();
             });
             addButton(seasons);
         }
+        addWatchedAction(details.series());
         if (!Catalog.isSeries(item)
                 && !details.isInLibrary()
                 && details.streamingLinks().isEmpty()
@@ -338,6 +350,78 @@ public final class DetailsActivity extends Activity {
         if (television && actionsView.getChildCount() > 0) {
             actionsView.getChildAt(0).requestFocus();
         }
+    }
+
+    // Watched episodes
+
+    private boolean openStreamingLink(WatchlistItemDetails details, StreamingLink link) {
+        boolean opened = ExternalAppLauncher.openStreamingLink(this, link);
+        if (opened && details.series() != null && details.series().next != null) {
+            PendingEpisode.save(this, item.id(), details.series().next);
+        }
+        return opened;
+    }
+
+    private void askAboutOpenedEpisode() {
+        SeriesInfo.Episode episode = item.series() == null ? null : PendingEpisode.take(this, item.id());
+        if (episode == null) {
+            return;
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(getString(R.string.watched_question, episode.code()))
+                .setMessage(episode.title)
+                .setPositiveButton(R.string.watched_yes, (dialog, which) -> mark(List.of(episode), false))
+                .setNegativeButton(R.string.watched_no, null)
+                .show();
+    }
+
+    private void addWatchedAction(SeriesInfo series) {
+        if (series == null) {
+            return;
+        }
+        if (!undoable.isEmpty()) {
+            TextView undo = Ui.button(this, getString(R.string.watched_undo), Ui.SURFACE_HIGH, Ui.TEXT);
+            undo.setOnClickListener(view -> mark(undoable, true));
+            addButton(undo);
+        } else if (series.next != null && series.next.canMark(SeriesInfo.today())) {
+            TextView watched = Ui.button(
+                    this, getString(R.string.watched_next, series.next.code()), Ui.SURFACE_HIGH, Ui.TEXT);
+            watched.setOnClickListener(view -> mark(List.of(series.next), false));
+            addButton(watched);
+        }
+    }
+
+    private void mark(List<SeriesInfo.Episode> episodes, boolean takeBack) {
+        showMessage(getString(R.string.watched_saving));
+        apiExecutor.execute(() -> {
+            WatchedChange change;
+            WatchlistItemDetails details = null;
+            try {
+                change = apiClient.changeWatched(item.series().tmdbId, episodes, takeBack);
+                details = apiClient.getWatchlistItemDetails(item.id());
+            } catch (Exception exception) {
+                change = new WatchedChange("unavailable", List.of());
+            }
+            WatchedChange result = change;
+            WatchlistItemDetails loaded = details;
+            onMain(() -> {
+                if (result.isSaved()) {
+                    undoable = takeBack ? List.of() : result.episodes;
+                }
+                if (loaded != null) {
+                    showChanged(loaded);
+                }
+                showMessage(result.isSaved() && takeBack
+                        ? getString(R.string.watched_undone)
+                        : getString(result.message(), result.episodes.size()));
+            });
+        });
+    }
+
+    private void showChanged(WatchlistItemDetails details) {
+        MainActivity.reloadOnReturn();
+        render(details);
+        renderActions(details);
     }
 
     /** Shows the download state and keeps it current while the screen is visible. */
