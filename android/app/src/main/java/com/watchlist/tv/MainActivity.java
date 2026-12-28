@@ -530,7 +530,7 @@ public final class MainActivity extends Activity {
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setGravity(Gravity.CENTER_VERTICAL);
-        tile.addView(title, new LinearLayout.LayoutParams(dp(tileWidthDp - 10), dp(36)));
+        tile.addView(title, new LinearLayout.LayoutParams(dp(tileWidthDp - 10), dp(titleHeightDp())));
 
         TextView badge = new TextView(this);
         badge.setText(formatAvailability(item));
@@ -543,7 +543,7 @@ public final class MainActivity extends Activity {
 
         GridLayout.LayoutParams layoutParams = new GridLayout.LayoutParams();
         layoutParams.width = dp(tileWidthDp);
-        layoutParams.height = dp(posterHeightDp() + 68);
+        layoutParams.height = dp(posterHeightDp() + titleHeightDp() + 32);
         layoutParams.setMargins(
                 0,
                 0,
@@ -551,6 +551,10 @@ public final class MainActivity extends Activity {
                 dp(10));
         tile.setLayoutParams(layoutParams);
         return tile;
+    }
+
+    private int titleHeightDp() {
+        return television ? 36 : 44;
     }
 
     private int posterHeightDp() {
@@ -905,7 +909,7 @@ public final class MainActivity extends Activity {
 
     private void styleCheckbox(TextView checkbox, boolean checked) {
         checkbox.setText((checked ? "[x] " : "[ ] ") + checkboxLabel(checkbox));
-        checkbox.setTextColor(Color.WHITE);
+        checkbox.setTextColor(checked ? Color.rgb(15, 20, 25) : Color.WHITE);
         checkbox.setBackground(controlBackground(checked, checkbox.hasFocus()));
     }
 

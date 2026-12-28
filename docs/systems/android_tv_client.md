@@ -44,6 +44,7 @@ backend DTOs through `WatchlistApiClient`.
 
 # UI Behavior
 
+- First start shows Plex and every owned service; unavailable titles stay hidden.
 - Persistent left rail: All, Movies, TV Shows, Plex and owned-service filters,
   unavailable toggle, disabled search.
 - Main content header: active collection title, visible item count, Date added

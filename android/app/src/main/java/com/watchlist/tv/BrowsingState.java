@@ -37,6 +37,10 @@ public final class BrowsingState {
     public static BrowsingState defaults() {
         Set<String> selectedServices = new LinkedHashSet<>();
         selectedServices.add(SERVICE_PLEX);
+        selectedServices.add(SERVICE_PRIME);
+        selectedServices.add(SERVICE_HBO);
+        selectedServices.add(SERVICE_SKYSHOWTIME);
+        selectedServices.add(SERVICE_CRUNCHYROLL);
         return new BrowsingState(
                 MEDIA_ALL,
                 CollectionOrganizer.SORT_DATE_ADDED,

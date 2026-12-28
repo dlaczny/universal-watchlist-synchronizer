@@ -42,12 +42,13 @@ public class BrowsingStateTest {
     }
 
     @Test
-    public void defaults_startWithPlexSelectedAndOtherServiceFiltersCleared() {
+    public void defaults_startWithPlexAndEveryOwnedServiceSelected() {
         BrowsingState state = BrowsingState.defaults();
 
         assertTrue(state.selectedAvailabilityServices().contains(BrowsingState.SERVICE_PLEX));
-        assertEquals(1, state.selectedAvailabilityServices().size());
-        assertFalse(state.isAvailabilityServiceSelected(BrowsingState.SERVICE_PRIME));
+        assertEquals(5, state.selectedAvailabilityServices().size());
+        assertTrue(state.isAvailabilityServiceSelected(BrowsingState.SERVICE_PRIME));
+        assertTrue(state.isAvailabilityServiceSelected(BrowsingState.SERVICE_CRUNCHYROLL));
         assertFalse(state.includeUnavailable());
     }
 
@@ -65,7 +66,7 @@ public class BrowsingStateTest {
         assertTrue(updated.isAvailabilityServiceSelected(BrowsingState.SERVICE_HBO));
         assertFalse(updated.isAvailabilityServiceSelected(BrowsingState.SERVICE_CRUNCHYROLL));
         assertTrue(original.isAvailabilityServiceSelected(BrowsingState.SERVICE_PLEX));
-        assertFalse(original.isAvailabilityServiceSelected(BrowsingState.SERVICE_PRIME));
+        assertTrue(original.isAvailabilityServiceSelected(BrowsingState.SERVICE_CRUNCHYROLL));
     }
 
     @Test
