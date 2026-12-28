@@ -1200,6 +1200,7 @@ def test_private_file_read_revalidates_post_open_metadata(
             self.st_mode = observed.st_mode
             self.st_nlink = 2
             self.st_uid = getattr(observed, "st_uid", 0)
+            self.st_size = observed.st_size
 
     monkeypatch.setattr(module.os, "fstat", lambda descriptor: ChangedLinkStat(original_fstat(descriptor)))
 
