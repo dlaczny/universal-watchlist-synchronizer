@@ -18,6 +18,7 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -42,7 +43,11 @@ public final class MainActivity extends Activity {
     private static final int POSTER_TILE_WIDTH_DP = 128;
     private static final int POSTER_TILE_RIGHT_MARGIN_DP = 10;
     private static final int GRID_RIGHT_GUTTER_DP = 18;
+    private static final int HANDHELD_PADDING_DP = 12;
+    private static final int HANDHELD_TILE_MARGIN_DP = 6;
     private int gridColumns;
+    private int tileWidthDp = POSTER_TILE_WIDTH_DP;
+    private boolean television;
 
     private final ExecutorService apiExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService imageExecutor = Executors.newFixedThreadPool(3);
@@ -79,8 +84,11 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+        television = ExternalAppLauncher.isTelevision(this);
+        if (television) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+        if (television && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setTurnScreenOn(true);
         }
 
@@ -88,7 +96,7 @@ public final class MainActivity extends Activity {
         imageLoader = new RemoteImageLoader(imageExecutor, () -> !destroyed);
         preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         browsingState = restoreBrowsingState();
-        gridColumns = WatchlistConfig.gridColumns();
+        configureGrid();
         setContentView(createContentView());
         updateControlStyles();
         allButton.requestFocus();
@@ -113,14 +121,30 @@ public final class MainActivity extends Activity {
 
     private View createContentView() {
         LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.HORIZONTAL);
+        root.setOrientation(television ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.rgb(15, 20, 25));
+        root.setFitsSystemWindows(!television);
 
-        root.addView(createLeftRail(), new LinearLayout.LayoutParams(dp(176), LinearLayout.LayoutParams.MATCH_PARENT));
+        LinearLayout navigation = createNavigation();
+        if (television) {
+            root.addView(navigation, new LinearLayout.LayoutParams(dp(176), LinearLayout.LayoutParams.MATCH_PARENT));
+        } else {
+            HorizontalScrollView navigationScroll = new HorizontalScrollView(this);
+            navigationScroll.setHorizontalScrollBarEnabled(false);
+            navigationScroll.setBackgroundColor(Color.rgb(18, 24, 31));
+            navigationScroll.addView(navigation);
+            root.addView(navigationScroll, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
 
         LinearLayout main = new LinearLayout(this);
         main.setOrientation(LinearLayout.VERTICAL);
-        main.setPadding(dp(28), dp(26), dp(34), dp(22));
+        if (television) {
+            main.setPadding(dp(28), dp(26), dp(34), dp(22));
+        } else {
+            main.setPadding(dp(HANDHELD_PADDING_DP), dp(12), dp(HANDHELD_PADDING_DP), 0);
+        }
 
         main.addView(createMainHeader());
 
@@ -153,14 +177,28 @@ public final class MainActivity extends Activity {
                 0,
                 1));
 
-        root.addView(main, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        root.addView(main, television
+                ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1)
+                : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         return root;
     }
 
-    private LinearLayout createLeftRail() {
+    private void configureGrid() {
+        if (television) {
+            gridColumns = WatchlistConfig.gridColumns();
+            return;
+        }
+
+        int usableWidthDp = getResources().getConfiguration().screenWidthDp - 2 * HANDHELD_PADDING_DP;
+        gridColumns = WatchlistConfig.handheldGridColumns(usableWidthDp);
+        tileWidthDp = usableWidthDp / gridColumns - HANDHELD_TILE_MARGIN_DP;
+    }
+
+    /** Left rail on TV, scrollable top bar on phones and tablets. */
+    private LinearLayout createNavigation() {
         LinearLayout rail = new LinearLayout(this);
-        rail.setOrientation(LinearLayout.VERTICAL);
-        rail.setPadding(dp(10), dp(18), dp(10), dp(18));
+        rail.setOrientation(television ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        rail.setPadding(dp(10), dp(television ? 18 : 8), dp(10), dp(television ? 18 : 8));
         rail.setBackgroundColor(Color.rgb(18, 24, 31));
 
         TextView heading = new TextView(this);
@@ -169,7 +207,9 @@ public final class MainActivity extends Activity {
         heading.setTextSize(19);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         heading.setPadding(dp(8), 0, dp(8), dp(16));
-        rail.addView(heading);
+        if (television) {
+            rail.addView(heading);
+        }
 
         allButton = railButton(getString(R.string.nav_all));
         allButton.setOnClickListener(view -> selectMediaType(BrowsingState.MEDIA_ALL));
@@ -183,7 +223,7 @@ public final class MainActivity extends Activity {
         tvButton.setOnClickListener(view -> selectMediaType(BrowsingState.MEDIA_TV));
         rail.addView(tvButton);
 
-        rail.addView(spacer(1, dp(18)));
+        rail.addView(television ? spacer(1, dp(18)) : spacer(dp(8), 1));
 
         onPlexCheckbox = railCheckbox(getString(R.string.rail_on_plex));
         onPlexCheckbox.setOnClickListener(view -> toggleAvailabilityService(BrowsingState.SERVICE_PLEX));
@@ -209,11 +249,12 @@ public final class MainActivity extends Activity {
         unavailableCheckbox.setOnClickListener(view -> toggleUnavailable());
         rail.addView(unavailableCheckbox);
 
-        rail.addView(spacer(1, 0), new LinearLayout.LayoutParams(1, 0, 1));
-
         ImageButton searchButton = iconButton(R.drawable.ic_search, getString(R.string.action_search));
         searchButton.setEnabled(false);
-        rail.addView(searchButton);
+        if (television) {
+            rail.addView(spacer(1, 0), new LinearLayout.LayoutParams(1, 0, 1));
+            rail.addView(searchButton);
+        }
 
         wireRailFocusLinks(searchButton);
         return rail;
@@ -449,7 +490,9 @@ public final class MainActivity extends Activity {
 
         FrameLayout artworkFrame = new FrameLayout(this);
         artworkFrame.setBackgroundColor(Color.rgb(42, 48, 56));
-        tile.addView(artworkFrame, new LinearLayout.LayoutParams(dp(118), dp(168)));
+        tile.addView(artworkFrame, new LinearLayout.LayoutParams(
+                dp(tileWidthDp - 10),
+                dp(posterHeightDp())));
 
         ImageView artwork = new ImageView(this);
         artwork.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -487,7 +530,7 @@ public final class MainActivity extends Activity {
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setGravity(Gravity.CENTER_VERTICAL);
-        tile.addView(title, new LinearLayout.LayoutParams(dp(118), dp(36)));
+        tile.addView(title, new LinearLayout.LayoutParams(dp(tileWidthDp - 10), dp(36)));
 
         TextView badge = new TextView(this);
         badge.setText(formatAvailability(item));
@@ -496,18 +539,26 @@ public final class MainActivity extends Activity {
         badge.setMaxLines(1);
         badge.setGravity(Gravity.CENTER);
         badge.setBackground(badgeBackground(item));
-        tile.addView(badge, new LinearLayout.LayoutParams(dp(118), dp(24)));
+        tile.addView(badge, new LinearLayout.LayoutParams(dp(tileWidthDp - 10), dp(24)));
 
         GridLayout.LayoutParams layoutParams = new GridLayout.LayoutParams();
-        layoutParams.width = dp(POSTER_TILE_WIDTH_DP);
-        layoutParams.height = dp(236);
-        layoutParams.setMargins(0, 0, dp(POSTER_TILE_RIGHT_MARGIN_DP), dp(10));
+        layoutParams.width = dp(tileWidthDp);
+        layoutParams.height = dp(posterHeightDp() + 68);
+        layoutParams.setMargins(
+                0,
+                0,
+                dp(television ? POSTER_TILE_RIGHT_MARGIN_DP : HANDHELD_TILE_MARGIN_DP),
+                dp(10));
         tile.setLayoutParams(layoutParams);
         return tile;
     }
 
+    private int posterHeightDp() {
+        return (tileWidthDp - 10) * 168 / 118;
+    }
+
     private void updateGridColumnsForAvailableWidth() {
-        if (posterGrid == null || posterScrollView == null) {
+        if (!television || posterGrid == null || posterScrollView == null) {
             return;
         }
 
@@ -804,9 +855,9 @@ public final class MainActivity extends Activity {
             updateControlStyles();
         });
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(42));
-        params.setMargins(0, 0, 0, dp(6));
+                television ? LinearLayout.LayoutParams.MATCH_PARENT : LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(television ? 42 : 48));
+        params.setMargins(0, 0, dp(television ? 0 : 8), dp(television ? 6 : 0));
         checkbox.setLayoutParams(params);
         return checkbox;
     }
@@ -819,7 +870,7 @@ public final class MainActivity extends Activity {
         button.setTextSize(16);
         button.setTextColor(Color.WHITE);
         button.setFocusable(true);
-        button.setMinWidth(dp(118));
+        button.setMinWidth(dp(television ? 118 : 72));
         button.setMinHeight(dp(48));
         button.setBackground(controlBackground(false, false));
         button.setOnFocusChangeListener((view, hasFocus) -> updateControlStyles());

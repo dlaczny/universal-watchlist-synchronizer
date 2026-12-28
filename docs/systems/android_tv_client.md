@@ -55,6 +55,13 @@ backend DTOs through `WatchlistApiClient`.
 - Details show one `Open in ...` button per [streaming link](../integrations/justwatch.md)
   and `Play from library` for Plex titles, which plays in Plezy or opens Plex.
 
+# Phones And Tablets
+
+The same APK runs on phones and tablets. There the left rail becomes a
+scrollable top bar, the grid has at least three columns, and details scroll
+vertically with full-width action buttons. Streaming buttons use `androidUrl`
+instead of `androidTvUrl`.
+
 # Availability Badges
 
 - `available_on_plex` renders as Plex availability.

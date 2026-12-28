@@ -3,6 +3,8 @@ package com.watchlist.tv;
 public final class WatchlistConfig {
     private static final int MIN_GRID_COLUMNS = 5;
     private static final int MAX_GRID_COLUMNS = 9;
+    private static final int MIN_HANDHELD_GRID_COLUMNS = 3;
+    private static final int HANDHELD_TILE_STRIDE_DP = 130;
 
     private WatchlistConfig() {
     }
@@ -21,6 +23,13 @@ public final class WatchlistConfig {
 
     public static int gridColumns() {
         return clampGridColumns(BuildConfig.WATCHLIST_GRID_COLUMNS);
+    }
+
+    /** Poster columns on phones and tablets, which use the full width in dp. */
+    static int handheldGridColumns(int usableWidthDp) {
+        return Math.max(
+                MIN_HANDHELD_GRID_COLUMNS,
+                Math.min(MAX_GRID_COLUMNS, usableWidthDp / HANDHELD_TILE_STRIDE_DP));
     }
 
     static int clampGridColumns(int value) {

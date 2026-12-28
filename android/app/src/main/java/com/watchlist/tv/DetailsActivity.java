@@ -18,6 +18,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -44,12 +45,16 @@ public final class DetailsActivity extends Activity {
     private TextView errorView;
     private LinearLayout actionsView;
     private Button primaryActionButton;
+    private boolean television;
     private volatile boolean destroyed;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        television = ExternalAppLauncher.isTelevision(this);
+        if (television) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
 
         WatchlistItem item = (WatchlistItem) getIntent().getSerializableExtra(EXTRA_ITEM);
         if (item == null) {
@@ -93,16 +98,28 @@ public final class DetailsActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
         LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.HORIZONTAL);
-        content.setGravity(Gravity.CENTER_VERTICAL);
-        content.setPadding(dp(72), dp(54), dp(72), dp(54));
-        root.addView(content, new FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams fullSize = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
+                FrameLayout.LayoutParams.MATCH_PARENT);
+        if (television) {
+            content.setOrientation(LinearLayout.HORIZONTAL);
+            content.setGravity(Gravity.CENTER_VERTICAL);
+            content.setPadding(dp(72), dp(54), dp(72), dp(54));
+            root.addView(content, fullSize);
+        } else {
+            content.setOrientation(LinearLayout.VERTICAL);
+            content.setPadding(dp(20), dp(20), dp(20), dp(20));
+            ScrollView contentScroll = new ScrollView(this);
+            contentScroll.setFitsSystemWindows(true);
+            contentScroll.addView(content);
+            root.addView(contentScroll, fullSize);
+        }
 
         FrameLayout posterFrame = new FrameLayout(this);
         posterFrame.setBackgroundColor(Color.rgb(42, 48, 56));
-        content.addView(posterFrame, new LinearLayout.LayoutParams(dp(230), dp(345)));
+        content.addView(posterFrame, television
+                ? new LinearLayout.LayoutParams(dp(230), dp(345))
+                : new LinearLayout.LayoutParams(dp(150), dp(225)));
 
         posterView = new ImageView(this);
         posterView.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -121,12 +138,16 @@ public final class DetailsActivity extends Activity {
 
         LinearLayout details = new LinearLayout(this);
         details.setOrientation(LinearLayout.VERTICAL);
-        details.setPadding(dp(42), 0, 0, 0);
-        content.addView(details, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        details.setPadding(dp(television ? 42 : 0), dp(television ? 0 : 20), 0, 0);
+        content.addView(details, television
+                ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1)
+                : new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
 
         titleView = new TextView(this);
         titleView.setTextColor(Color.WHITE);
-        titleView.setTextSize(38);
+        titleView.setTextSize(television ? 38 : 28);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
         titleView.setMaxLines(2);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
@@ -145,15 +166,19 @@ public final class DetailsActivity extends Activity {
         details.addView(membershipView);
 
         actionsView = new LinearLayout(this);
-        actionsView.setOrientation(LinearLayout.HORIZONTAL);
+        actionsView.setOrientation(television ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         actionsParams.setMargins(0, dp(26), 0, dp(24));
-        HorizontalScrollView actionsScroll = new HorizontalScrollView(this);
-        actionsScroll.setHorizontalScrollBarEnabled(false);
-        actionsScroll.addView(actionsView);
-        details.addView(actionsScroll, actionsParams);
+        if (television) {
+            HorizontalScrollView actionsScroll = new HorizontalScrollView(this);
+            actionsScroll.setHorizontalScrollBarEnabled(false);
+            actionsScroll.addView(actionsView);
+            details.addView(actionsScroll, actionsParams);
+        } else {
+            details.addView(actionsView, actionsParams);
+        }
 
         primaryActionButton = actionButton();
         primaryActionButton.setOnClickListener(view -> openInPlayer());
@@ -163,7 +188,7 @@ public final class DetailsActivity extends Activity {
         overviewView.setTextColor(Color.WHITE);
         overviewView.setTextSize(18);
         overviewView.setLineSpacing(0, 1.1f);
-        overviewView.setMaxLines(5);
+        overviewView.setMaxLines(television ? 5 : Integer.MAX_VALUE);
         overviewView.setEllipsize(TextUtils.TruncateAt.END);
         details.addView(overviewView);
 
@@ -267,9 +292,9 @@ public final class DetailsActivity extends Activity {
 
     private LinearLayout.LayoutParams actionParams() {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
+                television ? LinearLayout.LayoutParams.WRAP_CONTENT : LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(58));
-        params.setMarginEnd(dp(14));
+        params.setMargins(0, 0, dp(television ? 14 : 0), dp(television ? 0 : 10));
         return params;
     }
 

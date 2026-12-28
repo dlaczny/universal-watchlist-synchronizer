@@ -7,6 +7,7 @@
   to movie details, and Crunchyroll to the default owned providers.
 - Android TV details open titles in the streaming app, or in Plezy/Plex when
   the movie is in the library.
+- The Android client also runs on phones and tablets with its own layout.
 
 ## 2026-07-19
 

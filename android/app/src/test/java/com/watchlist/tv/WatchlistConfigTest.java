@@ -47,4 +47,12 @@ public class WatchlistConfigTest {
 
         assertEquals(1, columns);
     }
+
+    @Test
+    public void handheldGridColumns_usesAtLeastThreeAndGrowsWithWidth() {
+        assertEquals(3, WatchlistConfig.handheldGridColumns(336));
+        assertEquals(3, WatchlistConfig.handheldGridColumns(387));
+        assertEquals(6, WatchlistConfig.handheldGridColumns(810));
+        assertEquals(9, WatchlistConfig.handheldGridColumns(2000));
+    }
 }
