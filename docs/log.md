@@ -22,7 +22,8 @@
   movie requests to [Radarr](integrations/radarr.md).
 - Search shows English titles and puts exact matches first.
 - Movie details show the state and progress of a requested download.
-- The Android client starts Browse with available titles and shows series progress.
+- The Android client has separate tabs for movies and series, both starting with
+  available titles, and shows series progress.
 - Added trial mood shelves and film series from TMDB keywords and collections.
 
 ## 2026-07-19

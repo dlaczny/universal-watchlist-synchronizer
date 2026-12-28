@@ -43,15 +43,16 @@ import java.util.concurrent.RejectedExecutionException;
 /** Home, Browse, Search, and the streaming service choice. A bottom bar switches them on phones, a left rail on TV. */
 public final class MainActivity extends Activity {
     private static final String STATE_SECTION = "section";
-    private static final String STATE_FILTER = "filter";
-    private static final String STATE_FILTERS = "filters";
+    private static final String STATE_MOVIES = "movies";
+    private static final String STATE_SERIES = "series";
     private static final String STATE_QUERY = "query";
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final int HOME = 0;
-    private static final int BROWSE = 1;
-    private static final int SEARCH = 2;
-    private static final int SERVICES = 3;
+    private static final int MOVIES = 1;
+    private static final int SERIES = 2;
+    private static final int SEARCH = 3;
+    private static final int SERVICES = 4;
     private static final int HOME_SAGAS = 6;
     private static final int ROW_LIMIT = 20;
     private static final int TV_RAIL_DP = 92;
@@ -69,7 +70,7 @@ public final class MainActivity extends Activity {
     // Separate, because a Plex refresh can keep the other thread busy.
     private final ExecutorService searchExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final LinearLayout[] navigationItems = new LinearLayout[4];
+    private final LinearLayout[] navigationItems = new LinearLayout[5];
 
     private WatchlistApiClient apiClient;
     private RemoteImageLoader imageLoader;
@@ -79,8 +80,8 @@ public final class MainActivity extends Activity {
     private boolean failed;
     private boolean availabilityRefreshed;
     private int section = HOME;
-    private String filter = Catalog.FILTER_AVAILABLE;
-    private Filters filters = new Filters();
+    private BrowseTab movies = new BrowseTab(false);
+    private BrowseTab series = new BrowseTab(true);
     private Dialog dialog;
     private String query = "";
     private List<WatchlistItem> found = List.of();
@@ -114,8 +115,8 @@ public final class MainActivity extends Activity {
         }
         if (savedInstanceState != null) {
             section = savedInstanceState.getInt(STATE_SECTION);
-            filter = savedInstanceState.getString(STATE_FILTER, filter);
-            filters = (Filters) savedInstanceState.getSerializable(STATE_FILTERS);
+            movies = (BrowseTab) savedInstanceState.getSerializable(STATE_MOVIES);
+            series = (BrowseTab) savedInstanceState.getSerializable(STATE_SERIES);
             query = savedInstanceState.getString(STATE_QUERY, query);
         }
 
@@ -138,8 +139,8 @@ public final class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putInt(STATE_SECTION, section);
-        state.putString(STATE_FILTER, filter);
-        state.putSerializable(STATE_FILTERS, filters);
+        state.putSerializable(STATE_MOVIES, movies);
+        state.putSerializable(STATE_SERIES, series);
         state.putString(STATE_QUERY, query);
     }
 
@@ -314,7 +315,8 @@ public final class MainActivity extends Activity {
         bar.setGravity(Gravity.CENTER);
         bar.setBackgroundColor(Color.rgb(15, 20, 27));
         addNavigationItem(bar, HOME, R.drawable.ic_home, R.string.nav_home);
-        addNavigationItem(bar, BROWSE, R.drawable.ic_browse, R.string.nav_browse);
+        addNavigationItem(bar, MOVIES, R.drawable.ic_movies, R.string.nav_movies);
+        addNavigationItem(bar, SERIES, R.drawable.ic_series, R.string.filter_series);
         addNavigationItem(bar, SEARCH, R.drawable.ic_search, R.string.nav_search);
         addNavigationItem(bar, SERVICES, R.drawable.ic_services, R.string.nav_services);
         return bar;
@@ -364,6 +366,11 @@ public final class MainActivity extends Activity {
 
     private void showSection(int target) {
         boolean navigationFocused = navigation.hasFocus();
+        boolean hasSeries = !series.of(items).isEmpty();
+        navigationItems[SERIES].setVisibility(hasSeries ? View.VISIBLE : View.GONE);
+        if (target == SERIES && !hasSeries && !items.isEmpty()) {
+            target = HOME;
+        }
         section = target;
         updateGrid = null;
         focusResults = null;
@@ -377,13 +384,26 @@ public final class MainActivity extends Activity {
             hideKeyboard();
         }
 
-        View view = items.isEmpty()
-                ? createStatusView()
-                : target == HOME ? createHome() : target == BROWSE ? createBrowse() : target == SEARCH ? createSearch() : createServices();
+        View view = items.isEmpty() ? createStatusView() : createSection(target);
         content.addView(view, new FrameLayout.LayoutParams(MATCH, MATCH));
         styleNavigation();
         if (television && !navigationFocused) {
             view.requestFocus();
+        }
+    }
+
+    private View createSection(int target) {
+        switch (target) {
+            case MOVIES:
+                return createBrowse(movies);
+            case SERIES:
+                return createBrowse(series);
+            case SEARCH:
+                return createSearch();
+            case SERVICES:
+                return createServices();
+            default:
+                return createHome();
         }
     }
 
@@ -608,9 +628,10 @@ public final class MainActivity extends Activity {
             PosterCard more = rowCard(cards, cardWidth);
             more.showMore(getString(R.string.row_more));
             more.setOnClickListener(view -> {
-                filter = rowFilter;
-                filters.clear();
-                showSection(BROWSE);
+                BrowseTab tab = Catalog.FILTER_SERIES.equals(rowFilter) ? series : movies;
+                tab.source = tab.series ? Catalog.FILTER_AVAILABLE : rowFilter;
+                tab.filters.clear();
+                showSection(tab.series ? SERIES : MOVIES);
             });
         }
         rows.addView(block);
@@ -634,7 +655,7 @@ public final class MainActivity extends Activity {
 
     // Browse
 
-    private View createBrowse() {
+    private View createBrowse(BrowseTab tab) {
         LinearLayout column = createColumn();
         int edge = dp(television ? 28 : 16);
 
@@ -665,10 +686,10 @@ public final class MainActivity extends Activity {
         column.addView(gridFrame, new LinearLayout.LayoutParams(MATCH, 0, 1));
 
         updateGrid = () -> {
-            List<WatchlistItem> shown = filters.apply(Catalog.filter(items, filter));
-            title.setText(filterName(filter));
+            List<WatchlistItem> shown = tab.filters.apply(Catalog.filter(tab.of(items), tab.source));
+            title.setText(filterName(tab.source));
             count.setText(getResources().getQuantityString(R.plurals.title_count, shown.size(), shown.size()));
-            int active = filters.count();
+            int active = tab.filters.count();
             filterButton.setText(active == 0
                     ? getString(R.string.filters_button)
                     : getString(R.string.filters_button_count, active));
@@ -676,22 +697,23 @@ public final class MainActivity extends Activity {
                     filterButton, active == 0 ? Ui.SURFACE_HIGH : Ui.ACCENT, active == 0 ? Ui.TEXT : Ui.BACKGROUND);
             for (int index = 0; index < chips.getChildCount(); index++) {
                 TextView chip = (TextView) chips.getChildAt(index);
-                boolean selected = filter.equals(chip.getTag());
+                boolean selected = tab.source.equals(chip.getTag());
                 Ui.styleButton(chip, selected ? Ui.ACCENT : Ui.SURFACE_HIGH, selected ? Ui.BACKGROUND : Ui.TEXT);
             }
             showInGrid(shown, getString(R.string.message_empty));
         };
         Runnable update = updateGrid;
         filterButton.setOnClickListener(view -> {
-            dialog = new FilterDialog(this, television, Catalog.filter(items, filter), filters, () -> {
+            List<WatchlistItem> listed = Catalog.filter(tab.of(items), tab.source);
+            dialog = new FilterDialog(this, television, listed, tab.filters, () -> {
                 update.run();
                 grid.setSelection(0);
             });
             dialog.show();
         });
-        List<String> options = Catalog.filters(items);
-        if (!options.contains(filter)) {
-            filter = options.get(0);
+        List<String> options = Catalog.filters(tab.of(items));
+        if (!options.contains(tab.source)) {
+            tab.source = options.get(0);
         }
         for (String option : options) {
             TextView chip = Ui.button(this, filterName(option), Ui.SURFACE_HIGH, Ui.TEXT);
@@ -699,7 +721,7 @@ public final class MainActivity extends Activity {
             chip.setTextSize(15);
             chip.setPadding(dp(16), 0, dp(16), 0);
             chip.setOnClickListener(view -> {
-                filter = option;
+                tab.source = option;
                 updateGrid.run();
                 grid.setSelection(0);
             });

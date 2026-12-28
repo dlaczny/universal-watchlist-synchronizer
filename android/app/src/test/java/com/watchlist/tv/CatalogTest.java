@@ -26,7 +26,7 @@ public class CatalogTest {
     public void filter_selectsTitlesInSourceOrder() {
         assertEquals("none,hbo,both", ids(Catalog.filter(items, Catalog.FILTER_ALL)));
         assertEquals("hbo,both", ids(Catalog.filter(items, Catalog.FILTER_STREAMING)));
-        assertEquals("plex,hbo,both", ids(Catalog.filter(items, Catalog.FILTER_AVAILABLE)));
+        assertEquals("hbo,both,plex", ids(Catalog.filter(items, Catalog.FILTER_AVAILABLE)));
         assertEquals("both", ids(Catalog.filter(items, Catalog.PRIME)));
         assertEquals("plex,both", ids(Catalog.filter(items, Catalog.PLEX)));
         assertEquals("plex", ids(Catalog.filter(items, Catalog.FILTER_PLEX_ONLY)));
@@ -91,6 +91,8 @@ public class CatalogTest {
         assertEquals("hbo,series", ids(Catalog.filter(mixed, Catalog.FILTER_AVAILABLE)));
         assertEquals("series,missing", ids(Catalog.filter(mixed, Catalog.FILTER_SERIES)));
         assertEquals("hbo,none,missing,series", ids(Catalog.filter(mixed, Catalog.FILTER_ALL)));
+        assertEquals("missing,series", ids(new BrowseTab(true).of(mixed)));
+        assertEquals("hbo,none", ids(new BrowseTab(false).of(mixed)));
         assertEquals(1, Catalog.titlesLosingEveryService(
                 mixed, List.of(new StreamingService(1899, "HBO Max", false))));
     }

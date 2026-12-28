@@ -71,7 +71,7 @@ final class Catalog {
     static List<String> filters(List<WatchlistItem> items) {
         List<String> candidates = new ArrayList<>(List.of(FILTER_AVAILABLE, FILTER_STREAMING));
         candidates.addAll(streamingServices(items));
-        candidates.addAll(List.of(PLEX, FILTER_SERIES, FILTER_PLEX_ONLY));
+        candidates.addAll(List.of(PLEX, FILTER_PLEX_ONLY));
         candidates.addAll(moods(items));
         candidates.addAll(sagas(items));
         candidates.addAll(List.of(FILTER_ALL, FILTER_UNAVAILABLE));
@@ -201,14 +201,16 @@ final class Catalog {
 
     /**
      * Matching titles in source order, movies before series. Among the series alone, those that
-     * can be watched now come first.
+     * can be watched now come first; among the available titles, those from the watchlist.
      */
     static List<WatchlistItem> filter(List<WatchlistItem> items, String filter) {
         List<WatchlistItem> result = new ArrayList<>();
         List<WatchlistItem> later = new ArrayList<>();
         for (WatchlistItem item : items) {
             if (matches(item, filter)) {
-                boolean last = FILTER_SERIES.equals(filter) ? services(item).isEmpty() : isSeries(item);
+                boolean last = FILTER_SERIES.equals(filter)
+                        ? services(item).isEmpty()
+                        : isSeries(item) || FILTER_AVAILABLE.equals(filter) && matches(item, FILTER_PLEX_ONLY);
                 (last ? later : result).add(item);
             }
         }
