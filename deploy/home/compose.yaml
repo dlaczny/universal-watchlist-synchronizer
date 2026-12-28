@@ -39,10 +39,18 @@ services:
       MdbList__ApiKey: ${MDBLIST_API_KEY:-}
       Radarr__BaseUrl: ${RADARR_URL:-}
       Radarr__ApiKey: ${RADARR_API_KEY:-}
+      Sonarr__BaseUrl: ${SONARR_URL:-}
+      Sonarr__ApiKey: ${SONARR_API_KEY:-}
+      # Set TRAKT_ENABLED=true and TRAKT_CLIENT_ID to turn TV shows on.
+      Trakt__Enabled: ${TRAKT_ENABLED:-false}
+      Trakt__ClientId: ${TRAKT_CLIENT_ID:-}
+      DataProtection__KeyRingPath: /var/lib/watchlist/keyring
       Scrob__Enabled: "false"
       TV_SYNC_APPLY: "false"
     ports:
       - "${WATCHLIST_API_PORT:-5000}:8080"
+    volumes:
+      - keyring:/var/lib/watchlist/keyring
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777
@@ -77,3 +85,4 @@ services:
 
 volumes:
   mongo-data:
+  keyring:

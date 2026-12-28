@@ -12,6 +12,9 @@ version: 1.2.0
 
 # Historical runtime integration retirement
 
+This describes the default, with `Trakt:Enabled=false`. The optional source added
+on 2026-12-28 is described in [Trakt TV Source](trakt_source.md).
+
 Trakt has no live runtime registration. The backend does not bind Trakt
 options, create a Trakt HTTP or OAuth client, decrypt an access token, poll a
 device flow, or schedule a Trakt read. The former routes are retained only as

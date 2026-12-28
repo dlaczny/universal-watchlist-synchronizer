@@ -18,6 +18,10 @@ public sealed class TraktOAuthClient(
 
     private const string UserAgent = "WatchlistApp/1.0 (+https://github.com/dlaczny/universal-watchlist-synchronizer)";
 
+    private string? OptionalClientSecret => string.IsNullOrWhiteSpace(options.Value.ClientSecret)
+        ? null
+        : options.Value.ClientSecret;
+
     public async Task<TraktDeviceCode> StartDeviceAsync(CancellationToken cancellationToken)
     {
         using HttpClient httpClient = httpClientFactory.CreateClient(HttpClientName);
@@ -56,7 +60,7 @@ public sealed class TraktOAuthClient(
         DeviceTokenRequest payload = new(
             deviceCode,
             options.Value.ClientId,
-            options.Value.ClientSecret);
+            OptionalClientSecret);
         using HttpResponseMessage response = await PostAsync(
             httpClient,
             "/oauth/device/token",
@@ -94,7 +98,7 @@ public sealed class TraktOAuthClient(
         RefreshTokenRequest payload = new(
             refreshToken,
             options.Value.ClientId,
-            options.Value.ClientSecret,
+            OptionalClientSecret,
             options.Value.RedirectUri,
             "refresh_token");
         using HttpResponseMessage response = await PostAsync(
@@ -226,7 +230,7 @@ public sealed class TraktOAuthClient(
     private sealed record DeviceTokenRequest(
         [property: JsonPropertyName("code")] string Code,
         [property: JsonPropertyName("client_id")] string ClientId,
-        [property: JsonPropertyName("client_secret")] string ClientSecret)
+        [property: JsonPropertyName("client_secret"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClientSecret)
     {
         public override string ToString()
         {
@@ -237,7 +241,7 @@ public sealed class TraktOAuthClient(
     private sealed record RefreshTokenRequest(
         [property: JsonPropertyName("refresh_token")] string RefreshToken,
         [property: JsonPropertyName("client_id")] string ClientId,
-        [property: JsonPropertyName("client_secret")] string ClientSecret,
+        [property: JsonPropertyName("client_secret"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ClientSecret,
         [property: JsonPropertyName("redirect_uri")] string RedirectUri,
         [property: JsonPropertyName("grant_type")] string GrantType)
     {

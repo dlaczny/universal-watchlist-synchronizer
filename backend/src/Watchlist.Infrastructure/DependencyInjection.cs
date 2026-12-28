@@ -176,6 +176,9 @@ public static class DependencyInjection
         services.AddSingleton<ScrobTvSourceCollector>();
         services.AddSingleton<IScrobTvSourceCollector>(serviceProvider =>
             serviceProvider.GetRequiredService<ScrobTvSourceCollector>());
+        services.AddSingleton<ITvSourceFingerprintReader>(serviceProvider =>
+            serviceProvider.GetRequiredService<IScrobTvClient>());
+        services.AddTraktTvSource(configuration);
         services.AddSingleton<IWatchlistReadRepository, MongoWatchlistReadRepository>();
         services.AddSingleton<IWatchlistExportRepository, MongoWatchlistExportRepository>();
         services.AddSingleton<IWatchlistWriteRepository, MongoWatchlistWriteRepository>();
@@ -241,6 +244,13 @@ public static class DependencyInjection
         // Radarr reads metadata from the internet before it answers.
         services.AddHttpClient<IMovieDownloadClient, RadarrDownloadClient>(httpClient =>
             httpClient.Timeout = TimeSpan.FromSeconds(60));
+        services.AddOptions<SonarrOptions>()
+            .Bind(configuration.GetSection(SonarrOptions.SectionName))
+            .Validate(options => string.IsNullOrWhiteSpace(options.BaseUrl)
+                || Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out _), "Sonarr:BaseUrl must be absolute.")
+            .ValidateOnStart();
+        services.AddHttpClient<ISeriesDownloadClient, SonarrDownloadClient>(httpClient =>
+            httpClient.Timeout = TimeSpan.FromSeconds(60));
         services.AddOptions<MdbListOptions>()
             .Bind(configuration.GetSection(MdbListOptions.SectionName))
             .Validate(
@@ -274,6 +284,8 @@ public static class DependencyInjection
         });
         services.AddSingleton<ITmdbTvMetadataClient, TmdbTvMetadataClient>();
         services.AddSingleton<ITmdbTvEnrichmentService, TmdbTvEnrichmentService>();
+        bool traktEnabled = configuration.GetValue<bool>(
+            $"{TraktOptions.SectionName}:{nameof(TraktOptions.Enabled)}");
         services.AddSingleton<ITvSyncService>(serviceProvider =>
         {
             ScrobOptions scrobOptions = serviceProvider
@@ -281,7 +293,7 @@ public static class DependencyInjection
                 .Value;
             return TvSyncService.CreateScrob(
                 serviceProvider.GetRequiredService<IScrobTvSourceCollector>(),
-                scrobOptions.ListId,
+                traktEnabled ? TraktTvSource.WatchlistId : scrobOptions.ListId,
                 serviceProvider.GetRequiredService<ITmdbTvEnrichmentService>(),
                 serviceProvider.GetRequiredService<ITvGenerationRepository>(),
                 serviceProvider.GetRequiredService<ITvGenerationRetentionService>(),
@@ -292,7 +304,8 @@ public static class DependencyInjection
         services.AddHostedService<LegacyTvMigrationHostedService>();
         services.AddHostedService<MongoBootstrapHostedService>();
         services.AddHostedService<TmdbProviderCatalogHostedService>();
-        if (configuration.GetValue($"{ScrobOptions.SectionName}:{nameof(ScrobOptions.Enabled)}", true))
+        if (traktEnabled
+            || configuration.GetValue($"{ScrobOptions.SectionName}:{nameof(ScrobOptions.Enabled)}", true))
         {
             services.AddHostedService<TvSyncHostedService>();
         }

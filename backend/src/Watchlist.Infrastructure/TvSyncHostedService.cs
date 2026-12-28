@@ -8,10 +8,10 @@ using Watchlist.Domain;
 namespace Watchlist.Infrastructure;
 
 /// <summary>
-/// Polls Scrob source fingerprints and publishes complete TV generations when due.
+/// Polls the TV source fingerprint and publishes complete TV generations when due.
 /// </summary>
 public sealed class TvSyncHostedService(
-    IScrobTvClient scrobClient,
+    ITvSourceFingerprintReader sourceReader,
     ITvGenerationRepository generationRepository,
     ITvSyncService syncService,
     TimeProvider timeProvider,
@@ -77,7 +77,7 @@ public sealed class TvSyncHostedService(
             return;
         }
 
-        ScrobTvSourceFingerprint currentFingerprint = await scrobClient
+        ScrobTvSourceFingerprint currentFingerprint = await sourceReader
             .GetFingerprintAsync(configured.ListId, cancellationToken)
             .ConfigureAwait(false);
         TvGenerationKind? activity = TvSyncSchedule.Decide(

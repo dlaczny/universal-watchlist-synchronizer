@@ -14,7 +14,7 @@ namespace Watchlist.Infrastructure;
 public sealed class TraktTvClient(
     IHttpClientFactory httpClientFactory,
     IOptions<TraktOptions> options,
-    TimeProvider? timeProvider = null) : ITraktTvClient
+    TimeProvider? timeProvider = null) : ITraktTvClient, ITraktProgressClient
 {
     public const string HttpClientName = "TraktTv";
 
@@ -250,6 +250,102 @@ public sealed class TraktTvClient(
             .ThenBy(episode => episode.TraktEpisodeId)
             .ToArray();
         return Array.AsReadOnly(orderedEpisodes);
+    }
+
+    public async Task<IReadOnlyList<TraktWatchedShow>> GetWatchedShowsAsync(
+        string accessToken,
+        CancellationToken cancellationToken)
+    {
+        int pageSize = GetPageSize();
+        IReadOnlyList<WatchedShowResponse> shows = await ReadUntilEmptyAsync<WatchedShowResponse>(
+            accessToken,
+            page => $"/sync/watched/shows?extended=progress&page={page}&limit={pageSize}",
+            show => MapShowIds(show.Show?.Ids).TraktId,
+            cancellationToken).ConfigureAwait(false);
+        return shows
+            .Select(show => new TraktWatchedShow(
+                MapShowIds(show.Show?.Ids),
+                (show.Seasons ?? throw new TraktParseException())
+                    .SelectMany(season => (season?.Episodes ?? throw new TraktParseException())
+                        .Select(episode => MapWatchedEpisode(season.Number, episode)))
+                    .ToArray()))
+            .ToArray();
+    }
+
+    public async Task<IReadOnlyList<TraktUpNextShow>> GetUpNextAsync(
+        string accessToken,
+        CancellationToken cancellationToken)
+    {
+        int pageSize = GetPageSize();
+        IReadOnlyList<UpNextResponse> shows = await ReadUntilEmptyAsync<UpNextResponse>(
+            accessToken,
+            page => $"/sync/progress/up_next?page={page}&limit={pageSize}",
+            show => MapShowIds(show.Show?.Ids).TraktId,
+            cancellationToken).ConfigureAwait(false);
+        return shows
+            .Where(show => show.Progress?.NextEpisode is not null)
+            .Select(show =>
+            {
+                EpisodeResponse episode = show.Progress!.NextEpisode!;
+                TraktSeasonEpisode mapped = MapEpisode(episode);
+                return new TraktUpNextShow(
+                    MapShowIds(show.Show?.Ids),
+                    mapped.SeasonNumber,
+                    mapped.EpisodeNumber,
+                    episode.Ids?.Tmdb is int tmdbId and > 0 ? tmdbId : null);
+            })
+            .ToArray();
+    }
+
+    /// <summary>Trakt sends placeholder page counts here, so only an empty page ends the list.</summary>
+    private async Task<IReadOnlyList<TResponse>> ReadUntilEmptyAsync<TResponse>(
+        string accessToken,
+        Func<int, string> requestPath,
+        Func<TResponse, long> identity,
+        CancellationToken cancellationToken)
+        where TResponse : class
+    {
+        using HttpClient httpClient = CreateHttpClient();
+        HashSet<long> identities = [];
+        List<TResponse> results = [];
+        for (int page = 1; page <= MaximumPageCount; page++)
+        {
+            using HttpResponseMessage response = await SendAsync(
+                httpClient,
+                requestPath(page),
+                accessToken,
+                cancellationToken).ConfigureAwait(false);
+            EnsureSuccess(response);
+            IReadOnlyList<TResponse?> items = await ReadJsonAsync<List<TResponse?>>(
+                response,
+                cancellationToken).ConfigureAwait(false);
+            if (items.Count == 0)
+            {
+                return results;
+            }
+
+            foreach (TResponse? item in items)
+            {
+                if (item is null || !identities.Add(identity(item)))
+                {
+                    throw new TraktParseException();
+                }
+
+                results.Add(item);
+            }
+        }
+
+        throw new TraktParseException();
+    }
+
+    private static TraktWatchedEpisode MapWatchedEpisode(int? seasonNumber, WatchedEpisodeResponse? episode)
+    {
+        return seasonNumber is >= 0 && episode is { Number: > 0, LastWatchedAt: not null }
+            ? new TraktWatchedEpisode(
+                seasonNumber.Value,
+                episode.Number.Value,
+                episode.LastWatchedAt.Value.ToUniversalTime())
+            : throw new TraktParseException();
     }
 
     private async Task<TraktPagedResult<TOutput>> ReadPaginatedAsync<TResponse, TOutput>(
@@ -696,5 +792,25 @@ public sealed class TraktTvClient(
 
     private sealed record EpisodeIdsResponse(
         [property: JsonPropertyName("trakt")] long? Trakt,
-        [property: JsonPropertyName("tvdb")] int? Tvdb);
+        [property: JsonPropertyName("tvdb")] int? Tvdb,
+        [property: JsonPropertyName("tmdb")] int? Tmdb = null);
+
+    private sealed record WatchedShowResponse(
+        [property: JsonPropertyName("show")] ShowResponse? Show,
+        [property: JsonPropertyName("seasons")] IReadOnlyList<WatchedSeasonResponse?>? Seasons);
+
+    private sealed record WatchedSeasonResponse(
+        [property: JsonPropertyName("number")] int? Number,
+        [property: JsonPropertyName("episodes")] IReadOnlyList<WatchedEpisodeResponse?>? Episodes);
+
+    private sealed record WatchedEpisodeResponse(
+        [property: JsonPropertyName("number")] int? Number,
+        [property: JsonPropertyName("last_watched_at")] DateTimeOffset? LastWatchedAt);
+
+    private sealed record UpNextResponse(
+        [property: JsonPropertyName("show")] ShowResponse? Show,
+        [property: JsonPropertyName("progress")] UpNextProgressResponse? Progress);
+
+    private sealed record UpNextProgressResponse(
+        [property: JsonPropertyName("next_episode")] EpisodeResponse? NextEpisode);
 }

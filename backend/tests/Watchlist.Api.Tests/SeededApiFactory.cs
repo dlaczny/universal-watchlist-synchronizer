@@ -26,7 +26,8 @@ public sealed class SeededApiFactory(
     Exception? tvSyncException = null,
     List<string>? capturedLogs = null,
     bool useProductionCombinedSyncService = false,
-    bool serveLegacyTvGeneration = false) : WebApplicationFactory<Program>
+    bool serveLegacyTvGeneration = false,
+    bool traktEnabled = false) : WebApplicationFactory<Program>
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -34,6 +35,12 @@ public sealed class SeededApiFactory(
         builder.UseSetting("Scrob:BaseUrl", "https://scrob.example.test");
         builder.UseSetting("Scrob:ApiKey", "seeded-scrob-api-key");
         builder.UseSetting("Scrob:ListId", "42");
+
+        if (traktEnabled)
+        {
+            builder.UseSetting("Trakt:Enabled", "true");
+            builder.UseSetting("Trakt:ClientId", "seeded-trakt-client-id");
+        }
 
         if (syncApiKey is not null)
         {

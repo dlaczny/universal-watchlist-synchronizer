@@ -227,6 +227,8 @@ presence:
 
 These are exact route mappings, not a catch-all under `/api/integrations`.
 They never redirect, issue a token, contact Trakt, or read/write MongoDB.
+This applies while `Trakt:Enabled` is false. When it is true, the same routes
+connect the account, as described in [Trakt](../integrations/trakt_source.md).
 
 # Image Proxies
 

@@ -13,6 +13,10 @@ version: 2.0.0
 
 # Source And Publication Boundary
 
+`Trakt:Enabled` replaces Scrob with [Trakt](../integrations/trakt_source.md) as the
+source. The rest of this document applies to both; Scrob request details apply
+only to Scrob.
+
 Scrob is the active repository runtime TV source and schema v3 is the only
 normal public and worker contract. The separately recorded production rollout
 may remain under its rollback hold until later operational tasks complete;
@@ -95,8 +99,7 @@ nothing; the previous published pointer remains readable.
 The hosted service polls the Scrob source fingerprint every five minutes and
 runs a scheduled full generation every six hours. A changed fingerprint may
 request a full generation; an unchanged poll does not publish a duplicate.
-No live Trakt activity cursor or Trakt pagination participates in scheduling
-or collection.
+With Trakt, the activity cursor answers the poll when nothing changed.
 
 # Generation Retention
 

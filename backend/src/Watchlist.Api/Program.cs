@@ -130,6 +130,8 @@ app.MapPost("/api/requests/movies", async (
     };
 });
 
+app.MapSeriesRequestEndpoints();
+
 app.MapGet("/api/settings/streaming-services", async (
     StreamingServiceSelectionService selectionService,
     CancellationToken cancellationToken) =>

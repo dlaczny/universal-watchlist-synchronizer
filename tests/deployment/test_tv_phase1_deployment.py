@@ -99,7 +99,7 @@ def test_tv_phase_one_deployment_contract_is_secret_safe_and_mutation_locked() -
         assert production_worker["environment"][gate] == f"${{{gate}:-false}}"
     assert ":/app/tv-ro" not in PRODUCTION_COMPOSE.read_text(encoding="utf-8")
     assert "sync_tv.py" in (ROOT / "workers" / "vod-filter" / "Dockerfile").read_text(encoding="utf-8")
-    assert "/var/lib/watchlist/keyring" not in dockerfile
+    assert "install -d -o app -g app -m 0700 /var/lib/watchlist/keyring" in dockerfile
     assert "data-protection-keys" not in deploy_script
     assert "KEYRING_DIR" not in deploy_script
 

@@ -3,12 +3,8 @@ namespace Watchlist.Application;
 /// <summary>
 /// Reads the complete API-key-authenticated Scrob state required by TV publication.
 /// </summary>
-public interface IScrobTvClient
+public interface IScrobTvClient : ITvSourceFingerprintReader
 {
-    Task<ScrobTvSourceFingerprint> GetFingerprintAsync(
-        int listId,
-        CancellationToken cancellationToken);
-
     Task<ScrobWatchlistRead> GetWatchlistAsync(
         int listId,
         CancellationToken cancellationToken);

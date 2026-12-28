@@ -225,4 +225,27 @@ public sealed class TvOptionsTests
             && descriptor.ImplementationType == typeof(TvSyncHostedService)
             && descriptor.Lifetime == ServiceLifetime.Singleton);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AddWatchlistInfrastructure_TraktSwitchSelectsTheTvSource(bool traktEnabled)
+    {
+        ServiceCollection services = new();
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Scrob:Enabled"] = "false",
+                ["Trakt:Enabled"] = traktEnabled.ToString(),
+                ["Trakt:ClientId"] = "client-id"
+            })
+            .Build();
+        services.AddWatchlistInfrastructure(configuration);
+
+        services.Any(descriptor => descriptor.ServiceType == typeof(TraktTvSource)).Should().Be(traktEnabled);
+        services.Any(descriptor => descriptor.ImplementationType == typeof(TvSyncHostedService))
+            .Should().Be(traktEnabled);
+        services.Any(descriptor => descriptor.ImplementationType == typeof(TraktDeviceAuthorizationHostedService))
+            .Should().Be(traktEnabled);
+    }
 }
