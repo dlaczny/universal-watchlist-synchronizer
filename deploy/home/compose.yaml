@@ -30,6 +30,7 @@ services:
     mem_limit: 512m
     environment:
       ASPNETCORE_ENVIRONMENT: Production
+      Sync__ApiKey: ${SYNC_API_KEY:?SYNC_API_KEY is required}
       MongoDb__ConnectionString: mongodb://mongo:27017
       Letterboxd__WatchlistUrl: ${LETTERBOXD_WATCHLIST_URL:?LETTERBOXD_WATCHLIST_URL is required}
       Tmdb__AccessToken: ${TMDB_ACCESS_TOKEN:?TMDB_ACCESS_TOKEN is required}
@@ -53,11 +54,14 @@ services:
   refresh:
     image: curlimages/curl:8.17.0
     restart: unless-stopped
+    environment:
+      SYNC_API_KEY: ${SYNC_API_KEY:?SYNC_API_KEY is required}
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
         while true; do
           if curl --silent --show-error --fail --max-time 3600 --output /dev/null \
+            --header "X-Watchlist-Sync-Key: $$SYNC_API_KEY" \
             --request POST http://watchlist-api:8080/api/sync/movies
           then echo "movie refresh finished"; sleep 21600
           else echo "movie refresh failed; next try in 15 minutes"; sleep 900

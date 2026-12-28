@@ -38,6 +38,7 @@ Keep port 5000 inside the home network. The stack has no sign-in.
 | `TMDB_ACCESS_TOKEN` | TMDB API Read Access Token. |
 | `PLEX_URL` | Plex LAN address, for example `http://192.0.2.10:32400`. |
 | `PLEX_TOKEN` | Plex token. |
+| `SYNC_API_KEY` | Any long random text. Only the refresh loop uses it. |
 | `WATCHLIST_API_PORT` | Optional, `5000` by default. |
 
 # Check
