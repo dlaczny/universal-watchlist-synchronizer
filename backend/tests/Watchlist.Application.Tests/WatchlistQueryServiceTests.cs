@@ -344,6 +344,28 @@ public sealed class WatchlistQueryServiceTests
         result.PrimaryActionTarget.Should().BeNull();
     }
 
+    [Theory]
+    [InlineData("movie-1")]
+    [InlineData("plex-movie-42")]
+    public async Task GetItemDetailsAsync_WhenPlexServerKnown_LinksToMovieInPlexApp(string id)
+    {
+        IReadOnlyList<WatchlistItem> items =
+        [
+            CreateItem("movie-1", MediaType.Movie, "Alien", AvailabilityStatus.AvailableOnPlex) with
+            {
+                PlexRatingKey = "42"
+            }
+        ];
+        PlexMovieDto movie = new("42", "Alien", 1979, "1", "Movies", null, null, 348, null, ServerId: "server-1");
+        WatchlistQueryService service = new(
+            new StubWatchlistReadRepository(items),
+            new StubPlexMovieInventoryRepository([movie]));
+
+        WatchlistItemDetailsDto? result = await service.GetItemDetailsAsync(id, CancellationToken.None);
+
+        result!.PlexUrl.Should().Be("plex://libraries/server-1/unmatched/%2Flibrary%2Fmetadata%2F42");
+    }
+
     [Fact]
     public async Task GetItemDetailsAsync_WhenItemMissing_ReturnsNull()
     {

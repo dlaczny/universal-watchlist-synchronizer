@@ -30,6 +30,12 @@ public sealed record WatchlistItemDetailsDto(
     bool PrimaryActionEnabled,
     string? PrimaryActionTarget)
 {
+    /// <summary>
+    /// Link that opens this movie in the Plex app for Android.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PlexUrl { get; init; }
+
     public IReadOnlyList<StreamingLinkDto> StreamingLinks { get; init; } = [];
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

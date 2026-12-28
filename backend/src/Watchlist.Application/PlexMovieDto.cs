@@ -13,4 +13,5 @@ public sealed record PlexMovieDto(
     DateTimeOffset LastSeenAt = default,
     string? Summary = null,
     string? PosterPath = null,
-    string? BackdropPath = null);
+    string? BackdropPath = null,
+    string? ServerId = null);

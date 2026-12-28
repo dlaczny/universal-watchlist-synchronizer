@@ -44,35 +44,24 @@ public class WatchlistItemDetailsTest {
     }
 
     @Test
-    public void showsPrimaryAction_whenDisabledAndStreamingLinkExists_returnsFalse() {
-        StreamingLink link = new StreamingLink("HBO Max", "https://web", null, null);
-
-        assertEquals(false, createActionDetails("letterboxd", "703", false, List.of(link)).showsPrimaryAction());
-        assertEquals(true, createActionDetails("letterboxd", "703", true, List.of(link)).showsPrimaryAction());
-        assertEquals(true, createActionDetails("letterboxd", "703", false, List.of()).showsPrimaryAction());
-    }
-
-    @Test
     public void plezyUrl_playsLetterboxdMovieByTmdbIdAndOtherwiseOpensPlezy() {
         assertEquals("plezy://play?type=movie&tmdb=703",
-                createActionDetails("letterboxd", "703", true, List.of()).plezyUrl());
+                createLibraryDetails("letterboxd").plezyUrl());
         assertEquals("plezy://open",
-                createActionDetails("plex", "703", true, List.of()).plezyUrl());
+                createLibraryDetails("plex").plezyUrl());
+        assertEquals(true, createLibraryDetails("letterboxd").canPlayInPlezy());
+        assertEquals(false, createLibraryDetails("plex").canPlayInPlezy());
     }
 
-    private static WatchlistItemDetails createActionDetails(
-            String source,
-            String sourceId,
-            boolean primaryActionEnabled,
-            List<StreamingLink> links) {
+    private static WatchlistItemDetails createLibraryDetails(String source) {
         return new WatchlistItemDetails(
-                "movie-1", "movie", source, sourceId,
+                "movie-1", "movie", source, "703",
                 "Annie Hall", 1977, "Overview", null, null,
-                "released", "not_on_plex", "watchlist",
+                "released", "available_on_plex", "watchlist_and_plex",
                 false, false, List.of(), List.of(),
                 "2026-05-24T10:00:00+02:00", "2026-05-25T10:00:00+02:00",
                 List.of(), null, null, null, null,
-                "Unavailable", primaryActionEnabled, null, links);
+                "Open in Plex", true, null, List.of(), null);
     }
 
     private static WatchlistItemDetails createDetails(
@@ -98,6 +87,6 @@ public class WatchlistItemDetailsTest {
                 false, false, List.of(), List.of(),
                 "2026-05-24T10:00:00+02:00", "2026-05-25T10:00:00+02:00",
                 genres, runtimeMinutes, language, score, voteCount,
-                "Open in Plex", true, null, List.of());
+                "Open in Plex", true, null, List.of(), null);
     }
 }

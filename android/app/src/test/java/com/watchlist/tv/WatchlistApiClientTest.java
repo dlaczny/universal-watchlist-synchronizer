@@ -7,30 +7,6 @@ import org.junit.Test;
 
 public class WatchlistApiClientTest {
     @Test
-    public void buildWatchlistPath_whenAllPlexOnlyDateAdded_requestsAllAvailabilityForLocalServiceFilters() {
-        String path = WatchlistApiClient.buildWatchlistPath(
-                BrowsingState.MEDIA_ALL,
-                CollectionOrganizer.SORT_DATE_ADDED,
-                false);
-
-        assertEquals(
-                "/api/watchlist?collection=all&availability=plex,not_on_plex,unreleased,unknown_match&sort=added_desc",
-                path);
-    }
-
-    @Test
-    public void buildWatchlistPath_whenUnavailableIncluded_expandsSplitAvailabilityReasons() {
-        String path = WatchlistApiClient.buildWatchlistPath(
-                BrowsingState.MEDIA_TV,
-                CollectionOrganizer.SORT_ALPHABETICAL,
-                true);
-
-        assertEquals(
-                "/api/watchlist?collection=tv&availability=plex,not_on_plex,unreleased,unknown_match&sort=title_asc",
-                path);
-    }
-
-    @Test
     public void parseItems_parsesBackendWatchlistJson() throws Exception {
         String json = "[{"
                 + "\"id\":\"movie-dune-part-two\","
@@ -120,54 +96,6 @@ public class WatchlistApiClientTest {
         assertEquals(false, item.releasedOnVod());
         assertEquals(0, item.vodRegions().size());
         assertEquals(0, item.ownedServiceAvailability().size());
-    }
-
-    @Test
-    public void formatAvailability_whenMovieIsUnavailableAndNotReleasedOnVod_returnsNotReleased() {
-        WatchlistItem item = new WatchlistItem(
-                "movie-future",
-                "movie",
-                "letterboxd",
-                "letterboxd-future",
-                "Future Movie",
-                2026,
-                null,
-                null,
-                null,
-                "released",
-                "not_on_plex",
-                true,
-                false,
-                List.of(),
-                List.of(),
-                "2026-05-24T10:00:00+02:00",
-                "2026-05-25T10:00:00+02:00");
-
-        assertEquals("Not released", MainActivity.formatAvailability(item));
-    }
-
-    @Test
-    public void formatAvailability_whenVodReleaseIsUnknown_returnsUnavailable() {
-        WatchlistItem item = new WatchlistItem(
-                "movie-unsynced",
-                "movie",
-                "letterboxd",
-                "letterboxd-unsynced",
-                "Unsynced Movie",
-                2026,
-                null,
-                null,
-                null,
-                "released",
-                "not_on_plex",
-                false,
-                false,
-                List.of(),
-                List.of(),
-                "2026-05-24T10:00:00+02:00",
-                "2026-05-25T10:00:00+02:00");
-
-        assertEquals("Unavailable", MainActivity.formatAvailability(item));
     }
 
     @Test
@@ -267,54 +195,6 @@ public class WatchlistApiClientTest {
     }
 
     @Test
-    public void formatAvailability_whenMovieIsOnOwnedProvider_returnsProviderBadge() {
-        WatchlistItem item = new WatchlistItem(
-                "movie-prime",
-                "movie",
-                "letterboxd",
-                "letterboxd-prime",
-                "Prime Movie",
-                2025,
-                null,
-                null,
-                null,
-                "released",
-                "not_on_plex",
-                true,
-                true,
-                List.of("PL"),
-                List.of("Amazon Prime Video"),
-                "2026-05-24T10:00:00+02:00",
-                "2026-05-25T10:00:00+02:00");
-
-        assertEquals("Prime", MainActivity.formatAvailability(item));
-    }
-
-    @Test
-    public void formatAvailability_whenMovieIsOnPlexAndOwnedProvider_returnsPlexBadge() {
-        WatchlistItem item = new WatchlistItem(
-                "movie-plex",
-                "movie",
-                "letterboxd",
-                "letterboxd-plex",
-                "Plex Movie",
-                2025,
-                null,
-                null,
-                null,
-                "released",
-                "available_on_plex",
-                true,
-                true,
-                List.of("PL"),
-                List.of("Amazon Prime Video"),
-                "2026-05-24T10:00:00+02:00",
-                "2026-05-25T10:00:00+02:00");
-
-        assertEquals("On Plex", MainActivity.formatAvailability(item));
-    }
-
-    @Test
     public void buildWatchlistDetailPath_usesItemId() {
         assertEquals("/api/watchlist/movie-dune-part-two", WatchlistApiClient.buildWatchlistDetailPath("movie-dune-part-two"));
     }
@@ -373,6 +253,19 @@ public class WatchlistApiClientTest {
     }
 
     @Test
+    public void parseItemDetails_readsPlexLink() throws Exception {
+        String url = "plex://libraries/server-1/unmatched/%2Flibrary%2Fmetadata%2F42";
+        String json = "{\"id\":\"plex-movie-42\",\"mediaType\":\"movie\",\"source\":\"plex\",\"sourceId\":\"42\","
+                + "\"title\":\"Alien\",\"releaseStatus\":\"unknown\",\"availabilityStatus\":\"available_on_plex\","
+                + "\"addedAt\":\"\",\"updatedAt\":\"\",\"plexUrl\":\"" + url + "\"}";
+
+        WatchlistItemDetails details = WatchlistApiClient.parseItemDetails(json);
+
+        assertEquals(url, details.plexUrl());
+        assertEquals(true, details.isInLibrary());
+    }
+
+    @Test
     public void parseItemDetails_whenOptionalFieldsMissing_defaultsSafely() throws Exception {
         String json = "{"
                 + "\"id\":\"movie-minimal\","
@@ -407,27 +300,4 @@ public class WatchlistApiClientTest {
         assertEquals(0, details.streamingLinks().size());
     }
 
-    @Test
-    public void formatAvailability_whenMovieHasMultipleOwnedProviders_returnsCompactProviderBadge() {
-        WatchlistItem item = new WatchlistItem(
-                "movie-multi",
-                "movie",
-                "letterboxd",
-                "letterboxd-multi",
-                "Multi Provider Movie",
-                2025,
-                null,
-                null,
-                null,
-                "released",
-                "not_on_plex",
-                true,
-                true,
-                List.of("PL"),
-                List.of("HBO Max", "Amazon Prime Video"),
-                "2026-05-24T10:00:00+02:00",
-                "2026-05-25T10:00:00+02:00");
-
-        assertEquals("Max +1", MainActivity.formatAvailability(item));
-    }
 }

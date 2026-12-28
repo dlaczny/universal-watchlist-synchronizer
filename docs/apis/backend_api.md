@@ -84,6 +84,9 @@ browse/detail reads require the current published generation to be schema v3;
 a retained schema-v2 current pointer returns HTTP `503` with
 `code=tv_schema_v3_generation_required` and is never translated.
 
+Details of a movie in the Plex library carry `plexUrl`, which opens its page in
+the Plex app for Android. It is left out until a Plex sync reads the server ID.
+
 Movie detail rows also carry `streamingLinks`, an array that is empty when no
 link is known:
 
@@ -205,7 +208,7 @@ They never redirect, issue a token, contact Trakt, or read/write MongoDB.
 
 | Endpoint | Contract |
 |---|---|
-| `GET /api/images/tmdb/{size}/{fileName}` | Proxies `w500` or `w1280` TMDB artwork. |
+| `GET /api/images/tmdb/{size}/{fileName}` | Proxies `w500` or `w1280` TMDB artwork and caches it in memory. |
 | `GET /api/images/plex/{ratingKey}/{kind}` | Proxies `poster` or `backdrop` for a stored Plex movie. |
 
 Image errors use `400` for invalid shape, `404` for missing content, `502` for

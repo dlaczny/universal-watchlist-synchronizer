@@ -117,6 +117,7 @@ public sealed class MongoWatchlistItemDocument
             AddedAt ?? UpdatedAt,
             UpdatedAt)
         {
+            PlexRatingKey = PlexRatingKey,
             Genres = Genres,
             RuntimeMinutes = RuntimeMinutes,
             OriginalLanguage = OriginalLanguage,

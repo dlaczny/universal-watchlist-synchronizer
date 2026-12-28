@@ -27,6 +27,8 @@ public sealed class MongoPlexLibraryItemDocument
 
     public string LibrarySectionTitle { get; init; } = string.Empty;
 
+    public string? ServerId { get; init; }
+
     public string? PlexGuid { get; init; }
 
     public string? ImdbId { get; init; }
@@ -52,7 +54,8 @@ public sealed class MongoPlexLibraryItemDocument
             LastSeenAt,
             Summary,
             PosterPath,
-            BackdropPath);
+            BackdropPath,
+            ServerId);
     }
 
     public static MongoPlexLibraryItemDocument FromDto(PlexMovieDto movie, DateTimeOffset lastSeenAt)
@@ -69,6 +72,7 @@ public sealed class MongoPlexLibraryItemDocument
             BackdropPath = movie.BackdropPath,
             LibrarySectionKey = movie.LibrarySectionKey,
             LibrarySectionTitle = movie.LibrarySectionTitle,
+            ServerId = movie.ServerId,
             PlexGuid = movie.PlexGuid,
             ImdbId = movie.ImdbId,
             TmdbId = movie.TmdbId,

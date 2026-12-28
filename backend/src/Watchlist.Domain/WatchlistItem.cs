@@ -25,6 +25,8 @@ public sealed record WatchlistItem(
 
     public IReadOnlyList<StreamingLink> StreamingLinks { get; init; } = [];
 
+    public string? PlexRatingKey { get; init; }
+
     public IReadOnlyList<string> Genres { get; init; } = [];
 
     public int? RuntimeMinutes { get; init; }

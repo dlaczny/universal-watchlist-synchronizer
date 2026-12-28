@@ -151,7 +151,11 @@ public sealed class WatchlistQueryService(
         WatchlistItem? item = items.FirstOrDefault(item => item.Id == id && item.MediaType == MediaType.Movie);
         if (item is not null)
         {
-            return ToDetailsDto(item);
+            PlexMovieDto? libraryMovie = item.AvailabilityStatus == AvailabilityStatus.AvailableOnPlex
+                && !string.IsNullOrEmpty(item.PlexRatingKey)
+                ? await plexRepository.GetMovieAsync(item.PlexRatingKey, cancellationToken)
+                : null;
+            return ToDetailsDto(item) with { PlexUrl = ToPlexUrl(libraryMovie) };
         }
 
         string? plexRatingKey = TryParsePlexMovieId(id);
@@ -551,7 +555,19 @@ public sealed class WatchlistQueryService(
             null,
             "Unavailable",
             false,
-            null);
+            null)
+        {
+            PlexUrl = ToPlexUrl(movie)
+        };
+    }
+
+    // Current Plex apps ignore the older plex://preplay and plex://server links.
+    private static string? ToPlexUrl(PlexMovieDto? movie)
+    {
+        return string.IsNullOrEmpty(movie?.ServerId)
+            ? null
+            : $"plex://libraries/{Uri.EscapeDataString(movie.ServerId)}/unmatched/"
+                + Uri.EscapeDataString($"/library/metadata/{movie.RatingKey}");
     }
 
     private static string ToPlexMovieId(string ratingKey)

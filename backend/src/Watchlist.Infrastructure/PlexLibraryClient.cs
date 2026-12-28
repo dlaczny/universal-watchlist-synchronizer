@@ -31,6 +31,7 @@ public sealed class PlexLibraryClient(
         List<XElement> videos = listing.Root?.Elements("Video").ToList()
             ?? throw new PlexParseException("Plex movie section response is missing MediaContainer.");
 
+        string? serverId = await GetServerIdAsync(cancellationToken);
         List<PlexMovieDto> movies = [];
         foreach (XElement video in videos)
         {
@@ -39,10 +40,26 @@ public sealed class PlexLibraryClient(
             XElement metadataVideo = metadata.Root?.Element("Video")
                 ?? throw new PlexParseException($"Plex metadata response for ratingKey '{ratingKey}' is missing Video.");
 
-            movies.Add(ToMovie(section, metadataVideo));
+            movies.Add(ToMovie(section, metadataVideo, serverId));
         }
 
         return movies;
+    }
+
+    /// <summary>
+    /// Reads the server ID that Plex app links need. Links are optional, so a failure does not stop the sync.
+    /// </summary>
+    private async Task<string?> GetServerIdAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            XDocument identity = await GetXmlAsync("/identity", cancellationToken);
+            return identity.Root?.Attribute("machineIdentifier")?.Value;
+        }
+        catch (Exception exception) when (exception is PlexUnavailableException or PlexParseException)
+        {
+            return null;
+        }
     }
 
     private async Task<XDocument> GetXmlAsync(string path, CancellationToken cancellationToken)
@@ -94,7 +111,7 @@ public sealed class PlexLibraryClient(
         }
     }
 
-    private static PlexMovieDto ToMovie(PlexLibrarySectionDto section, XElement video)
+    private static PlexMovieDto ToMovie(PlexLibrarySectionDto section, XElement video, string? serverId)
     {
         string? imdbId = null;
         int? tmdbId = null;
@@ -137,7 +154,8 @@ public sealed class PlexLibraryClient(
             default,
             video.Attribute("summary")?.Value,
             video.Attribute("thumb")?.Value,
-            video.Attribute("art")?.Value);
+            video.Attribute("art")?.Value,
+            serverId);
     }
 
     private static string RequiredAttribute(XElement element, string name)

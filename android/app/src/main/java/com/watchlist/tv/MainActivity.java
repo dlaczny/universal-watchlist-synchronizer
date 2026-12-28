@@ -2,84 +2,93 @@ package com.watchlist.tv;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.graphics.Color;
-import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
-import android.os.Build;
+import android.net.http.HttpResponseCache;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.text.Editable;
+import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.widget.Button;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.AbsListView;
+import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.GridLayout;
+import android.widget.GridView;
 import android.widget.HorizontalScrollView;
-import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 
+/** Home, Browse, and Search. A bottom bar switches them on phones, a left rail on TV. */
 public final class MainActivity extends Activity {
-    private static final String PREFS_NAME = "browsing_state";
-    private static final String PREF_MEDIA_TYPE = "media_type";
-    private static final String PREF_SORT_MODE = "sort_mode";
-    private static final String PREF_INCLUDE_UNAVAILABLE = "include_unavailable";
-    private static final String PREF_FOCUSED_ITEM_ID = "focused_item_id";
-    private static final String PREF_SELECTED_SERVICES = "selected_services";
-    private static final int POSTER_TILE_WIDTH_DP = 128;
-    private static final int POSTER_TILE_RIGHT_MARGIN_DP = 10;
-    private static final int GRID_RIGHT_GUTTER_DP = 18;
-    private static final int HANDHELD_PADDING_DP = 12;
-    private static final int HANDHELD_TILE_MARGIN_DP = 6;
-    private int gridColumns;
-    private int tileWidthDp = POSTER_TILE_WIDTH_DP;
-    private boolean television;
+    private static final String STATE_SECTION = "section";
+    private static final String STATE_FILTER = "filter";
+    private static final String STATE_ALPHABETICAL = "alphabetical";
+    private static final String STATE_QUERY = "query";
+    private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
+    private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
+    private static final int HOME = 0;
+    private static final int BROWSE = 1;
+    private static final int SEARCH = 2;
+    private static final int ROW_LIMIT = 20;
+    private static final int TV_RAIL_DP = 92;
+    private static final int TV_HERO_DP = 236;
+    private static final long RELOAD_AFTER_MS = 10 * 60 * 1000;
+    private static final long DAY_MS = 24 * 60 * 60 * 1000;
+
+    // Survives rotation, so the screen does not start empty.
+    private static List<WatchlistItem> items = List.of();
+    private static long loadedAt;
 
     private final ExecutorService apiExecutor = Executors.newSingleThreadExecutor();
-    private final ExecutorService imageExecutor = Executors.newFixedThreadPool(3);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final List<View> posterTiles = new ArrayList<>();
+    private final LinearLayout[] navigationItems = new LinearLayout[3];
 
     private WatchlistApiClient apiClient;
     private RemoteImageLoader imageLoader;
-    private SharedPreferences preferences;
-    private BrowsingState browsingState;
-    private GridLayout posterGrid;
-    private ScrollView posterScrollView;
-    private TextView messageView;
-    private ProgressBar progressBar;
-    private Button allButton;
-    private Button moviesButton;
-    private Button tvButton;
-    private Button dateAddedButton;
-    private Button alphabeticalButton;
-    private TextView onPlexCheckbox;
-    private TextView primeCheckbox;
-    private TextView hboCheckbox;
-    private TextView skyShowtimeCheckbox;
-    private TextView crunchyrollCheckbox;
-    private TextView unavailableCheckbox;
-    private TextView contentTitleView;
-    private TextView contentCountView;
-    private View lastRailFocus;
-    private List<WatchlistItem> loadedItems = new ArrayList<>();
-    private int loadGeneration;
-    private volatile boolean destroyed;
-    private boolean startupAvailabilityRefreshStarted;
+    private boolean television;
+    private boolean destroyed;
+    private boolean loading;
+    private boolean failed;
+    private boolean availabilityRefreshed;
+    private int section = HOME;
+    private String filter = Catalog.FILTER_ALL;
+    private boolean alphabetical;
+    private String query = "";
+    private int topInset;
+
+    private FrameLayout content;
+    private LinearLayout navigation;
+    private PosterAdapter gridAdapter;
+    private TextView gridMessage;
+    private Runnable updateGrid;
+
+    private ImageView heroBackdrop;
+    private TextView heroTitle;
+    private TextView heroMeta;
+    private TextView heroOverview;
+    private LinearLayout heroServices;
+    private WatchlistItem heroItem;
+    private final Runnable showHero = () -> renderHero(heroItem);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -88,937 +97,708 @@ public final class MainActivity extends Activity {
         if (television) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
-        if (television && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setTurnScreenOn(true);
+        if (savedInstanceState != null) {
+            section = savedInstanceState.getInt(STATE_SECTION);
+            filter = savedInstanceState.getString(STATE_FILTER, filter);
+            alphabetical = savedInstanceState.getBoolean(STATE_ALPHABETICAL);
+            query = savedInstanceState.getString(STATE_QUERY, query);
         }
 
+        installImageCache();
         apiClient = new WatchlistApiClient(WatchlistConfig.apiBaseUrl());
-        imageLoader = new RemoteImageLoader(imageExecutor, () -> !destroyed);
-        preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        browsingState = restoreBrowsingState();
-        configureGrid();
-        setContentView(createContentView());
-        updateControlStyles();
-        allButton.requestFocus();
-        loadItems(true);
+        imageLoader = new RemoteImageLoader();
+        setContentView(createLayout());
+        showSection(section);
     }
 
     @Override
-    public boolean dispatchKeyEvent(KeyEvent event) {
-        return super.dispatchKeyEvent(event);
+    protected void onResume() {
+        super.onResume();
+        if (items.isEmpty() || SystemClock.elapsedRealtime() - loadedAt > RELOAD_AFTER_MS) {
+            load();
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putInt(STATE_SECTION, section);
+        state.putString(STATE_FILTER, filter);
+        state.putBoolean(STATE_ALPHABETICAL, alphabetical);
+        state.putString(STATE_QUERY, query);
     }
 
     @Override
     protected void onDestroy() {
         destroyed = true;
-        loadGeneration++;
-        imageLoader.discardObsoleteRequests();
         mainHandler.removeCallbacksAndMessages(null);
         apiExecutor.shutdownNow();
-        imageExecutor.shutdownNow();
+        imageLoader.close();
         super.onDestroy();
     }
 
-    private View createContentView() {
+    @Override
+    public void onBackPressed() {
+        if (section == HOME) {
+            super.onBackPressed();
+        } else {
+            showSection(HOME);
+        }
+    }
+
+    private void installImageCache() {
+        if (HttpResponseCache.getInstalled() == null) {
+            try {
+                HttpResponseCache.install(new File(getCacheDir(), "images"), 80L * 1024 * 1024);
+            } catch (IOException ignored) {
+                // Images then load from the network each time.
+            }
+        }
+    }
+
+    // Loading
+
+    private void load() {
+        if (loading) {
+            return;
+        }
+        loading = true;
+        failed = false;
+        if (items.isEmpty()) {
+            showSection(section);
+        }
+        inBackground(() -> {
+            try {
+                List<WatchlistItem> loaded = apiClient.getWatchlist();
+                onMain(() -> {
+                    loading = false;
+                    loadedAt = SystemClock.elapsedRealtime();
+                    show(loaded);
+                    refreshAvailability();
+                });
+            } catch (Exception exception) {
+                onMain(() -> {
+                    loading = false;
+                    failed = true;
+                    if (items.isEmpty()) {
+                        showSection(section);
+                    }
+                });
+            }
+        });
+    }
+
+    private void refreshAvailability() {
+        if (availabilityRefreshed) {
+            return;
+        }
+        availabilityRefreshed = true;
+        inBackground(() -> {
+            try {
+                if (apiClient.refreshAvailability().ranPlexSync()) {
+                    List<WatchlistItem> loaded = apiClient.getWatchlist();
+                    onMain(() -> show(loaded));
+                }
+            } catch (Exception ignored) {
+                // Cached data is already visible.
+            }
+        });
+    }
+
+    private void show(List<WatchlistItem> loaded) {
+        boolean changed = !signature(loaded).equals(signature(items));
+        items = loaded;
+        if (!changed) {
+            return;
+        }
+        if (updateGrid != null) {
+            updateGrid.run();
+        } else {
+            showSection(section);
+        }
+    }
+
+    private static List<String> signature(List<WatchlistItem> list) {
+        List<String> signature = new ArrayList<>();
+        for (WatchlistItem item : list) {
+            signature.add(item.id() + item.title() + item.posterUrl() + Catalog.services(item));
+        }
+        return signature;
+    }
+
+    private void inBackground(Runnable work) {
+        try {
+            apiExecutor.execute(work);
+        } catch (RejectedExecutionException ignored) {
+            // The Activity is tearing down.
+        }
+    }
+
+    private void onMain(Runnable work) {
+        mainHandler.post(() -> {
+            if (!destroyed) {
+                work.run();
+            }
+        });
+    }
+
+    // Layout
+
+    private View createLayout() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(television ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.rgb(15, 20, 25));
-        root.setFitsSystemWindows(!television);
-
-        LinearLayout navigation = createNavigation();
+        root.setBackgroundColor(Ui.BACKGROUND);
+        content = new FrameLayout(this);
+        navigation = createNavigation();
         if (television) {
-            root.addView(navigation, new LinearLayout.LayoutParams(dp(176), LinearLayout.LayoutParams.MATCH_PARENT));
-        } else {
-            HorizontalScrollView navigationScroll = new HorizontalScrollView(this);
-            navigationScroll.setHorizontalScrollBarEnabled(false);
-            navigationScroll.setBackgroundColor(Color.rgb(18, 24, 31));
-            navigationScroll.addView(navigation);
-            root.addView(navigationScroll, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT));
+            root.addView(navigation, new LinearLayout.LayoutParams(dp(TV_RAIL_DP), MATCH));
+            root.addView(content, new LinearLayout.LayoutParams(0, MATCH, 1));
+            return root;
         }
 
-        LinearLayout main = new LinearLayout(this);
-        main.setOrientation(LinearLayout.VERTICAL);
-        if (television) {
-            main.setPadding(dp(28), dp(26), dp(34), dp(22));
-        } else {
-            main.setPadding(dp(HANDHELD_PADDING_DP), dp(12), dp(HANDHELD_PADDING_DP), 0);
-        }
-
-        main.addView(createMainHeader());
-
-        messageView = new TextView(this);
-        messageView.setTextColor(Color.rgb(203, 213, 225));
-        messageView.setTextSize(17);
-        messageView.setPadding(0, dp(10), 0, dp(8));
-        main.addView(messageView);
-
-        progressBar = new ProgressBar(this);
-        progressBar.setVisibility(View.GONE);
-        main.addView(progressBar);
-
-        posterScrollView = new ScrollView(this);
-        posterScrollView.setFillViewport(true);
-        posterScrollView.setClipToPadding(false);
-        posterScrollView.setFocusable(false);
-        posterScrollView.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
-                updateGridColumnsForAvailableWidth());
-
-        posterGrid = new GridLayout(this);
-        posterGrid.setColumnCount(gridColumns);
-        posterGrid.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
-        posterGrid.setPadding(0, dp(8), 0, dp(18));
-        posterScrollView.addView(posterGrid, new ScrollView.LayoutParams(
-                ScrollView.LayoutParams.MATCH_PARENT,
-                ScrollView.LayoutParams.WRAP_CONTENT));
-        main.addView(posterScrollView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1));
-
-        root.addView(main, television
-                ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1)
-                : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        root.addView(content, new LinearLayout.LayoutParams(MATCH, 0, 1));
+        root.addView(navigation, new LinearLayout.LayoutParams(MATCH, WRAP));
+        root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            topInset = insets.getSystemWindowInsetTop();
+            root.setPadding(insets.getSystemWindowInsetLeft(), 0, insets.getSystemWindowInsetRight(), 0);
+            // The stable inset leaves the keyboard out: the bar stays below it.
+            navigation.setPadding(0, dp(6), 0, dp(6) + insets.getStableInsetBottom());
+            content.setPadding(0, section == HOME && !items.isEmpty() ? 0 : topInset, 0, 0);
+            return insets;
+        });
         return root;
     }
 
-    private void configureGrid() {
-        if (television) {
-            gridColumns = WatchlistConfig.gridColumns();
-            return;
-        }
-
-        int usableWidthDp = getResources().getConfiguration().screenWidthDp - 2 * HANDHELD_PADDING_DP;
-        gridColumns = WatchlistConfig.handheldGridColumns(usableWidthDp);
-        tileWidthDp = usableWidthDp / gridColumns - HANDHELD_TILE_MARGIN_DP;
-    }
-
-    /** Left rail on TV, scrollable top bar on phones and tablets. */
     private LinearLayout createNavigation() {
-        LinearLayout rail = new LinearLayout(this);
-        rail.setOrientation(television ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        rail.setPadding(dp(10), dp(television ? 18 : 8), dp(10), dp(television ? 18 : 8));
-        rail.setBackgroundColor(Color.rgb(18, 24, 31));
+        LinearLayout bar = new LinearLayout(this) {
+            @Override
+            public void addFocusables(ArrayList<View> views, int direction, int mode) {
+                if (television && !hasFocus() && navigationItems[section] != null) {
+                    // Entering the rail lands on the current screen, not on the nearest item.
+                    views.add(navigationItems[section]);
+                } else {
+                    super.addFocusables(views, direction, mode);
+                }
+            }
+        };
+        bar.setOrientation(television ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER);
+        bar.setBackgroundColor(Color.rgb(15, 20, 27));
+        addNavigationItem(bar, HOME, R.drawable.ic_home, R.string.nav_home);
+        addNavigationItem(bar, BROWSE, R.drawable.ic_browse, R.string.nav_browse);
+        addNavigationItem(bar, SEARCH, R.drawable.ic_search, R.string.nav_search);
+        return bar;
+    }
 
-        TextView heading = new TextView(this);
-        heading.setText(R.string.app_name);
-        heading.setTextColor(Color.WHITE);
-        heading.setTextSize(19);
-        heading.setTypeface(Typeface.DEFAULT_BOLD);
-        heading.setPadding(dp(8), 0, dp(8), dp(16));
+    private void addNavigationItem(LinearLayout bar, int target, int icon, int label) {
+        LinearLayout item = new LinearLayout(this);
+        item.setId(View.generateViewId());
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER);
+        item.setFocusable(true);
+        Ui.hideSystemFocusHighlight(item);
+        item.setClickable(true);
+        item.setPadding(0, dp(7), 0, dp(7));
+
+        ImageView image = new ImageView(this);
+        image.setImageResource(icon);
+        item.addView(image, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        TextView text = Ui.singleLine(Ui.text(this, 12, Ui.TEXT_MUTED, true));
+        text.setText(label);
+        text.setGravity(Gravity.CENTER);
+        text.setPadding(0, dp(3), 0, 0);
+        item.addView(text);
+
+        item.setOnClickListener(view -> showSection(target));
+        item.setOnFocusChangeListener((view, focused) -> styleNavigation());
+        LinearLayout.LayoutParams params = television
+                ? new LinearLayout.LayoutParams(dp(TV_RAIL_DP - 12), WRAP)
+                : new LinearLayout.LayoutParams(0, WRAP, 1);
         if (television) {
-            rail.addView(heading);
+            params.setMargins(0, dp(8), 0, dp(8));
+        }
+        navigationItems[target] = item;
+        bar.addView(item, params);
+    }
+
+    private void styleNavigation() {
+        for (int index = 0; index < navigationItems.length; index++) {
+            LinearLayout item = navigationItems[index];
+            int color = item.isFocused() ? Ui.BACKGROUND : index == section ? Ui.ACCENT : Ui.TEXT_MUTED;
+            ((ImageView) item.getChildAt(0)).setColorFilter(color);
+            ((TextView) item.getChildAt(1)).setTextColor(color);
+            item.setBackground(Ui.ripple(
+                    this, Ui.rounded(this, item.isFocused() ? Color.WHITE : Color.TRANSPARENT, 12), 12));
+        }
+    }
+
+    private void showSection(int target) {
+        boolean navigationFocused = navigation.hasFocus();
+        section = target;
+        updateGrid = null;
+        heroItem = null;
+        mainHandler.removeCallbacks(showHero);
+        imageLoader.forgetPending();
+        content.removeAllViews();
+        boolean overlapsStatusBar = target == HOME && !items.isEmpty();
+        content.setPadding(0, television || overlapsStatusBar ? 0 : topInset, 0, 0);
+        if (target != SEARCH) {
+            hideKeyboard();
         }
 
-        allButton = railButton(getString(R.string.nav_all));
-        allButton.setOnClickListener(view -> selectMediaType(BrowsingState.MEDIA_ALL));
-        rail.addView(allButton);
+        View view = items.isEmpty()
+                ? createStatusView()
+                : target == HOME ? createHome() : target == BROWSE ? createBrowse() : createSearch();
+        content.addView(view, new FrameLayout.LayoutParams(MATCH, MATCH));
+        styleNavigation();
+        if (television && !navigationFocused) {
+            view.requestFocus();
+        }
+    }
 
-        moviesButton = railButton(getString(R.string.nav_movies));
-        moviesButton.setOnClickListener(view -> selectMediaType(BrowsingState.MEDIA_MOVIES));
-        rail.addView(moviesButton);
+    private View createStatusView() {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setGravity(Gravity.CENTER);
+        column.setPadding(dp(32), 0, dp(32), 0);
+        if (!failed) {
+            column.addView(new ProgressBar(this));
+        }
+        TextView message = Ui.text(this, 17, Ui.TEXT, false);
+        message.setGravity(Gravity.CENTER);
+        message.setText(failed ? R.string.message_backend_error : R.string.message_loading);
+        message.setPadding(0, dp(16), 0, dp(20));
+        message.setMaxWidth(dp(420));
+        column.addView(message);
+        if (failed) {
+            TextView retry = Ui.button(this, getString(R.string.action_retry), Ui.ACCENT, Ui.BACKGROUND);
+            retry.setOnClickListener(view -> load());
+            column.addView(retry);
+        }
+        return column;
+    }
 
-        tvButton = railButton(getString(R.string.nav_tv_shows));
-        tvButton.setOnClickListener(view -> selectMediaType(BrowsingState.MEDIA_TV));
-        rail.addView(tvButton);
+    // Home
 
-        rail.addView(television ? spacer(1, dp(18)) : spacer(dp(8), 1));
+    private View createHome() {
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        rows.setClipChildren(false);
+        rows.setPadding(0, 0, 0, dp(24));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFocusable(false);
+        scroll.addView(rows);
 
-        onPlexCheckbox = railCheckbox(getString(R.string.rail_on_plex));
-        onPlexCheckbox.setOnClickListener(view -> toggleAvailabilityService(BrowsingState.SERVICE_PLEX));
-        rail.addView(onPlexCheckbox);
-
-        primeCheckbox = railCheckbox(getString(R.string.rail_prime));
-        primeCheckbox.setOnClickListener(view -> toggleAvailabilityService(BrowsingState.SERVICE_PRIME));
-        rail.addView(primeCheckbox);
-
-        hboCheckbox = railCheckbox(getString(R.string.rail_hbo));
-        hboCheckbox.setOnClickListener(view -> toggleAvailabilityService(BrowsingState.SERVICE_HBO));
-        rail.addView(hboCheckbox);
-
-        skyShowtimeCheckbox = railCheckbox(getString(R.string.rail_skyshowtime));
-        skyShowtimeCheckbox.setOnClickListener(view -> toggleAvailabilityService(BrowsingState.SERVICE_SKYSHOWTIME));
-        rail.addView(skyShowtimeCheckbox);
-
-        crunchyrollCheckbox = railCheckbox(getString(R.string.rail_crunchyroll));
-        crunchyrollCheckbox.setOnClickListener(view -> toggleAvailabilityService(BrowsingState.SERVICE_CRUNCHYROLL));
-        rail.addView(crunchyrollCheckbox);
-
-        unavailableCheckbox = railCheckbox(getString(R.string.rail_unavailable));
-        unavailableCheckbox.setOnClickListener(view -> toggleUnavailable());
-        rail.addView(unavailableCheckbox);
-
-        ImageButton searchButton = iconButton(R.drawable.ic_search, getString(R.string.action_search));
-        searchButton.setEnabled(false);
-        if (television) {
-            rail.addView(spacer(1, 0), new LinearLayout.LayoutParams(1, 0, 1));
-            rail.addView(searchButton);
+        WatchlistItem pick = Catalog.pickForDay(items, System.currentTimeMillis() / DAY_MS);
+        if (!television && pick != null) {
+            rows.addView(createHero());
+            renderHero(pick);
+        }
+        addRow(scroll, rows, R.string.row_streaming, Catalog.FILTER_STREAMING);
+        addRow(scroll, rows, R.string.row_recent, Catalog.FILTER_ALL);
+        addRow(scroll, rows, R.string.row_plex, Catalog.PLEX);
+        for (String service : List.of(Catalog.HBO, Catalog.PRIME, Catalog.SKYSHOWTIME, Catalog.CRUNCHYROLL)) {
+            addRow(scroll, rows, 0, service);
+        }
+        addRow(scroll, rows, R.string.row_unavailable, Catalog.FILTER_UNAVAILABLE);
+        addRow(scroll, rows, R.string.row_plex_only, Catalog.FILTER_PLEX_ONLY);
+        if (!television) {
+            return scroll;
         }
 
-        wireRailFocusLinks(searchButton);
-        return rail;
+        // On TV the top of the screen describes the focused title.
+        FrameLayout home = new FrameLayout(this);
+        home.addView(createHero(), new FrameLayout.LayoutParams(MATCH, MATCH));
+        FrameLayout.LayoutParams scrollParams = new FrameLayout.LayoutParams(MATCH, MATCH);
+        scrollParams.topMargin = dp(TV_HERO_DP);
+        home.addView(scroll, scrollParams);
+        return home;
     }
 
-    private LinearLayout createMainHeader() {
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
+    private View createHero() {
+        FrameLayout hero = new FrameLayout(this);
+        int width = getResources().getDisplayMetrics().widthPixels;
+        int screenHeight = getResources().getDisplayMetrics().heightPixels;
+        int height = television ? dp(330) : Math.min(width * 5 / 4, Math.min(dp(480), screenHeight * 7 / 10));
 
-        LinearLayout titleBlock = new LinearLayout(this);
-        titleBlock.setOrientation(LinearLayout.VERTICAL);
+        heroBackdrop = new ImageView(this);
+        heroBackdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        FrameLayout.LayoutParams backdropParams = television
+                ? new FrameLayout.LayoutParams(height * 16 / 9, height, Gravity.TOP | Gravity.END)
+                : new FrameLayout.LayoutParams(MATCH, height);
+        hero.addView(heroBackdrop, backdropParams);
 
-        contentTitleView = new TextView(this);
-        contentTitleView.setTextColor(Color.WHITE);
-        contentTitleView.setTextSize(24);
-        contentTitleView.setTypeface(Typeface.DEFAULT_BOLD);
-        titleBlock.addView(contentTitleView);
+        View fade = new View(this);
+        fade.setBackground(Ui.fade(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                Ui.transparent(Ui.BACKGROUND, television ? 40 : 110),
+                Ui.transparent(Ui.BACKGROUND, television ? 90 : 60),
+                Ui.BACKGROUND));
+        hero.addView(fade, new FrameLayout.LayoutParams(backdropParams));
+        if (television) {
+            View sideFade = new View(this);
+            sideFade.setBackground(Ui.fade(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    Ui.BACKGROUND, Ui.transparent(Ui.BACKGROUND, 120), Color.TRANSPARENT));
+            hero.addView(sideFade, new FrameLayout.LayoutParams(backdropParams));
+        }
 
-        contentCountView = new TextView(this);
-        contentCountView.setTextColor(Color.rgb(148, 163, 184));
-        contentCountView.setTextSize(13);
-        titleBlock.addView(contentCountView);
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        if (!television) {
+            TextView label = Ui.text(this, 13, Ui.ACCENT, true);
+            label.setText(R.string.home_today);
+            label.setPadding(0, 0, 0, dp(4));
+            info.addView(label);
+        }
+        heroTitle = Ui.text(this, 30, Ui.TEXT, true);
+        heroTitle.setMaxLines(television ? 1 : 2);
+        heroTitle.setEllipsize(TextUtils.TruncateAt.END);
+        info.addView(heroTitle);
+        LinearLayout facts = new LinearLayout(this);
+        facts.setGravity(Gravity.CENTER_VERTICAL);
+        facts.setPadding(0, dp(8), 0, dp(10));
+        heroMeta = Ui.text(this, 15, Ui.TEXT_MUTED, true);
+        heroMeta.setPadding(0, 0, dp(12), 0);
+        facts.addView(heroMeta);
+        heroServices = new LinearLayout(this);
+        facts.addView(heroServices);
+        info.addView(facts);
+        heroOverview = Ui.text(this, 15, Color.rgb(214, 222, 231), false);
+        heroOverview.setLineSpacing(0, 1.12f);
+        heroOverview.setMaxLines(television ? 4 : 3);
+        heroOverview.setEllipsize(TextUtils.TruncateAt.END);
+        info.addView(heroOverview);
 
-        header.addView(titleBlock, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        if (television) {
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(dp(480), WRAP, Gravity.TOP | Gravity.START);
+            params.setMargins(dp(28), dp(34), 0, 0);
+            hero.addView(info, params);
+            return hero;
+        }
 
-        dateAddedButton = textButton(getString(R.string.sort_date_added));
-        dateAddedButton.setOnClickListener(view -> selectSortMode(CollectionOrganizer.SORT_DATE_ADDED));
-        header.addView(dateAddedButton);
-
-        alphabeticalButton = textButton(getString(R.string.sort_alphabetical));
-        alphabeticalButton.setOnClickListener(view -> selectSortMode(CollectionOrganizer.SORT_ALPHABETICAL));
-        header.addView(alphabeticalButton);
-
-        dateAddedButton.setNextFocusRightId(alphabeticalButton.getId());
-        alphabeticalButton.setNextFocusLeftId(dateAddedButton.getId());
-        return header;
+        TextView details = Ui.button(this, getString(R.string.action_details), Ui.ACCENT, Ui.BACKGROUND);
+        details.setOnClickListener(view -> openDetails(heroItem));
+        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(WRAP, dp(48));
+        buttonParams.topMargin = dp(14);
+        info.addView(details, buttonParams);
+        info.setPadding(dp(16), 0, dp(16), dp(8));
+        hero.addView(info, new FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM));
+        hero.setLayoutParams(new LinearLayout.LayoutParams(MATCH, height));
+        hero.setOnClickListener(view -> openDetails(heroItem));
+        return hero;
     }
 
-    private void wireRailFocusLinks(View searchButton) {
-        allButton.setNextFocusDownId(moviesButton.getId());
-        moviesButton.setNextFocusUpId(allButton.getId());
-        moviesButton.setNextFocusDownId(tvButton.getId());
-        tvButton.setNextFocusUpId(moviesButton.getId());
-        tvButton.setNextFocusDownId(onPlexCheckbox.getId());
-        onPlexCheckbox.setNextFocusUpId(tvButton.getId());
-        onPlexCheckbox.setNextFocusDownId(primeCheckbox.getId());
-        primeCheckbox.setNextFocusUpId(onPlexCheckbox.getId());
-        primeCheckbox.setNextFocusDownId(hboCheckbox.getId());
-        hboCheckbox.setNextFocusUpId(primeCheckbox.getId());
-        hboCheckbox.setNextFocusDownId(skyShowtimeCheckbox.getId());
-        skyShowtimeCheckbox.setNextFocusUpId(hboCheckbox.getId());
-        skyShowtimeCheckbox.setNextFocusDownId(crunchyrollCheckbox.getId());
-        crunchyrollCheckbox.setNextFocusUpId(skyShowtimeCheckbox.getId());
-        crunchyrollCheckbox.setNextFocusDownId(unavailableCheckbox.getId());
-        unavailableCheckbox.setNextFocusUpId(crunchyrollCheckbox.getId());
-        unavailableCheckbox.setNextFocusDownId(searchButton.getId());
-        searchButton.setNextFocusUpId(unavailableCheckbox.getId());
-    }
-
-    private void selectMediaType(String mediaType) {
-        if (mediaType.equals(browsingState.mediaType())) {
+    private void renderHero(WatchlistItem item) {
+        if (item == null || heroTitle == null) {
             return;
         }
-        browsingState = browsingState.withMediaType(mediaType).withFocusedItemId(null);
-        persistBrowsingState();
-        updateControlStyles();
-        loadItems(false);
+        heroItem = item;
+        heroTitle.setText(item.title());
+        heroMeta.setText(item.year() == null ? "" : String.valueOf(item.year()));
+        heroMeta.setVisibility(item.year() == null ? View.GONE : View.VISIBLE);
+        heroOverview.setText(item.overview());
+        Ui.showServices(heroServices, item);
+        imageLoader.load(heroBackdrop, item.backdropUrl(), Math.min(1280, dp(television ? 586 : 400)), null);
     }
+
+    /** Adds a poster row; empty rows are left out. A zero title uses the filter name. */
+    private void addRow(ScrollView scroll, LinearLayout rows, int titleId, String rowFilter) {
+        List<WatchlistItem> all = Catalog.filter(items, rowFilter, false);
+        List<WatchlistItem> rowItems = new ArrayList<>();
+        for (WatchlistItem item : all) {
+            boolean plexOnly = Catalog.matches(item, Catalog.FILTER_PLEX_ONLY);
+            if (rowItems.size() < ROW_LIMIT && (!plexOnly || Catalog.FILTER_PLEX_ONLY.equals(rowFilter))) {
+                rowItems.add(item);
+            }
+        }
+        if (rowItems.isEmpty()) {
+            return;
+        }
+
+        int edge = dp(television ? 28 : 16);
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setClipChildren(false);
+        TextView title = Ui.text(this, 18, Ui.TEXT, true);
+        title.setText(titleId == 0 ? Ui.serviceName(this, rowFilter) : getString(titleId));
+        title.setPadding(edge, dp(16), edge, dp(2));
+        block.addView(title);
+
+        LinearLayout cards = new LinearLayout(this);
+        cards.setClipChildren(false);
+        cards.setClipToPadding(false);
+        cards.setPadding(edge, dp(10), edge, 0);
+        HorizontalScrollView cardScroll = new HorizontalScrollView(this);
+        cardScroll.setHorizontalScrollBarEnabled(false);
+        cardScroll.setFocusable(false);
+        cardScroll.addView(cards);
+        block.addView(cardScroll);
+
+        int cardWidth = dp(television ? 112 : 124);
+        for (WatchlistItem item : rowItems) {
+            PosterCard card = rowCard(cards, cardWidth);
+            card.show(item, cardWidth);
+            card.setOnClickListener(view -> openDetails(item));
+            card.setOnFocusChangeListener((view, focused) -> {
+                if (focused && television) {
+                    heroItem = item;
+                    mainHandler.removeCallbacks(showHero);
+                    mainHandler.postDelayed(showHero, 180);
+                    scroll.post(() -> scroll.smoothScrollTo(0, block.getTop()));
+                }
+            });
+        }
+        if (all.size() > rowItems.size()) {
+            PosterCard more = rowCard(cards, cardWidth);
+            more.showMore(getString(R.string.row_more));
+            more.setOnClickListener(view -> {
+                filter = rowFilter;
+                showSection(BROWSE);
+            });
+        }
+        rows.addView(block);
+    }
+
+    private PosterCard rowCard(LinearLayout cards, int width) {
+        PosterCard card = new PosterCard(this, imageLoader);
+        card.setId(View.generateViewId());
+        card.setFocusable(true);
+        card.setClickable(true);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, WRAP);
+        params.setMarginEnd(dp(12));
+        cards.addView(card, params);
+        return card;
+    }
+
+    // Browse
+
+    private View createBrowse() {
+        LinearLayout column = createColumn();
+        int edge = dp(television ? 28 : 16);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(edge, dp(television ? 24 : 12), edge, dp(8));
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        TextView title = Ui.singleLine(Ui.text(this, 26, Ui.TEXT, true));
+        titles.addView(title);
+        TextView count = Ui.text(this, 14, Ui.TEXT_MUTED, false);
+        titles.addView(count);
+        header.addView(titles, new LinearLayout.LayoutParams(0, WRAP, 1));
+        TextView sort = Ui.button(this, "", Ui.SURFACE_HIGH, Ui.TEXT);
+        header.addView(sort, new LinearLayout.LayoutParams(WRAP, dp(44)));
+        column.addView(header);
+
+        LinearLayout chips = new LinearLayout(this);
+        chips.setPadding(edge, dp(4), edge, dp(8));
+        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setFocusable(false);
+        chipScroll.addView(chips);
+        column.addView(chipScroll);
+
+        FrameLayout gridFrame = new FrameLayout(this);
+        GridView grid = createGrid(gridFrame);
+        column.addView(gridFrame, new LinearLayout.LayoutParams(MATCH, 0, 1));
+
+        updateGrid = () -> {
+            List<WatchlistItem> shown = Catalog.filter(items, filter, alphabetical);
+            title.setText(Ui.serviceName(this, filter));
+            count.setText(getResources().getQuantityString(R.plurals.title_count, shown.size(), shown.size()));
+            sort.setText(alphabetical ? R.string.sort_alphabetical : R.string.sort_date_added);
+            for (int index = 0; index < chips.getChildCount(); index++) {
+                TextView chip = (TextView) chips.getChildAt(index);
+                boolean selected = filter.equals(chip.getTag());
+                Ui.styleButton(chip, selected ? Ui.ACCENT : Ui.SURFACE_HIGH, selected ? Ui.BACKGROUND : Ui.TEXT);
+            }
+            showInGrid(shown, getString(R.string.message_empty));
+        };
+        sort.setOnClickListener(view -> {
+            alphabetical = !alphabetical;
+            updateGrid.run();
+            grid.setSelection(0);
+        });
+        for (String option : Catalog.FILTERS) {
+            if (Catalog.filter(items, option, false).isEmpty() && !option.equals(filter)) {
+                continue;
+            }
+            TextView chip = Ui.button(this, Ui.serviceName(this, option), Ui.SURFACE_HIGH, Ui.TEXT);
+            chip.setTag(option);
+            chip.setTextSize(15);
+            chip.setPadding(dp(16), 0, dp(16), 0);
+            chip.setOnClickListener(view -> {
+                filter = option;
+                updateGrid.run();
+                grid.setSelection(0);
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(WRAP, dp(42));
+            params.setMarginEnd(dp(8));
+            chips.addView(chip, params);
+        }
+        updateGrid.run();
+        return column;
+    }
+
+    // Search
+
+    private View createSearch() {
+        LinearLayout column = createColumn();
+        int edge = dp(television ? 28 : 16);
+
+        EditText input = new EditText(this);
+        input.setId(View.generateViewId());
+        input.setHint(R.string.search_hint);
+        input.setHintTextColor(Ui.TEXT_MUTED);
+        input.setTextColor(Ui.TEXT);
+        input.setTextSize(18);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        input.setPadding(dp(18), 0, dp(18), 0);
+        input.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0);
+        input.setCompoundDrawablePadding(dp(12));
+        input.setOnFocusChangeListener((view, focused) -> {
+            GradientDrawable background = Ui.rounded(this, Ui.SURFACE_HIGH, 26);
+            background.setStroke(dp(2), focused ? Ui.ACCENT : Color.TRANSPARENT);
+            input.setBackground(background);
+        });
+        input.setBackground(Ui.rounded(this, Ui.SURFACE_HIGH, 26));
+        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(MATCH, dp(52));
+        inputParams.setMargins(edge, dp(television ? 26 : 14), edge, dp(6));
+        column.addView(input, inputParams);
+
+        TextView count = Ui.text(this, 14, Ui.TEXT_MUTED, false);
+        count.setPadding(edge, dp(4), edge, dp(4));
+        column.addView(count);
+        FrameLayout gridFrame = new FrameLayout(this);
+        GridView grid = createGrid(gridFrame);
+        column.addView(gridFrame, new LinearLayout.LayoutParams(MATCH, 0, 1));
+
+        updateGrid = () -> {
+            List<WatchlistItem> found = Catalog.search(items, query);
+            boolean blank = Catalog.normalize(query).isEmpty();
+            count.setText(getResources().getQuantityString(R.plurals.title_count, found.size(), found.size()));
+            count.setVisibility(found.isEmpty() ? View.INVISIBLE : View.VISIBLE);
+            showInGrid(found, blank
+                    ? getString(R.string.search_prompt)
+                    : getString(R.string.search_no_results, query.trim()));
+        };
+        input.setText(query);
+        input.setSelection(query.length());
+        input.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence text, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable text) {
+                query = text.toString();
+                updateGrid.run();
+            }
+        });
+        input.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_SEARCH) {
+                return false;
+            }
+            hideKeyboard();
+            if (television && gridAdapter.getCount() > 0) {
+                grid.requestFocus();
+            }
+            return true;
+        });
+        updateGrid.run();
+        if (!television && query.isEmpty()) {
+            input.requestFocus();
+            input.post(() -> inputMethodManager().showSoftInput(input, 0));
+        }
+        return column;
+    }
+
+    // Grid
+
+    private LinearLayout createColumn() {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        return column;
+    }
+
+    private GridView createGrid(FrameLayout frame) {
+        int edgeDp = television ? 28 : 16;
+        int gapDp = television ? 16 : 10;
+        int usableDp = getResources().getConfiguration().screenWidthDp
+                - (television ? TV_RAIL_DP : 0) - 2 * edgeDp;
+        int columns = WatchlistConfig.gridColumns(usableDp + gapDp, (television ? 116 : 108) + gapDp);
+        gridAdapter = new PosterAdapter(this, imageLoader, dp((usableDp - gapDp * (columns - 1)) / (float) columns));
+
+        GridView grid = new GridView(this);
+        grid.setId(View.generateViewId());
+        grid.setNumColumns(columns);
+        grid.setHorizontalSpacing(dp(gapDp));
+        grid.setVerticalSpacing(dp(12));
+        grid.setPadding(dp(edgeDp), dp(12), dp(edgeDp), dp(24));
+        grid.setClipToPadding(false);
+        grid.setVerticalScrollBarEnabled(false);
+        Ui.hideSystemFocusHighlight(grid);
+        grid.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        grid.setAdapter(gridAdapter);
+        grid.setOnItemClickListener((parent, view, position, id) -> openDetails(gridAdapter.getItem(position)));
+        grid.setOnFocusChangeListener((view, focused) -> {
+            // GridView keeps its selected poster marked after focus leaves it.
+            View selected = grid.getSelectedView();
+            if (selected != null) {
+                selected.setSelected(focused && !grid.isInTouchMode());
+            }
+        });
+        grid.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(AbsListView view, int state) {
+                if (state == SCROLL_STATE_TOUCH_SCROLL) {
+                    hideKeyboard();
+                }
+            }
+
+            @Override
+            public void onScroll(AbsListView view, int first, int visible, int total) {
+            }
+        });
+        frame.addView(grid, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        gridMessage = Ui.text(this, 16, Ui.TEXT_MUTED, false);
+        gridMessage.setGravity(Gravity.CENTER_HORIZONTAL);
+        gridMessage.setPadding(dp(32), dp(56), dp(32), 0);
+        frame.addView(gridMessage, new FrameLayout.LayoutParams(MATCH, WRAP));
+        grid.setEmptyView(gridMessage);
+        return grid;
+    }
+
+    private void showInGrid(List<WatchlistItem> shown, String emptyMessage) {
+        gridMessage.setText(emptyMessage);
+        gridAdapter.show(shown);
+    }
+
+    // Helpers
 
     private void openDetails(WatchlistItem item) {
-        browsingState = browsingState.withFocusedItemId(item.id());
-        persistBrowsingState();
-        Intent intent = new Intent(this, DetailsActivity.class);
-        intent.putExtra(DetailsActivity.EXTRA_ITEM, item);
-        startActivity(intent);
+        startActivity(new Intent(this, DetailsActivity.class).putExtra(DetailsActivity.EXTRA_ITEM, item));
     }
 
-    private void toggleAvailabilityService(String service) {
-        browsingState = browsingState
-                .withAvailabilityServiceSelection(service, !browsingState.isAvailabilityServiceSelected(service))
-                .withFocusedItemId(null);
-        persistBrowsingState();
-        updateControlStyles();
-        renderItems(loadedItems, false);
+    private InputMethodManager inputMethodManager() {
+        return (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
     }
 
-    private void toggleUnavailable() {
-        browsingState = browsingState
-                .withIncludeUnavailable(!browsingState.includeUnavailable())
-                .withFocusedItemId(null);
-        persistBrowsingState();
-        updateControlStyles();
-        loadItems(false);
+    private void hideKeyboard() {
+        inputMethodManager().hideSoftInputFromWindow(content.getWindowToken(), 0);
     }
 
-    private void selectSortMode(String sortMode) {
-        if (sortMode.equals(browsingState.sortMode())) {
-            return;
-        }
-        browsingState = browsingState.withSortMode(sortMode);
-        persistBrowsingState();
-        updateControlStyles();
-        loadItems(false);
-    }
-
-    private void loadItems() {
-        loadItems(false);
-    }
-
-    private void loadItems(boolean requestStartupAvailabilityRefresh) {
-        if (destroyed) {
-            return;
-        }
-        int generation = ++loadGeneration;
-        String mediaType = browsingState.mediaType();
-        String sortMode = browsingState.sortMode();
-        boolean includeUnavailable = browsingState.includeUnavailable();
-        showLoading();
-        try {
-            apiExecutor.execute(() -> {
-                try {
-                    List<WatchlistItem> items = apiClient.getWatchlist(
-                            mediaType,
-                            sortMode,
-                            includeUnavailable);
-                    if (!destroyed) {
-                        mainHandler.post(() -> {
-                            if (!destroyed && generation == loadGeneration) {
-                                loadedItems = items;
-                                renderItems(items, true);
-                                if (requestStartupAvailabilityRefresh) {
-                                    refreshAvailabilityAfterInitialLoad(generation);
-                                }
-                            }
-                        });
-                    }
-                } catch (Exception exception) {
-                    if (!destroyed) {
-                        mainHandler.post(() -> {
-                            if (!destroyed && generation == loadGeneration) {
-                                showError(exception);
-                            }
-                        });
-                    }
-                }
-            });
-        } catch (RejectedExecutionException ignored) {
-            // The Activity is tearing down.
-        }
-    }
-
-    private void refreshAvailabilityAfterInitialLoad(int initialGeneration) {
-        if (startupAvailabilityRefreshStarted || destroyed || initialGeneration != loadGeneration) {
-            return;
-        }
-
-        startupAvailabilityRefreshStarted = true;
-        try {
-            apiExecutor.execute(() -> {
-                try {
-                    AvailabilityRefreshResult result = apiClient.refreshAvailability();
-                    if (!destroyed && result.ranPlexSync()) {
-                        mainHandler.post(() -> {
-                            if (!destroyed) {
-                                loadItems(false);
-                            }
-                        });
-                    }
-                } catch (Exception ignored) {
-                    // Cached data is already visible; startup refresh must not replace it with an error.
-                }
-            });
-        } catch (RejectedExecutionException ignored) {
-            // The Activity is tearing down.
-        }
-    }
-
-    private void renderItems(List<WatchlistItem> items, boolean restoreFocus) {
-        if (destroyed) {
-            return;
-        }
-        progressBar.setVisibility(View.GONE);
-        updateGridColumnsForAvailableWidth();
-        clearPosterGrid();
-        updateHeaderText();
-
-        List<WatchlistItem> visibleItems = WatchlistFilters.applyAvailabilityFilters(
-                items,
-                browsingState.mediaType(),
-                browsingState.selectedAvailabilityServices(),
-                browsingState.includeUnavailable());
-        if (visibleItems.isEmpty()) {
-            messageView.setText(R.string.message_empty);
-            return;
-        }
-
-        messageView.setText("");
-        for (WatchlistItem item : visibleItems) {
-            View tile = createPosterTile(item);
-            posterTiles.add(tile);
-            posterGrid.addView(tile);
-        }
-
-        wirePosterFocusLinks();
-        if (restoreFocus) {
-            restorePosterFocus(visibleItems);
-        }
-    }
-
-    private View createPosterTile(WatchlistItem item) {
-        int posterGeneration = imageLoader.currentGeneration();
-        LinearLayout tile = new LinearLayout(this);
-        tile.setId(View.generateViewId());
-        tile.setOrientation(LinearLayout.VERTICAL);
-        tile.setFocusable(true);
-        tile.setClickable(true);
-        tile.setPadding(dp(5), dp(5), dp(5), dp(6));
-        tile.setBackground(tileBackground(false));
-        tile.setOnClickListener(view -> openDetails(item));
-        tile.setOnFocusChangeListener((view, hasFocus) -> {
-            view.setBackground(tileBackground(hasFocus));
-            view.animate()
-                    .scaleX(hasFocus ? 1.035f : 1f)
-                    .scaleY(hasFocus ? 1.035f : 1f)
-                    .setDuration(120)
-                    .start();
-            if (hasFocus) {
-                browsingState = browsingState.withFocusedItemId(item.id());
-                persistBrowsingState();
-            }
-        });
-
-        FrameLayout artworkFrame = new FrameLayout(this);
-        artworkFrame.setBackgroundColor(Color.rgb(42, 48, 56));
-        tile.addView(artworkFrame, new LinearLayout.LayoutParams(
-                dp(tileWidthDp - 10),
-                dp(posterHeightDp())));
-
-        ImageView artwork = new ImageView(this);
-        artwork.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        artworkFrame.addView(artwork, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
-
-        TextView missingArtwork = new TextView(this);
-        missingArtwork.setText(R.string.message_artwork_unavailable);
-        missingArtwork.setTextColor(Color.rgb(203, 213, 225));
-        missingArtwork.setTextSize(15);
-        missingArtwork.setGravity(Gravity.CENTER);
-        artworkFrame.addView(missingArtwork, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
-
-        if (item.posterUrl() != null && !item.posterUrl().isEmpty()) {
-            missingArtwork.setVisibility(View.GONE);
-        }
-        imageLoader.load(
-                artwork,
-                item.posterUrl(),
-                Color.rgb(42, 48, 56),
-                loaded -> {
-                    if (imageLoader.isCurrentGeneration(posterGeneration)) {
-                        missingArtwork.setVisibility(loaded ? View.GONE : View.VISIBLE);
-                    }
-                });
-
-        TextView title = new TextView(this);
-        title.setText(item.title());
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(15);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setMaxLines(2);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        tile.addView(title, new LinearLayout.LayoutParams(dp(tileWidthDp - 10), dp(titleHeightDp())));
-
-        TextView badge = new TextView(this);
-        badge.setText(formatAvailability(item));
-        badge.setTextColor(Color.WHITE);
-        badge.setTextSize(12);
-        badge.setMaxLines(1);
-        badge.setGravity(Gravity.CENTER);
-        badge.setBackground(badgeBackground(item));
-        tile.addView(badge, new LinearLayout.LayoutParams(dp(tileWidthDp - 10), dp(24)));
-
-        GridLayout.LayoutParams layoutParams = new GridLayout.LayoutParams();
-        layoutParams.width = dp(tileWidthDp);
-        layoutParams.height = dp(posterHeightDp() + titleHeightDp() + 32);
-        layoutParams.setMargins(
-                0,
-                0,
-                dp(television ? POSTER_TILE_RIGHT_MARGIN_DP : HANDHELD_TILE_MARGIN_DP),
-                dp(10));
-        tile.setLayoutParams(layoutParams);
-        return tile;
-    }
-
-    private int titleHeightDp() {
-        return television ? 36 : 44;
-    }
-
-    private int posterHeightDp() {
-        return (tileWidthDp - 10) * 168 / 118;
-    }
-
-    private void updateGridColumnsForAvailableWidth() {
-        if (!television || posterGrid == null || posterScrollView == null) {
-            return;
-        }
-
-        int availableWidth = posterScrollView.getWidth()
-                - posterScrollView.getPaddingLeft()
-                - posterScrollView.getPaddingRight()
-                - posterGrid.getPaddingLeft()
-                - posterGrid.getPaddingRight();
-        if (availableWidth <= 0) {
-            return;
-        }
-
-        int effectiveColumns = WatchlistConfig.effectiveGridColumns(
-                WatchlistConfig.gridColumns(),
-                availableWidth,
-                dp(POSTER_TILE_WIDTH_DP + POSTER_TILE_RIGHT_MARGIN_DP),
-                dp(GRID_RIGHT_GUTTER_DP));
-        if (effectiveColumns == gridColumns) {
-            return;
-        }
-
-        gridColumns = effectiveColumns;
-        posterGrid.setColumnCount(gridColumns);
-        posterGrid.requestLayout();
-        if (!posterTiles.isEmpty()) {
-            wirePosterFocusLinks();
-        }
-    }
-
-    private void wirePosterFocusLinks() {
-        View railTarget = lastRailFocus != null ? lastRailFocus : allButton;
-
-        for (int index = 0; index < posterTiles.size(); index++) {
-            View tile = posterTiles.get(index);
-            int column = index % gridColumns;
-            int previous = index - 1;
-            int next = index + 1;
-            int above = index - gridColumns;
-            int below = index + gridColumns;
-
-            tile.setNextFocusLeftId(column > 0 && previous >= 0
-                    ? posterTiles.get(previous).getId()
-                    : railTarget.getId());
-            tile.setNextFocusRightId(column < gridColumns - 1 && next < posterTiles.size()
-                    ? posterTiles.get(next).getId()
-                    : tile.getId());
-
-            View headerTarget = column < Math.max(1, gridColumns - 2) ? dateAddedButton : alphabeticalButton;
-            tile.setNextFocusUpId(above >= 0
-                    ? posterTiles.get(above).getId()
-                    : headerTarget.getId());
-            tile.setNextFocusDownId(below < posterTiles.size()
-                    ? posterTiles.get(below).getId()
-                    : tile.getId());
-            tile.setOnKeyListener((view, keyCode, event) -> {
-                if (event.getAction() != KeyEvent.ACTION_DOWN) {
-                    return false;
-                }
-                View target = null;
-                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    target = column > 0 ? posterTiles.get(previous) : railTarget;
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    target = column < gridColumns - 1 && next < posterTiles.size()
-                            ? posterTiles.get(next)
-                            : view;
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                    View upHeaderTarget = column < Math.max(1, gridColumns - 2) ? dateAddedButton : alphabeticalButton;
-                    target = above >= 0 ? posterTiles.get(above) : upHeaderTarget;
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                    target = below < posterTiles.size() ? posterTiles.get(below) : view;
-                }
-                if (target == null) {
-                    return false;
-                }
-                return target == view || target.requestFocus();
-            });
-        }
-
-        if (!posterTiles.isEmpty()) {
-            View gridTarget = focusedPosterOrFirst();
-            allButton.setNextFocusRightId(gridTarget.getId());
-            moviesButton.setNextFocusRightId(gridTarget.getId());
-            tvButton.setNextFocusRightId(gridTarget.getId());
-            onPlexCheckbox.setNextFocusRightId(gridTarget.getId());
-            primeCheckbox.setNextFocusRightId(gridTarget.getId());
-            hboCheckbox.setNextFocusRightId(gridTarget.getId());
-            skyShowtimeCheckbox.setNextFocusRightId(gridTarget.getId());
-            crunchyrollCheckbox.setNextFocusRightId(gridTarget.getId());
-            unavailableCheckbox.setNextFocusRightId(gridTarget.getId());
-
-            dateAddedButton.setNextFocusDownId(posterTiles.get(0).getId());
-            alphabeticalButton.setNextFocusDownId(posterTiles.get(Math.min(gridColumns - 1, posterTiles.size() - 1)).getId());
-        }
-    }
-
-    private View focusedPosterOrFirst() {
-        String focusedItemId = browsingState.focusedItemId();
-        if (focusedItemId != null) {
-            for (int index = 0; index < loadedItems.size() && index < posterTiles.size(); index++) {
-                if (focusedItemId.equals(loadedItems.get(index).id())) {
-                    return posterTiles.get(index);
-                }
-            }
-        }
-        return posterTiles.get(0);
-    }
-
-    private void restorePosterFocus(List<WatchlistItem> visibleItems) {
-        int focusIndex = 0;
-        String focusedItemId = browsingState.focusedItemId();
-        if (focusedItemId != null) {
-            for (int index = 0; index < visibleItems.size(); index++) {
-                if (focusedItemId.equals(visibleItems.get(index).id())) {
-                    focusIndex = index;
-                    break;
-                }
-            }
-        }
-        posterTiles.get(focusIndex).requestFocus();
-    }
-
-    private void showLoading() {
-        progressBar.setVisibility(View.VISIBLE);
-        messageView.setText(R.string.message_loading);
-        loadedItems = new ArrayList<>();
-        clearPosterGrid();
-        updateHeaderText();
-    }
-
-    private void showError(Exception exception) {
-        progressBar.setVisibility(View.GONE);
-        clearPosterGrid();
-        messageView.setText(getString(
-                R.string.message_backend_error,
-                WatchlistConfig.apiBaseUrl(),
-                exception.getMessage()));
-        updateHeaderText();
-    }
-
-    private void clearPosterGrid() {
-        imageLoader.discardObsoleteRequests();
-        posterGrid.removeAllViews();
-        posterTiles.clear();
-        dateAddedButton.setNextFocusDownId(View.NO_ID);
-        alphabeticalButton.setNextFocusDownId(View.NO_ID);
-        allButton.setNextFocusRightId(View.NO_ID);
-        moviesButton.setNextFocusRightId(View.NO_ID);
-        tvButton.setNextFocusRightId(View.NO_ID);
-        onPlexCheckbox.setNextFocusRightId(View.NO_ID);
-        primeCheckbox.setNextFocusRightId(View.NO_ID);
-        hboCheckbox.setNextFocusRightId(View.NO_ID);
-        skyShowtimeCheckbox.setNextFocusRightId(View.NO_ID);
-        crunchyrollCheckbox.setNextFocusRightId(View.NO_ID);
-        unavailableCheckbox.setNextFocusRightId(View.NO_ID);
-    }
-
-    private Set<String> restoreSelectedServices(BrowsingState defaults) {
-        String encoded = preferences.getString(PREF_SELECTED_SERVICES, null);
-        if (encoded == null || encoded.isEmpty()) {
-            return defaults.selectedAvailabilityServices();
-        }
-
-        Set<String> selected = new LinkedHashSet<>();
-        for (String service : encoded.split(",")) {
-            if (isKnownAvailabilityService(service)) {
-                selected.add(service);
-            }
-        }
-        return selected;
-    }
-
-    private static boolean isKnownAvailabilityService(String service) {
-        return BrowsingState.SERVICE_PLEX.equals(service)
-                || BrowsingState.SERVICE_PRIME.equals(service)
-                || BrowsingState.SERVICE_HBO.equals(service)
-                || BrowsingState.SERVICE_SKYSHOWTIME.equals(service)
-                || BrowsingState.SERVICE_CRUNCHYROLL.equals(service);
-    }
-
-    private static String encodeSelectedServices(Set<String> selectedServices) {
-        return TextUtils.join(",", selectedServices);
-    }
-
-    private BrowsingState restoreBrowsingState() {
-        BrowsingState defaults = BrowsingState.defaults();
-        String mediaType = preferences.getString(PREF_MEDIA_TYPE, defaults.mediaType());
-        if (!BrowsingState.MEDIA_ALL.equals(mediaType)
-                && !BrowsingState.MEDIA_MOVIES.equals(mediaType)
-                && !BrowsingState.MEDIA_TV.equals(mediaType)) {
-            mediaType = defaults.mediaType();
-        }
-
-        String sortMode = preferences.getString(PREF_SORT_MODE, defaults.sortMode());
-        if (!CollectionOrganizer.SORT_DATE_ADDED.equals(sortMode)
-                && !CollectionOrganizer.SORT_ALPHABETICAL.equals(sortMode)) {
-            sortMode = defaults.sortMode();
-        }
-
-        String focusedItemId = preferences.getString(PREF_FOCUSED_ITEM_ID, defaults.focusedItemId());
-        if (focusedItemId != null && focusedItemId.isEmpty()) {
-            focusedItemId = defaults.focusedItemId();
-        }
-
-        return defaults
-                .withMediaType(mediaType)
-                .withSortMode(sortMode)
-                .withIncludeUnavailable(preferences.getBoolean(
-                        PREF_INCLUDE_UNAVAILABLE,
-                        defaults.includeUnavailable()))
-                .withSelectedAvailabilityServices(restoreSelectedServices(defaults))
-                .withFocusedItemId(focusedItemId);
-    }
-
-    private void persistBrowsingState() {
-        SharedPreferences.Editor editor = preferences.edit()
-                .putString(PREF_MEDIA_TYPE, browsingState.mediaType())
-                .putString(PREF_SORT_MODE, browsingState.sortMode())
-                .putBoolean(PREF_INCLUDE_UNAVAILABLE, browsingState.includeUnavailable())
-                .putString(PREF_SELECTED_SERVICES, encodeSelectedServices(browsingState.selectedAvailabilityServices()));
-        if (browsingState.focusedItemId() == null) {
-            editor.remove(PREF_FOCUSED_ITEM_ID);
-        } else {
-            editor.putString(PREF_FOCUSED_ITEM_ID, browsingState.focusedItemId());
-        }
-        editor.apply();
-    }
-
-    private void updateControlStyles() {
-        styleTextButton(allButton, BrowsingState.MEDIA_ALL.equals(browsingState.mediaType()));
-        styleTextButton(moviesButton, BrowsingState.MEDIA_MOVIES.equals(browsingState.mediaType()));
-        styleTextButton(tvButton, BrowsingState.MEDIA_TV.equals(browsingState.mediaType()));
-        styleCheckbox(onPlexCheckbox, browsingState.isAvailabilityServiceSelected(BrowsingState.SERVICE_PLEX));
-        styleCheckbox(primeCheckbox, browsingState.isAvailabilityServiceSelected(BrowsingState.SERVICE_PRIME));
-        styleCheckbox(hboCheckbox, browsingState.isAvailabilityServiceSelected(BrowsingState.SERVICE_HBO));
-        styleCheckbox(skyShowtimeCheckbox, browsingState.isAvailabilityServiceSelected(BrowsingState.SERVICE_SKYSHOWTIME));
-        styleCheckbox(crunchyrollCheckbox, browsingState.isAvailabilityServiceSelected(BrowsingState.SERVICE_CRUNCHYROLL));
-        styleCheckbox(unavailableCheckbox, browsingState.includeUnavailable());
-        styleTextButton(dateAddedButton, CollectionOrganizer.SORT_DATE_ADDED.equals(browsingState.sortMode()));
-        styleTextButton(alphabeticalButton, CollectionOrganizer.SORT_ALPHABETICAL.equals(browsingState.sortMode()));
-        updateHeaderText();
-    }
-
-    private void updateHeaderText() {
-        if (contentTitleView == null || contentCountView == null) {
-            return;
-        }
-
-        if (BrowsingState.MEDIA_MOVIES.equals(browsingState.mediaType())) {
-            contentTitleView.setText(R.string.content_title_movies);
-        } else if (BrowsingState.MEDIA_TV.equals(browsingState.mediaType())) {
-            contentTitleView.setText(R.string.content_title_tv);
-        } else {
-            contentTitleView.setText(R.string.content_title_all);
-        }
-
-        int visibleCount = WatchlistFilters.applyAvailabilityFilters(
-                loadedItems,
-                browsingState.mediaType(),
-                browsingState.selectedAvailabilityServices(),
-                browsingState.includeUnavailable()).size();
-        contentCountView.setText(getString(R.string.content_count, visibleCount));
-    }
-
-    private Button railButton(String text) {
-        Button button = textButton(text);
-        button.setGravity(Gravity.CENTER_VERTICAL);
-        button.setMinWidth(0);
-        button.setPadding(dp(12), 0, dp(12), 0);
-        button.setOnFocusChangeListener((view, hasFocus) -> {
-            if (hasFocus) {
-                lastRailFocus = view;
-            }
-            updateControlStyles();
-        });
-        return button;
-    }
-
-    private TextView railCheckbox(String text) {
-        TextView checkbox = new TextView(this);
-        checkbox.setId(View.generateViewId());
-        checkbox.setText(text);
-        checkbox.setTextColor(Color.WHITE);
-        checkbox.setTextSize(16);
-        checkbox.setGravity(Gravity.CENTER_VERTICAL);
-        checkbox.setFocusable(true);
-        checkbox.setClickable(true);
-        checkbox.setMinHeight(dp(42));
-        checkbox.setPadding(dp(10), 0, dp(10), 0);
-        checkbox.setBackground(controlBackground(false, false));
-        checkbox.setOnFocusChangeListener((view, hasFocus) -> {
-            if (hasFocus) {
-                lastRailFocus = view;
-            }
-            updateControlStyles();
-        });
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                television ? LinearLayout.LayoutParams.MATCH_PARENT : LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(television ? 42 : 48));
-        params.setMargins(0, 0, dp(television ? 0 : 8), dp(television ? 6 : 0));
-        checkbox.setLayoutParams(params);
-        return checkbox;
-    }
-
-    private Button textButton(String text) {
-        Button button = new Button(this);
-        button.setId(View.generateViewId());
-        button.setText(text);
-        button.setAllCaps(false);
-        button.setTextSize(16);
-        button.setTextColor(Color.WHITE);
-        button.setFocusable(true);
-        button.setMinWidth(dp(television ? 118 : 72));
-        button.setMinHeight(dp(48));
-        button.setBackground(controlBackground(false, false));
-        button.setOnFocusChangeListener((view, hasFocus) -> updateControlStyles());
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(48));
-        params.setMargins(0, 0, dp(10), 0);
-        button.setLayoutParams(params);
-        return button;
-    }
-
-    private ImageButton iconButton(int drawableId, String description) {
-        ImageButton button = new ImageButton(this);
-        button.setId(View.generateViewId());
-        button.setImageResource(drawableId);
-        button.setContentDescription(description);
-        button.setColorFilter(Color.WHITE);
-        button.setFocusable(true);
-        button.setBackground(controlBackground(false, false));
-        button.setOnFocusChangeListener((view, hasFocus) ->
-                view.setBackground(controlBackground(false, hasFocus)));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(48), dp(48));
-        params.setMargins(0, 0, dp(10), 0);
-        button.setLayoutParams(params);
-        return button;
-    }
-
-    private void styleTextButton(Button button, boolean selected) {
-        button.setTextColor(selected ? Color.rgb(15, 20, 25) : Color.WHITE);
-        button.setBackground(controlBackground(selected, button.hasFocus()));
-    }
-
-    private void styleCheckbox(TextView checkbox, boolean checked) {
-        checkbox.setText((checked ? "[x] " : "[ ] ") + checkboxLabel(checkbox));
-        checkbox.setTextColor(checked ? Color.rgb(15, 20, 25) : Color.WHITE);
-        checkbox.setBackground(controlBackground(checked, checkbox.hasFocus()));
-    }
-
-    private String checkboxLabel(TextView checkbox) {
-        CharSequence text = checkbox.getText();
-        String value = text == null ? "" : text.toString();
-        if (value.startsWith("[x] ") || value.startsWith("[ ] ")) {
-            return value.substring(4);
-        }
-        return value;
-    }
-
-    private GradientDrawable controlBackground(boolean selected, boolean focused) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(selected ? Color.rgb(103, 232, 249) : Color.rgb(43, 53, 64));
-        drawable.setCornerRadius(dp(5));
-        drawable.setStroke(
-                dp(focused ? 3 : 1),
-                focused ? Color.WHITE : selected ? Color.rgb(165, 243, 252) : Color.rgb(75, 85, 99));
-        return drawable;
-    }
-
-    private GradientDrawable tileBackground(boolean focused) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(Color.rgb(28, 36, 44));
-        drawable.setCornerRadius(dp(5));
-        drawable.setStroke(dp(focused ? 4 : 1), focused ? Color.WHITE : Color.rgb(75, 85, 99));
-        return drawable;
-    }
-
-    private GradientDrawable badgeBackground(WatchlistItem item) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setCornerRadius(dp(3));
-        int color;
-        if (WatchlistFilters.AVAILABLE_ON_PLEX.equals(item.availabilityStatus())) {
-            color = Color.rgb(20, 120, 80);
-        } else if (!item.ownedServiceAvailability().isEmpty()) {
-            color = Color.rgb(14, 116, 144);
-        } else {
-            color = Color.rgb(86, 99, 112);
-        }
-        drawable.setColor(color);
-        return drawable;
-    }
-
-    static String formatAvailability(WatchlistItem item) {
-        if (WatchlistFilters.AVAILABLE_ON_PLEX.equals(item.availabilityStatus())) {
-            return "On Plex";
-        }
-        String providerBadge = formatOwnedProviderBadge(item);
-        if (providerBadge != null) {
-            return providerBadge;
-        }
-        if (item.vodReleaseKnown() && !item.releasedOnVod()) {
-            return "Not released";
-        }
-        if ("unreleased".equals(item.availabilityStatus())) {
-            return "Unreleased";
-        }
-        if ("unknown_match".equals(item.availabilityStatus())) {
-            return "Match uncertain";
-        }
-        return "Unavailable";
-    }
-
-    private static String formatOwnedProviderBadge(WatchlistItem item) {
-        if (item.ownedServiceAvailability().isEmpty()) {
-            return null;
-        }
-
-        String first = shortProviderName(item.ownedServiceAvailability().get(0));
-        int count = item.ownedServiceAvailability().size();
-        if (count == 1) {
-            return first;
-        }
-
-        if (count == 2 && first.length() <= 10) {
-            return first + " +1";
-        }
-
-        return count + " services";
-    }
-
-    private static String shortProviderName(String providerName) {
-        if ("Amazon Prime Video".equalsIgnoreCase(providerName)
-                || "Prime Video".equalsIgnoreCase(providerName)) {
-            return "Prime";
-        }
-        if ("Max".equalsIgnoreCase(providerName)
-                || "HBO Max".equalsIgnoreCase(providerName)) {
-            return "Max";
-        }
-        if ("SkyShowtime".equalsIgnoreCase(providerName)) {
-            return "SkyShowtime";
-        }
-        if ("Crunchyroll".equalsIgnoreCase(providerName)) {
-            return "Crunchyroll";
-        }
-
-        return providerName;
-    }
-
-    private View spacer(int width, int height) {
-        View view = new View(this);
-        view.setLayoutParams(new LinearLayout.LayoutParams(width, height));
-        return view;
-    }
-
-    private int dp(int value) {
-        return (int) (value * getResources().getDisplayMetrics().density);
+    private int dp(float value) {
+        return Ui.dp(this, value);
     }
 }

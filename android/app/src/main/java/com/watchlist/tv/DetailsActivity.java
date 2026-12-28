@@ -1,9 +1,8 @@
 package com.watchlist.tv;
 
 import android.app.Activity;
-import android.content.Intent;
 import android.graphics.Color;
-import android.graphics.Typeface;
+import android.graphics.Outline;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -12,41 +11,40 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.RejectedExecutionException;
 
+/** One title with a button for each app that can open it. */
 public final class DetailsActivity extends Activity {
     public static final String EXTRA_ITEM = "com.watchlist.tv.ITEM";
 
+    private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
+    private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
+
     private final ExecutorService apiExecutor = Executors.newSingleThreadExecutor();
-    private final ExecutorService imageExecutor = Executors.newFixedThreadPool(2);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private WatchlistApiClient apiClient;
     private RemoteImageLoader imageLoader;
-    private WatchlistItemDetails currentDetails;
-    private FrameLayout root;
+    private WatchlistItem item;
+    private boolean television;
+    private boolean destroyed;
+
     private ImageView backdropView;
     private ImageView posterView;
-    private TextView missingPosterView;
     private TextView titleView;
     private TextView metadataView;
-    private TextView membershipView;
-    private TextView overviewView;
-    private TextView errorView;
+    private LinearLayout servicesView;
     private LinearLayout actionsView;
-    private Button primaryActionButton;
-    private boolean television;
-    private volatile boolean destroyed;
+    private TextView messageView;
+    private TextView overviewView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -56,173 +54,170 @@ public final class DetailsActivity extends Activity {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
 
-        WatchlistItem item = (WatchlistItem) getIntent().getSerializableExtra(EXTRA_ITEM);
+        item = (WatchlistItem) getIntent().getSerializableExtra(EXTRA_ITEM);
         if (item == null) {
             finish();
             return;
         }
 
         apiClient = new WatchlistApiClient(WatchlistConfig.apiBaseUrl());
-        imageLoader = new RemoteImageLoader(imageExecutor, () -> !destroyed);
-        currentDetails = WatchlistItemDetails.fromItem(item);
-        setContentView(createContentView());
-        render(currentDetails);
-        primaryActionButton.requestFocus();
-        fetchDetails(item.id());
+        imageLoader = new RemoteImageLoader();
+        createViews();
+        setContentView(television ? createTelevisionLayout() : createHandheldLayout());
+        render(WatchlistItemDetails.fromItem(item));
+        fetchDetails();
     }
 
     @Override
     protected void onDestroy() {
         destroyed = true;
         mainHandler.removeCallbacksAndMessages(null);
-        imageLoader.discardObsoleteRequests();
         apiExecutor.shutdownNow();
-        imageExecutor.shutdownNow();
+        if (imageLoader != null) {
+            imageLoader.close();
+        }
         super.onDestroy();
     }
 
-    private View createContentView() {
-        root = new FrameLayout(this);
-        root.setBackgroundColor(Color.rgb(15, 20, 25));
-
+    private void createViews() {
         backdropView = new ImageView(this);
         backdropView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        root.addView(backdropView, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
-
-        View scrim = new View(this);
-        scrim.setBackgroundColor(Color.argb(205, 10, 14, 18));
-        root.addView(scrim, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
-
-        LinearLayout content = new LinearLayout(this);
-        FrameLayout.LayoutParams fullSize = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT);
-        if (television) {
-            content.setOrientation(LinearLayout.HORIZONTAL);
-            content.setGravity(Gravity.CENTER_VERTICAL);
-            content.setPadding(dp(72), dp(54), dp(72), dp(54));
-            root.addView(content, fullSize);
-        } else {
-            content.setOrientation(LinearLayout.VERTICAL);
-            content.setPadding(dp(20), dp(20), dp(20), dp(20));
-            ScrollView contentScroll = new ScrollView(this);
-            contentScroll.setFitsSystemWindows(true);
-            contentScroll.addView(content);
-            root.addView(contentScroll, fullSize);
-        }
-
-        FrameLayout posterFrame = new FrameLayout(this);
-        posterFrame.setBackgroundColor(Color.rgb(42, 48, 56));
-        content.addView(posterFrame, television
-                ? new LinearLayout.LayoutParams(dp(230), dp(345))
-                : new LinearLayout.LayoutParams(dp(150), dp(225)));
 
         posterView = new ImageView(this);
         posterView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        posterFrame.addView(posterView, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
+        posterView.setBackground(Ui.rounded(this, Ui.SURFACE, 12));
+        posterView.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(12));
+            }
+        });
+        posterView.setClipToOutline(true);
 
-        missingPosterView = new TextView(this);
-        missingPosterView.setText(R.string.message_artwork_unavailable);
-        missingPosterView.setTextColor(Color.rgb(203, 213, 225));
-        missingPosterView.setTextSize(18);
-        missingPosterView.setGravity(Gravity.CENTER);
-        posterFrame.addView(missingPosterView, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
-
-        LinearLayout details = new LinearLayout(this);
-        details.setOrientation(LinearLayout.VERTICAL);
-        details.setPadding(dp(television ? 42 : 0), dp(television ? 0 : 20), 0, 0);
-        content.addView(details, television
-                ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1)
-                : new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        titleView = new TextView(this);
-        titleView.setTextColor(Color.WHITE);
-        titleView.setTextSize(television ? 38 : 28);
-        titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        titleView.setMaxLines(2);
+        titleView = Ui.text(this, television ? 36 : 26, Ui.TEXT, true);
+        titleView.setMaxLines(television ? 2 : 4);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
-        details.addView(titleView);
-
-        metadataView = new TextView(this);
-        metadataView.setTextColor(Color.rgb(203, 213, 225));
-        metadataView.setTextSize(18);
-        metadataView.setPadding(0, dp(12), 0, 0);
-        details.addView(metadataView);
-
-        membershipView = new TextView(this);
-        membershipView.setTextColor(Color.rgb(203, 213, 225));
-        membershipView.setTextSize(17);
-        membershipView.setPadding(0, dp(14), 0, 0);
-        details.addView(membershipView);
-
+        metadataView = Ui.text(this, television ? 16 : 14, Ui.TEXT_MUTED, false);
+        metadataView.setLineSpacing(0, 1.15f);
+        metadataView.setPadding(0, dp(8), 0, 0);
+        servicesView = new LinearLayout(this);
+        servicesView.setPadding(0, dp(12), 0, 0);
         actionsView = new LinearLayout(this);
         actionsView.setOrientation(television ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        actionsParams.setMargins(0, dp(26), 0, dp(24));
-        if (television) {
-            HorizontalScrollView actionsScroll = new HorizontalScrollView(this);
-            actionsScroll.setHorizontalScrollBarEnabled(false);
-            actionsScroll.addView(actionsView);
-            details.addView(actionsScroll, actionsParams);
-        } else {
-            details.addView(actionsView, actionsParams);
-        }
-
-        primaryActionButton = actionButton();
-        primaryActionButton.setOnClickListener(view -> openInPlayer());
-        actionsView.addView(primaryActionButton, actionParams());
-
-        overviewView = new TextView(this);
-        overviewView.setTextColor(Color.WHITE);
-        overviewView.setTextSize(18);
-        overviewView.setLineSpacing(0, 1.1f);
-        overviewView.setMaxLines(television ? 5 : Integer.MAX_VALUE);
+        messageView = Ui.text(this, 15, Ui.TEXT_MUTED, false);
+        messageView.setVisibility(View.GONE);
+        overviewView = Ui.text(this, television ? 17 : 16, Color.rgb(222, 229, 237), false);
+        overviewView.setLineSpacing(0, 1.2f);
+        overviewView.setMaxLines(television ? 6 : Integer.MAX_VALUE);
         overviewView.setEllipsize(TextUtils.TruncateAt.END);
-        details.addView(overviewView);
+    }
 
-        errorView = new TextView(this);
-        errorView.setTextColor(Color.rgb(252, 165, 165));
-        errorView.setTextSize(15);
-        errorView.setPadding(0, dp(18), 0, 0);
-        details.addView(errorView);
+    private View createTelevisionLayout() {
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Ui.BACKGROUND);
+        root.addView(backdropView, match());
+        addFade(root, match(), GradientDrawable.Orientation.LEFT_RIGHT,
+                Ui.transparent(Ui.BACKGROUND, 245), Ui.transparent(Ui.BACKGROUND, 220), Ui.transparent(Ui.BACKGROUND, 130));
+        addFade(root, match(), GradientDrawable.Orientation.TOP_BOTTOM,
+                Color.TRANSPARENT, Color.TRANSPARENT, Ui.transparent(Ui.BACKGROUND, 220));
 
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(56), dp(32), dp(56), dp(32));
+        row.addView(posterView, new LinearLayout.LayoutParams(dp(230), dp(345)));
+        LinearLayout column = column();
+        column.setPadding(dp(40), 0, 0, 0);
+        column.addView(titleView);
+        column.addView(metadataView);
+        column.addView(servicesView);
+        column.addView(overviewView, spaced(18));
+        column.addView(actionsView, spaced(24));
+        column.addView(messageView, spaced(12));
+        row.addView(column, new LinearLayout.LayoutParams(0, WRAP, 1));
+        root.addView(row, match());
         return root;
     }
 
-    private void fetchDetails(String id) {
-        try {
-            apiExecutor.execute(() -> {
-                try {
-                    WatchlistItemDetails details = apiClient.getWatchlistItemDetails(id);
-                    mainHandler.post(() -> {
-                        if (!destroyed) {
-                            currentDetails = details;
-                            render(details);
-                        }
-                    });
-                } catch (Exception exception) {
-                    mainHandler.post(() -> {
-                        if (!destroyed) {
-                            errorView.setText(getString(R.string.message_detail_backend_error, exception.getMessage()));
-                        }
-                    });
-                }
-            });
-        } catch (RejectedExecutionException ignored) {
-            // The Activity is tearing down.
-        }
+    private View createHandheldLayout() {
+        FrameLayout page = new FrameLayout(this);
+        int backdropHeight = Math.min(
+                getResources().getDisplayMetrics().widthPixels * 3 / 4,
+                dp(380));
+        FrameLayout.LayoutParams backdropParams = new FrameLayout.LayoutParams(MATCH, backdropHeight);
+        page.addView(backdropView, backdropParams);
+        addFade(page, new FrameLayout.LayoutParams(backdropParams), GradientDrawable.Orientation.TOP_BOTTOM,
+                Ui.transparent(Ui.BACKGROUND, 120), Ui.transparent(Ui.BACKGROUND, 50), Ui.BACKGROUND);
+
+        LinearLayout column = column();
+        column.setPadding(dp(16), backdropHeight - dp(96), dp(16), dp(32));
+        LinearLayout heading = new LinearLayout(this);
+        heading.setGravity(Gravity.BOTTOM);
+        heading.addView(posterView, new LinearLayout.LayoutParams(dp(116), dp(174)));
+        LinearLayout titles = column();
+        titles.setPadding(dp(16), 0, 0, 0);
+        titles.addView(titleView);
+        titles.addView(metadataView);
+        titles.addView(servicesView);
+        heading.addView(titles, new LinearLayout.LayoutParams(0, WRAP, 1));
+        column.addView(heading);
+        column.addView(actionsView, spaced(22));
+        column.addView(messageView, spaced(6));
+        column.addView(overviewView, spaced(14));
+        page.addView(column, new FrameLayout.LayoutParams(MATCH, WRAP));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
+        scroll.addView(page);
+
+        ImageView back = new ImageView(this);
+        back.setImageResource(R.drawable.ic_back);
+        back.setContentDescription(getString(R.string.action_back));
+        back.setScaleType(ImageView.ScaleType.CENTER);
+        back.setBackground(Ui.ripple(this, Ui.rounded(this, Ui.transparent(Ui.BACKGROUND, 170), 22), 22));
+        back.setOnClickListener(view -> finish());
+        FrameLayout.LayoutParams backParams = new FrameLayout.LayoutParams(dp(44), dp(44));
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Ui.BACKGROUND);
+        root.addView(scroll, match());
+        root.addView(back, backParams);
+        root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            root.setPadding(insets.getSystemWindowInsetLeft(), 0, insets.getSystemWindowInsetRight(), 0);
+            scroll.setPadding(0, 0, 0, insets.getSystemWindowInsetBottom());
+            backParams.setMargins(dp(12), insets.getSystemWindowInsetTop() + dp(8), 0, 0);
+            back.setLayoutParams(backParams);
+            return insets;
+        });
+        return root;
+    }
+
+    private void fetchDetails() {
+        showMessage(getString(R.string.message_loading));
+        apiExecutor.execute(() -> {
+            try {
+                WatchlistItemDetails details = apiClient.getWatchlistItemDetails(item.id());
+                onMain(() -> {
+                    render(details);
+                    showMessage(details.isPlexOnly() ? getString(R.string.message_plex_only_detail) : "");
+                    renderActions(details);
+                });
+            } catch (Exception exception) {
+                onMain(() -> {
+                    showMessage(getString(R.string.message_detail_backend_error));
+                    renderActions(WatchlistItemDetails.fromItem(item));
+                });
+            }
+        });
+    }
+
+    private void onMain(Runnable work) {
+        mainHandler.post(() -> {
+            if (!destroyed) {
+                work.run();
+            }
+        });
     }
 
     private void render(WatchlistItemDetails details) {
@@ -230,91 +225,84 @@ public final class DetailsActivity extends Activity {
         String metadata = details.metadataSummary();
         metadataView.setText(metadata);
         metadataView.setVisibility(metadata.isEmpty() ? View.GONE : View.VISIBLE);
-        membershipView.setText(details.isPlexOnly() ? getString(R.string.message_plex_only_detail) : "");
-        membershipView.setVisibility(details.isPlexOnly() ? View.VISIBLE : View.GONE);
+        Ui.showServices(servicesView, item);
         overviewView.setText(details.overview() == null || details.overview().isEmpty()
                 ? getString(R.string.message_no_description)
                 : details.overview());
-        renderActions(details);
-
-        imageLoader.load(backdropView, details.backdropUrl(), Color.rgb(15, 20, 25), loaded -> {});
-        missingPosterView.setVisibility(details.posterUrl() == null || details.posterUrl().isEmpty()
-                ? View.VISIBLE
-                : View.GONE);
-        imageLoader.load(posterView, details.posterUrl(), Color.rgb(42, 48, 56), loaded ->
-                missingPosterView.setVisibility(loaded ? View.GONE : View.VISIBLE));
+        imageLoader.load(backdropView, details.backdropUrl(), Math.min(1280, getResources().getDisplayMetrics().widthPixels), null);
+        imageLoader.load(posterView, details.posterUrl(), dp(television ? 230 : 116), null);
     }
 
     private void renderActions(WatchlistItemDetails details) {
-        boolean hadFocus = actionsView.hasFocus();
-        actionsView.removeViews(1, actionsView.getChildCount() - 1);
-        primaryActionButton.setText(details.primaryActionEnabled()
-                ? getString(R.string.action_play_library)
-                : details.primaryActionLabel());
-        styleAction(primaryActionButton, details.primaryActionEnabled());
-        primaryActionButton.setVisibility(details.showsPrimaryAction() ? View.VISIBLE : View.GONE);
-
+        actionsView.removeAllViews();
+        if (details.isInLibrary()) {
+            boolean plezy = ExternalAppLauncher.playsInPlezy(this, details);
+            addAction(
+                    getString(plezy ? R.string.action_play_plezy : R.string.action_open_plex),
+                    Catalog.PLEX,
+                    plezy ? "Plezy" : "Plex",
+                    () -> ExternalAppLauncher.openLibraryItem(this, details));
+        }
         for (StreamingLink link : details.streamingLinks()) {
-            Button button = actionButton();
-            button.setText(getString(R.string.action_open_in, link.providerName()));
-            button.setOnClickListener(view -> showLaunchResult(
-                    ExternalAppLauncher.openStreamingLink(this, link),
-                    link.providerName()));
-            styleAction(button, true);
-            actionsView.addView(button, actionParams());
+            String service = Catalog.serviceKey(link.providerName());
+            String name = Catalog.FILTERS.contains(service) ? Ui.serviceName(this, service) : link.providerName();
+            addAction(
+                    getString(R.string.action_open_in, name),
+                    service,
+                    name,
+                    () -> ExternalAppLauncher.openStreamingLink(this, link));
         }
-
-        if (hadFocus && !details.primaryActionEnabled() && actionsView.getChildCount() > 1) {
-            actionsView.getChildAt(1).requestFocus();
-        }
-    }
-
-    private void openInPlayer() {
-        if (currentDetails.primaryActionEnabled()) {
-            showLaunchResult(
-                    ExternalAppLauncher.openLibraryItem(this, currentDetails.plezyUrl()),
-                    getString(R.string.player_apps));
+        if (television && actionsView.getChildCount() > 0) {
+            actionsView.getChildAt(0).requestFocus();
         }
     }
 
-    private void showLaunchResult(boolean opened, String appName) {
-        errorView.setText(opened ? "" : getString(R.string.message_app_not_opened, appName));
+    private void showMessage(String message) {
+        messageView.setText(message);
+        messageView.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
-    private Button actionButton() {
-        Button button = new Button(this);
-        button.setAllCaps(false);
-        button.setTextSize(18);
-        button.setMinHeight(dp(54));
-        button.setPadding(dp(22), 0, dp(22), 0);
-        return button;
-    }
-
-    private LinearLayout.LayoutParams actionParams() {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                television ? LinearLayout.LayoutParams.WRAP_CONTENT : LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(58));
+    private void addAction(String label, String service, String appName, Opener open) {
+        TextView button = Ui.button(this, label, Ui.serviceColor(service), Ui.serviceTextColor(service));
+        button.setOnClickListener(view -> showMessage(
+                open.open() ? "" : getString(R.string.message_app_not_opened, appName)));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(television ? WRAP : MATCH, dp(52));
         params.setMargins(0, 0, dp(television ? 14 : 0), dp(television ? 0 : 10));
+        actionsView.addView(button, params);
+    }
+
+    /** Opens another app and reports whether that worked. */
+    private interface Opener {
+        boolean open();
+    }
+
+    private LinearLayout column() {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        return column;
+    }
+
+    private void addFade(
+            FrameLayout parent,
+            FrameLayout.LayoutParams params,
+            GradientDrawable.Orientation orientation,
+            int... colors) {
+        View fade = new View(this);
+        fade.setBackground(Ui.fade(orientation, colors));
+        parent.addView(fade, params);
+    }
+
+    private LinearLayout.LayoutParams spaced(int topDp) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(MATCH, WRAP);
+        params.topMargin = dp(topDp);
         return params;
     }
 
-    private void styleAction(Button button, boolean enabled) {
-        button.setEnabled(enabled);
-        button.setTextColor(enabled ? Color.rgb(15, 20, 25) : Color.rgb(203, 213, 225));
-        button.setBackground(actionBackground(enabled, button.hasFocus()));
-        button.setOnFocusChangeListener((view, hasFocus) ->
-                view.setBackground(actionBackground(enabled, hasFocus)));
+    private static FrameLayout.LayoutParams match() {
+        return new FrameLayout.LayoutParams(MATCH, MATCH);
     }
 
-    private GradientDrawable actionBackground(boolean enabled, boolean focused) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setCornerRadius(dp(5));
-        drawable.setColor(enabled ? Color.rgb(103, 232, 249) : Color.rgb(43, 53, 64));
-        drawable.setStroke(dp(focused ? 3 : 1), focused ? Color.WHITE : Color.rgb(75, 85, 99));
-        return drawable;
-    }
-
-    private int dp(int value) {
-        return (int) (value * getResources().getDisplayMetrics().density);
+    private int dp(float value) {
+        return Ui.dp(this, value);
     }
 }

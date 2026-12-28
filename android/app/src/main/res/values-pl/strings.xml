@@ -1,0 +1,42 @@
+<resources>
+    <string name="nav_home">Główna</string>
+    <string name="nav_browse">Przeglądaj</string>
+    <string name="nav_search">Szukaj</string>
+    <string name="home_today">Propozycja na dziś</string>
+    <string name="row_streaming">Na Twoich VOD</string>
+    <string name="row_recent">Ostatnio dodane</string>
+    <string name="row_plex">Gotowe w Plexie</string>
+    <string name="row_unavailable">Jeszcze niedostępne</string>
+    <string name="row_plex_only">W Plexie, spoza listy</string>
+    <string name="row_more">Zobacz wszystkie</string>
+    <string name="filter_all">Cała lista</string>
+    <string name="filter_streaming">Na VOD</string>
+    <string name="filter_plex_only">Tylko w Plexie</string>
+    <string name="filter_unavailable">Niedostępne</string>
+    <string name="sort_date_added">Najnowsze</string>
+    <string name="sort_alphabetical">A–Z</string>
+    <plurals name="title_count">
+        <item quantity="one">%1$d tytuł</item>
+        <item quantity="few">%1$d tytuły</item>
+        <item quantity="many">%1$d tytułów</item>
+        <item quantity="other">%1$d tytułu</item>
+    </plurals>
+    <string name="search_hint">Tytuł filmu</string>
+    <string name="search_prompt">Szukaj na swojej liście i w bibliotece Plexa.</string>
+    <string name="search_no_results">Brak wyników dla „%1$s”.</string>
+    <string name="action_details">Szczegóły</string>
+    <string name="action_back">Wstecz</string>
+    <string name="action_retry">Spróbuj ponownie</string>
+    <string name="action_open_in">Otwórz w %1$s</string>
+    <string name="action_open_plex">Otwórz w Plexie</string>
+    <string name="action_play_plezy">Odtwórz w Plezy</string>
+    <string name="status_unavailable">Jeszcze nie ma na Twoich VOD ani w Plexie</string>
+    <string name="status_not_released">Jeszcze przed premierą do oglądania w domu</string>
+    <string name="message_app_not_opened">Nie udało się otworzyć %1$s. Czy aplikacja jest zainstalowana?</string>
+    <string name="message_empty">Na razie nic tu nie ma.</string>
+    <string name="message_loading">Wczytywanie…</string>
+    <string name="message_backend_error">Nie mogę połączyć się z domową listą. Sprawdź, czy urządzenie jest w domowym Wi‑Fi.</string>
+    <string name="message_detail_backend_error">Nie udało się wczytać odnośników do aplikacji.</string>
+    <string name="message_no_description">Brak opisu.</string>
+    <string name="message_plex_only_detail">W bibliotece Plexa, spoza Twojej listy.</string>
+</resources>

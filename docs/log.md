@@ -10,6 +10,10 @@
 - Added a [home preview](runbooks/home_preview.md) stack without the movie
   worker, and `Scrob:Enabled` to run movies without a TV source.
 - The Android client also runs on phones and tablets with its own layout.
+- Redesigned the Android client: Home, Browse, and Search screens for TV and
+  phones, English and Polish.
+- Movie details carry `plexUrl`, so library titles open on their own page in
+  Plex. The backend caches proxied artwork in memory.
 
 ## 2026-07-19
 

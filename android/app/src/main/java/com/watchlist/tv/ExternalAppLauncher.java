@@ -27,9 +27,19 @@ final class ExternalAppLauncher {
         return false;
     }
 
-    /** Plays a library title in Plezy, or opens Plex when Plezy is not installed. */
-    static boolean openLibraryItem(Activity activity, String plezyUrl) {
-        if (start(activity, new Intent(Intent.ACTION_VIEW, Uri.parse(plezyUrl)))) {
+    /** Whether the title would play in Plezy instead of opening in Plex. */
+    static boolean playsInPlezy(Context context, WatchlistItemDetails details) {
+        return details.canPlayInPlezy()
+                && view(details.plezyUrl()).resolveActivity(context.getPackageManager()) != null;
+    }
+
+    /** Plays a library title in Plezy, or opens its page in Plex. */
+    static boolean openLibraryItem(Activity activity, WatchlistItemDetails details) {
+        if (playsInPlezy(activity, details) && start(activity, view(details.plezyUrl()))) {
+            return true;
+        }
+        if (details.plexUrl() != null
+                && start(activity, view(details.plexUrl()).setPackage(PLEX_PACKAGE))) {
             return true;
         }
 
@@ -40,6 +50,10 @@ final class ExternalAppLauncher {
             plex = activity.getPackageManager().getLaunchIntentForPackage(PLEX_PACKAGE);
         }
         return plex != null && start(activity, plex);
+    }
+
+    private static Intent view(String url) {
+        return new Intent(Intent.ACTION_VIEW, Uri.parse(url));
     }
 
     static boolean isTelevision(Context context) {

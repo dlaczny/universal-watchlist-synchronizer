@@ -14,36 +14,23 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class WatchlistApiClient {
+    static final String WATCHLIST_PATH = "/api/watchlist?collection=all"
+            + "&availability=plex,not_on_plex,unreleased,unknown_match&sort=added_desc";
+
     private final String baseUrl;
 
     public WatchlistApiClient(String baseUrl) {
         this.baseUrl = trimTrailingSlash(baseUrl);
     }
 
-    public List<WatchlistItem> getWatchlist(
-            String collection,
-            String sortMode,
-            boolean includeUnavailable) throws IOException, JSONException {
-        String json = get(buildWatchlistPath(collection, sortMode, includeUnavailable));
-        return parseItems(json, baseUrl);
+    /** Every title, newest first. The screens filter and sort locally. */
+    public List<WatchlistItem> getWatchlist() throws IOException, JSONException {
+        return parseItems(get(WATCHLIST_PATH), baseUrl);
     }
 
     public WatchlistItemDetails getWatchlistItemDetails(String id) throws IOException, JSONException {
         String json = get(buildWatchlistDetailPath(id));
         return parseItemDetails(json, baseUrl);
-    }
-
-    public static String buildWatchlistPath(String mediaType, String sortMode, boolean includeUnavailable) {
-        String collection = BrowsingState.MEDIA_TV.equals(mediaType)
-                ? "tv"
-                : BrowsingState.MEDIA_MOVIES.equals(mediaType) ? "movie" : "all";
-        String sort = CollectionOrganizer.SORT_ALPHABETICAL.equals(sortMode)
-                ? "title_asc"
-                : "added_desc";
-        String availability = "plex,not_on_plex,unreleased,unknown_match";
-        return "/api/watchlist?collection=" + collection
-                + "&availability=" + availability
-                + "&sort=" + sort;
     }
 
     public static String buildAvailabilityRefreshPath() {
@@ -134,7 +121,8 @@ public final class WatchlistApiClient {
                 item.has("primaryActionEnabled") && !item.isNull("primaryActionEnabled")
                         && item.getBoolean("primaryActionEnabled"),
                 nullableString(item, "primaryActionTarget"),
-                parseStreamingLinks(item.optJSONArray("streamingLinks")));
+                parseStreamingLinks(item.optJSONArray("streamingLinks")),
+                nullableString(item, "plexUrl"));
     }
 
     private static List<StreamingLink> parseStreamingLinks(JSONArray array) throws JSONException {
@@ -203,7 +191,7 @@ public final class WatchlistApiClient {
         URL url = new URL(baseUrl + path);
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
         connection.setConnectTimeout(5000);
-        connection.setReadTimeout(5000);
+        connection.setReadTimeout(15000);
         connection.setRequestMethod("GET");
 
         int statusCode = connection.getResponseCode();

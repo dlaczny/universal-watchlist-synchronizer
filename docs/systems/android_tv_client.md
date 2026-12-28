@@ -29,69 +29,61 @@ backend DTOs through `WatchlistApiClient`.
 
 | Class | Responsibility |
 |---|---|
-| `MainActivity` | Remote-first poster grid, left rail, sort controls, focus links, state persistence, startup availability refresh. |
-| `DetailsActivity` | Plex-like detail page rendered from grid data, then refreshed from `GET /api/watchlist/{id}`. |
+| `MainActivity` | Home, Browse, and Search screens, navigation, loading, startup availability refresh. |
+| `DetailsActivity` | One title, first from browse data, then refreshed from `GET /api/watchlist/{id}`, with a button for each app that can open it. |
 | `WatchlistApiClient` | Builds backend paths, performs HTTP GET/POST calls, parses JSON DTOs, resolves relative image URLs. |
 | `StreamingLink` | One owned service's links and the order in which to try them. |
 | `ExternalAppLauncher` | Opens streaming apps, Plezy, or Plex; reduces third-party `intent://` URIs to a VIEW action, data, and package. |
 | `WatchlistItem` | Serializable browse item DTO used by the UI. |
 | `WatchlistItemDetails` | Detail DTO and metadata summary formatting. |
-| `BrowsingState` | Immutable selected collection, sort, availability service, unavailable toggle, and focus state. |
-| `WatchlistFilters` | Local service-aware visibility filtering. |
-| `CollectionOrganizer` | Legacy available-only filtering and alphabetical sorting helper. |
-| `RemoteImageLoader` | Async image loading with generation checks to ignore obsolete requests. |
-| `WatchlistConfig` | Build-time backend URL and responsive grid-column bounds. |
+| `Catalog` | Pure logic: owned services of a title, filters, sorting, search, pick for the day. |
+| `PosterCard`, `PosterAdapter` | Poster with service badges and focus highlight; reuse of posters in the grid. |
+| `Ui` | Shared colours, buttons, service names, and badges. |
+| `RemoteImageLoader` | Loads images at display size, newest request first, with a memory cache. |
+| `WatchlistConfig` | Build-time backend URL and grid column count. |
 
 # UI Behavior
 
-- First start shows Plex and every owned service; unavailable titles stay hidden.
-- Persistent left rail: All, Movies, TV Shows, Plex and owned-service filters,
-  unavailable toggle, disabled search.
-- Main content header: active collection title, visible item count, Date added
-  and A-Z sort controls.
-- Poster grid with artwork, title, availability/provider badge, loading, empty,
-  and backend error states.
-- D-pad focus links between rail, sort controls, and poster grid.
-- Select opens details; Back returns to grid with focus restored when possible.
-- Details show one `Open in ...` button per [streaming link](../integrations/justwatch.md)
-  and `Play from library` for Plex titles, which plays in Plezy or opens Plex.
+- Home shows poster rows: on your streaming services, recently added, ready in
+  Plex, one row per service, not available yet, and Plex-only titles. Empty rows
+  are hidden. A row holds 20 titles and then links to the full list in Browse.
+- Browse shows a poster grid with one filter at a time and two sort orders.
+- Search looks through the watchlist and the Plex library by title and year. It
+  ignores case and diacritics and works locally on the loaded list.
+- Details show `Open in Plex` for library titles and one `Open in ...` button
+  per [streaming link](../integrations/justwatch.md). `plexUrl` opens the title's
+  page in Plex. When Plezy is installed the button is `Play in Plezy` instead.
+- The interface is in English and Polish and follows the device language.
+- The list reloads when the app returns after ten minutes.
 
-# Phones And Tablets
+## TV
 
-The same APK runs on phones and tablets. There the left rail becomes a
-scrollable top bar, the grid has at least three columns, and details scroll
-vertically with full-width action buttons. Streaming buttons use `androidUrl`
-instead of `androidTvUrl`.
+A left rail switches screens. The top of Home describes the focused title.
+Back returns from Browse and Search to Home.
 
-# Availability Badges
+## Phones And Tablets
 
-- `available_on_plex` renders as Plex availability.
-- `vodReleaseKnown=true` and `releasedOnVod=false` on non-Plex items renders
-  `Not released`.
-- `ownedServiceAvailability` renders provider badges such as Prime, Max,
-  SkyShowtime, Crunchyroll, or a provider plus count.
-- Missing artwork uses neutral fallback UI.
+A bottom bar switches screens, Home opens with a pick for the day, and details
+scroll vertically. Streaming buttons use `androidUrl` instead of `androidTvUrl`.
 
 # Build Configuration
 
 | BuildConfig field | Meaning |
 |---|---|
 | `WATCHLIST_API_BASE_URL` | Backend URL. Emulator default is `http://10.0.2.2:5000`; TV builds use the LAN backend URL. |
-| `WATCHLIST_GRID_COLUMNS` | Preferred grid density clamped between 5 and 9 and reduced when viewport width cannot fit it. |
 
 # Manual Remote Test
 
 Use only D-pad navigation, Select, and Back:
 
-1. Confirm focus starts in a usable location.
-2. Confirm rail navigation switches All, Movies, and TV Shows.
-3. Confirm sorting reloads the backend query.
-4. Confirm availability filters and unavailable toggle produce expected items.
-5. Confirm left/right focus movement between first grid column and rail.
-6. Confirm detail screen opens and Back restores grid focus.
-7. Confirm each `Open in ...` button opens the title in its TV app.
-8. Confirm `Play from library` opens Plezy, or Plex without Plezy.
-9. Confirm error, empty, and missing artwork states are readable on TV.
+1. Confirm focus starts on the first poster and the top area describes it.
+2. Confirm Down and Up move between rows and Left reaches the rail.
+3. Confirm Browse filters and sorting change the grid.
+4. Confirm Search finds a title and Down reaches the results.
+5. Confirm details open and Back returns to the same poster.
+6. Confirm each `Open in ...` button opens the title in its TV app.
+7. Confirm `Open in Plex` opens the title's page, not Plex Home.
+8. Confirm error, empty, and missing artwork states are readable on TV.
 
 # Links
 

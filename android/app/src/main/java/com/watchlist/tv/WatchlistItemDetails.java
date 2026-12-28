@@ -33,6 +33,7 @@ public final class WatchlistItemDetails {
     private final boolean primaryActionEnabled;
     private final String primaryActionTarget;
     private final List<StreamingLink> streamingLinks;
+    private final String plexUrl;
 
     public WatchlistItemDetails(
             String id, String mediaType, String source, String sourceId,
@@ -58,7 +59,7 @@ public final class WatchlistItemDetails {
                 genres, runtimeMinutes,
                 originalLanguage, tmdbVoteAverage, tmdbVoteCount,
                 primaryActionLabel, primaryActionEnabled,
-                primaryActionTarget, List.of());
+                primaryActionTarget, List.of(), null);
     }
 
     public WatchlistItemDetails(
@@ -74,7 +75,8 @@ public final class WatchlistItemDetails {
             String originalLanguage, Double tmdbVoteAverage, Integer tmdbVoteCount,
             String primaryActionLabel, boolean primaryActionEnabled,
             String primaryActionTarget,
-            List<StreamingLink> streamingLinks) {
+            List<StreamingLink> streamingLinks,
+            String plexUrl) {
         this.id = id;
         this.mediaType = mediaType;
         this.source = source;
@@ -102,6 +104,7 @@ public final class WatchlistItemDetails {
         this.primaryActionEnabled = primaryActionEnabled;
         this.primaryActionTarget = primaryActionTarget;
         this.streamingLinks = Collections.unmodifiableList(new ArrayList<>(streamingLinks));
+        this.plexUrl = plexUrl;
     }
 
     public static WatchlistItemDetails fromItem(WatchlistItem item) {
@@ -115,10 +118,8 @@ public final class WatchlistItemDetails {
                 item.vodRegions(), item.ownedServiceAvailability(),
                 item.addedAt(), item.updatedAt(),
                 List.of(), null, null, null, null,
-                MainActivity.formatAvailability(item),
-                WatchlistFilters.AVAILABLE_ON_PLEX.equals(item.availabilityStatus()),
-                null,
-                List.of());
+                "", false, null,
+                List.of(), null);
     }
 
     public String metadataSummary() {
@@ -145,9 +146,13 @@ public final class WatchlistItemDetails {
         return WatchlistItem.MEMBERSHIP_PLEX_ONLY.equals(libraryMembership);
     }
 
-    /** A disabled status button adds nothing once a streaming service can open the title. */
-    public boolean showsPrimaryAction() {
-        return primaryActionEnabled || streamingLinks.isEmpty();
+    public boolean isInLibrary() {
+        return "available_on_plex".equals(availabilityStatus);
+    }
+
+    /** Whether Plezy can start this title directly. */
+    public boolean canPlayInPlezy() {
+        return plezyUrl().startsWith("plezy://play");
     }
 
     /** Link that plays this title in Plezy; opens Plezy itself when the title has no TMDB ID. */
@@ -197,4 +202,6 @@ public final class WatchlistItemDetails {
     public boolean primaryActionEnabled() { return primaryActionEnabled; }
     public String primaryActionTarget() { return primaryActionTarget; }
     public List<StreamingLink> streamingLinks() { return streamingLinks; }
+    /** Link that opens this title in Plex, or null when the backend does not know it. */
+    public String plexUrl() { return plexUrl; }
 }

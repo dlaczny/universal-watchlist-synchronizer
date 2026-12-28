@@ -34,6 +34,7 @@ public sealed class PlexLibraryClientTests
         PlexLibrarySectionDto section = new("1", "movie", "Filmy");
         PlexLibraryClient client = CreateClient(new Dictionary<string, string>
         {
+            ["/identity"] = """<MediaContainer size="0" machineIdentifier="server-1" />""",
             ["/library/sections/1/all?type=1"] = """
             <MediaContainer size="1">
               <Video ratingKey="8058" title="10 Things I Hate About You" year="1999" guid="plex://movie/local" />
@@ -65,7 +66,25 @@ public sealed class PlexLibraryClientTests
             default,
             "A test summary.",
             "/library/metadata/8058/thumb/1",
-            "/library/metadata/8058/art/1"));
+            "/library/metadata/8058/art/1",
+            "server-1"));
+    }
+
+    [Fact]
+    public async Task GetMoviesAsync_WhenServerIdentityFails_StillReturnsMovies()
+    {
+        PlexLibraryClient client = CreateClient(new Dictionary<string, string>
+        {
+            ["/identity"] = "__500__",
+            ["/library/sections/1/all?type=1"] = """<MediaContainer><Video ratingKey="7" title="Alien" /></MediaContainer>""",
+            ["/library/metadata/7"] = """<MediaContainer><Video ratingKey="7" title="Alien" /></MediaContainer>"""
+        });
+
+        IReadOnlyList<PlexMovieDto> movies = await client.GetMoviesAsync(
+            new PlexLibrarySectionDto("1", "movie", "Filmy"),
+            CancellationToken.None);
+
+        movies.Should().ContainSingle().Which.ServerId.Should().BeNull();
     }
 
     [Fact]

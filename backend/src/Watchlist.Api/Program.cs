@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Options;
 using Watchlist.Application;
 using Watchlist.Api;
@@ -26,11 +27,13 @@ builder.Services.AddScoped<WatchlistQueryService>();
 builder.Services.AddScoped<WatchlistExportService>();
 builder.Services.AddExceptionHandler<MongoUnavailableExceptionHandler>();
 builder.Services.AddProblemDetails();
+builder.Services.AddOutputCache(options => options.SizeLimit = 150 * 1024 * 1024);
 builder.Services.AddSingleton<SyncApiKeyFilter>();
 
 WebApplication app = builder.Build();
 
 app.UseExceptionHandler();
+app.UseOutputCache();
 
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok" }));
 
@@ -150,7 +153,10 @@ app.MapGet("/api/images/tmdb/{size}/{fileName}", async (
         string contentType = response.Content.Headers.ContentType?.ToString() ?? "image/jpeg";
         return Results.File(bytes, contentType);
     }
-});
+})
+    // A TMDB file name always means the same image.
+    .CacheOutput(policy => policy.Expire(TimeSpan.FromDays(7)))
+    .AddEndpointFilter((context, next) => AllowImageCachingAsync(context, next, "public, max-age=2592000, immutable"));
 
 app.MapGet("/api/images/plex/{ratingKey}/{kind}", async (
     string ratingKey,
@@ -210,7 +216,9 @@ app.MapGet("/api/images/plex/{ratingKey}/{kind}", async (
         string contentType = response.Content.Headers.ContentType?.ToString() ?? "image/jpeg";
         return Results.File(bytes, contentType);
     }
-});
+})
+    .CacheOutput(policy => policy.Expire(TimeSpan.FromHours(12)))
+    .AddEndpointFilter((context, next) => AllowImageCachingAsync(context, next, "private, max-age=43200"));
 
 app.MapGet("/api/sync/status", async (
     ISyncStatusReadRepository repository,
@@ -496,6 +504,20 @@ static string? ToBackendTmdbImageUrl(string? imageUrl)
 
     string fileName = Uri.EscapeDataString(Uri.UnescapeDataString(segments[3]));
     return $"/api/images/tmdb/{segments[2]}/{fileName}";
+}
+
+static async ValueTask<object?> AllowImageCachingAsync(
+    EndpointFilterInvocationContext context,
+    EndpointFilterDelegate next,
+    string cacheControl)
+{
+    object? result = await next(context);
+    if (result is FileContentHttpResult)
+    {
+        context.HttpContext.Response.Headers.CacheControl = cacheControl;
+    }
+
+    return result;
 }
 
 static bool IsAllowedTmdbImageSize(string size)

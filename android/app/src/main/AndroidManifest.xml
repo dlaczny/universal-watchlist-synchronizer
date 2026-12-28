@@ -8,15 +8,20 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
-    <!-- Lets Android 11+ find Plex when Plezy is not installed. -->
+    <!-- Lets Android 11+ find the installed library players. -->
     <queries>
         <package android:name="com.plexapp.android" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="plezy" />
+        </intent>
     </queries>
 
     <application
         android:allowBackup="false"
         android:banner="@drawable/ic_launcher"
         android:icon="@drawable/ic_launcher"
+        android:enableOnBackInvokedCallback="false"
         android:label="Watchlist"
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
