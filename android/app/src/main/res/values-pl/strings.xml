@@ -1,6 +1,6 @@
 <resources>
     <string name="nav_home">Główna</string>
-    <string name="nav_browse">Przeglądaj</string>
+    <string name="nav_movies">Filmy</string>
     <string name="nav_search">Szukaj</string>
     <string name="home_today">Propozycja na dziś</string>
     <string name="row_streaming">Na Twoich VOD</string>

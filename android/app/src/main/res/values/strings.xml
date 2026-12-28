@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name" translatable="false">Watchlist</string>
     <string name="nav_home">Home</string>
-    <string name="nav_browse">Browse</string>
+    <string name="nav_movies">Movies</string>
     <string name="nav_search">Search</string>
     <string name="home_today">Pick for today</string>
     <string name="row_streaming">On your streaming services</string>

@@ -230,13 +230,16 @@ final class Catalog {
         return "tv".equals(item.mediaType());
     }
 
+    /** Matching titles in source order; among the available ones, those from the watchlist come first. */
     static List<WatchlistItem> filter(List<WatchlistItem> items, String filter) {
         List<WatchlistItem> result = new ArrayList<>();
+        List<WatchlistItem> later = new ArrayList<>();
         for (WatchlistItem item : items) {
             if (matches(item, filter)) {
-                result.add(item);
+                (FILTER_AVAILABLE.equals(filter) && matches(item, FILTER_PLEX_ONLY) ? later : result).add(item);
             }
         }
+        result.addAll(later);
         if (filter.startsWith(SAGA_PREFIX)) {
             Collections.sort(result, (first, second) -> releaseKey(first).compareTo(releaseKey(second)));
         } else if (filter.startsWith(SERIES)) {

@@ -30,7 +30,7 @@ and movie requests.
 
 | Class | Responsibility |
 |---|---|
-| `MainActivity` | Home, Browse, Search, and My VOD screens, navigation, loading, startup availability refresh. |
+| `MainActivity` | Home, Movies, Series, Search, and My VOD screens, navigation, loading, startup availability refresh. |
 | `DetailsActivity` | One title, first from browse data, then refreshed from `GET /api/watchlist/{id}`, with a button for each app that can open it. |
 | `WatchlistApiClient` | Builds backend paths, performs HTTP GET/POST calls, parses JSON DTOs, resolves relative image URLs. |
 | `StreamingLink` | One owned service's links and the order in which to try them. |
@@ -51,15 +51,16 @@ and movie requests.
 - Home shows poster rows: on your streaming services, recently added, ready in
   Plex, one row per service, mood shelves, film series in release order, not
   available yet, and Plex-only titles. Empty rows
-  are hidden. A row holds 20 titles and then links to the full list in Browse.
-- Browse opens with the available titles. The full list and the unavailable titles
-  are the last sources. Movies come before series, and series have their own source
-  with watched progress.
-- Browse shows a poster grid with one source at a time. Filters cover genre, decade,
+  are hidden. A row holds 20 titles and then links to the full list in the Movies or Series tab.
+- Movies and series have separate tabs. Each opens with the available titles; the
+  full list and the unavailable titles are the last sources. The series tab is hidden
+  while there are no series.
+- Movie details follow a requested download and show its progress.
+- Both tabs show a poster grid with one source at a time. Filters cover genre, decade,
   runtime, ratings, original language, and unwatched. A title without the value does
   not match.
 - Mood shelves hold unwatched titles that can be played now. The backend decides the
-  moods with trial rules in `MoodShelves`. Browse has a chip for each shelf and
+  moods with trial rules in `MoodShelves`. The Movies tab has a chip for each shelf and
   series.
 - Search looks through the loaded list at once and then through the chosen services.
   A button below the results searches all movies. Titles outside the library and the
@@ -75,7 +76,7 @@ and movie requests.
 ## TV
 
 A left rail switches screens. The top of Home describes the focused title.
-Back returns from Browse and Search to Home.
+Back returns from every other screen to Home.
 
 ## Phones And Tablets
 
@@ -94,7 +95,7 @@ Use only D-pad navigation, Select, and Back:
 
 1. Confirm focus starts on the first poster and the top area describes it.
 2. Confirm Down and Up move between rows and Left reaches the rail.
-3. Confirm Browse filters and sorting change the grid.
+3. Confirm filters in Movies and Series and sorting change the grid.
 4. Confirm Search finds a title and Down reaches the results and the button.
 5. Confirm details open and Back returns to the same poster.
 6. Confirm each `Open in ...` button opens the title in its TV app.

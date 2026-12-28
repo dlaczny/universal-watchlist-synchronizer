@@ -26,7 +26,7 @@ public class CatalogTest {
     public void filter_selectsTitlesInSourceOrder() {
         assertEquals("none,hbo,both", ids(Catalog.filter(items, Catalog.FILTER_ALL)));
         assertEquals("hbo,both", ids(Catalog.filter(items, Catalog.FILTER_STREAMING)));
-        assertEquals("plex,hbo,both", ids(Catalog.filter(items, Catalog.FILTER_AVAILABLE)));
+        assertEquals("hbo,both,plex", ids(Catalog.filter(items, Catalog.FILTER_AVAILABLE)));
         assertEquals("both", ids(Catalog.filter(items, Catalog.PRIME)));
         assertEquals("plex,both", ids(Catalog.filter(items, Catalog.PLEX)));
         assertEquals("plex", ids(Catalog.filter(items, Catalog.FILTER_PLEX_ONLY)));
