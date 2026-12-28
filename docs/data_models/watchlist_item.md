@@ -38,6 +38,8 @@ watchlist so their watched authorization and event history remain auditable.
 | `genres` | English genre names from TMDB or Plex. |
 | `runtimeMinutes` | Runtime. |
 | `ratings` | IMDb (0-10), Rotten Tomatoes and Metacritic (0-100), Letterboxd (0-5); each nullable. |
+| `moods` | Mood shelf keys, computed on read from genres, keywords, runtime, and ratings. |
+| `saga` | Film series with this film's release date, which gives the viewing order. |
 | `watched` | Watched in Plex, when known. |
 | `originalLanguage` | TMDB original language. |
 | `tmdbVoteAverage`, `tmdbVoteCount` | TMDB rating metadata. |

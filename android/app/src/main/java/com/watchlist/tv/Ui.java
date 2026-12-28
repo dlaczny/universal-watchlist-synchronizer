@@ -156,6 +156,18 @@ final class Ui {
                 return "CDA Premium";
             case "mubi":
                 return "MUBI";
+            case "mood:dark_scifi":
+                return context.getString(R.string.mood_dark_scifi);
+            case "mood:light_comedy":
+                return context.getString(R.string.mood_light_comedy);
+            case "mood:suspense":
+                return context.getString(R.string.mood_suspense);
+            case "mood:mind_bending":
+                return context.getString(R.string.mood_mind_bending);
+            case "mood:true_story":
+                return context.getString(R.string.mood_true_story);
+            case "mood:short_evening":
+                return context.getString(R.string.mood_short_evening);
             case Catalog.FILTER_ALL:
                 return context.getString(R.string.filter_all);
             case Catalog.FILTER_STREAMING:

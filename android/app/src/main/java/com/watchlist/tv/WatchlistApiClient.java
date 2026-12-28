@@ -140,6 +140,7 @@ public final class WatchlistApiClient {
         if (ratings == null) {
             ratings = new JSONObject();
         }
+        JSONObject saga = item.optJSONObject("saga");
         return new TitleFacts(
                 nullableInt(item, "tmdbId"),
                 parseStringArray(item.optJSONArray("genres")),
@@ -150,7 +151,11 @@ public final class WatchlistApiClient {
                 nullableInt(ratings, "rottenTomatoes"),
                 nullableInt(ratings, "metacritic"),
                 nullableDouble(ratings, "letterboxd"),
-                parseStreamingLinks(item.optJSONArray("streamingLinks")));
+                parseStreamingLinks(item.optJSONArray("streamingLinks")),
+                parseStringArray(item.optJSONArray("moods")),
+                saga == null ? null : nullableInt(saga, "id"),
+                saga == null ? null : nullableString(saga, "name"),
+                saga == null ? null : nullableString(saga, "releaseDate"));
     }
 
     private static Integer nullableInt(JSONObject object, String name) throws JSONException {

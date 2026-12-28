@@ -100,6 +100,8 @@ streamingLinks[]: { providerId, providerName, webUrl, androidUrl, androidTvUrl }
 Browse and detail rows of movies carry `tmdbId`, `genres`, `runtimeMinutes`,
 `originalLanguage`, `watched`, and `ratings: { imdb, rottenTomatoes, metacritic,
 letterboxd }`. Each rating is nullable. See [MDBList](../integrations/mdblist.md).
+Rows whose [TMDB](../integrations/tmdb.md) themes are known also carry `moods`, an array of
+shelf keys, and a nullable `saga: { id, name, releaseDate }`.
 
 # Search, Services, And Requests
 

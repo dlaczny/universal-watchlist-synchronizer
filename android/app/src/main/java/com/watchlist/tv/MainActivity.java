@@ -52,6 +52,7 @@ public final class MainActivity extends Activity {
     private static final int BROWSE = 1;
     private static final int SEARCH = 2;
     private static final int SERVICES = 3;
+    private static final int HOME_SAGAS = 6;
     private static final int ROW_LIMIT = 20;
     private static final int TV_RAIL_DP = 92;
     private static final int TV_HERO_DP = 236;
@@ -431,6 +432,13 @@ public final class MainActivity extends Activity {
         for (String service : Catalog.streamingServices(items)) {
             addRow(scroll, rows, 0, service);
         }
+        for (String mood : Catalog.moods(items)) {
+            addRow(scroll, rows, 0, mood);
+        }
+        List<String> sagas = Catalog.sagas(items);
+        for (String saga : sagas.subList(0, Math.min(HOME_SAGAS, sagas.size()))) {
+            addRow(scroll, rows, 0, saga);
+        }
         addRow(scroll, rows, R.string.row_unavailable, Catalog.FILTER_UNAVAILABLE);
         addRow(scroll, rows, R.string.row_plex_only, Catalog.FILTER_PLEX_ONLY);
         if (!television) {
@@ -550,7 +558,8 @@ public final class MainActivity extends Activity {
         List<WatchlistItem> rowItems = new ArrayList<>();
         for (WatchlistItem item : all) {
             boolean plexOnly = Catalog.matches(item, Catalog.FILTER_PLEX_ONLY);
-            if (rowItems.size() < ROW_LIMIT && (!plexOnly || Catalog.FILTER_PLEX_ONLY.equals(rowFilter))) {
+            boolean fits = !plexOnly || Catalog.FILTER_PLEX_ONLY.equals(rowFilter) || Catalog.isShelf(rowFilter);
+            if (rowItems.size() < ROW_LIMIT && fits) {
                 rowItems.add(item);
             }
         }
@@ -563,7 +572,7 @@ public final class MainActivity extends Activity {
         block.setOrientation(LinearLayout.VERTICAL);
         block.setClipChildren(false);
         TextView title = Ui.text(this, 18, Ui.TEXT, true);
-        title.setText(titleId == 0 ? Ui.serviceName(this, rowFilter) : getString(titleId));
+        title.setText(titleId == 0 ? filterName(rowFilter) : getString(titleId));
         title.setPadding(edge, dp(16), edge, dp(2));
         block.addView(title);
 
@@ -601,6 +610,11 @@ public final class MainActivity extends Activity {
             });
         }
         rows.addView(block);
+    }
+
+    private String filterName(String option) {
+        String saga = Catalog.sagaName(items, option);
+        return saga == null ? Ui.serviceName(this, option) : saga;
     }
 
     private PosterCard rowCard(LinearLayout cards, int width) {
@@ -648,7 +662,7 @@ public final class MainActivity extends Activity {
 
         updateGrid = () -> {
             List<WatchlistItem> shown = filters.apply(Catalog.filter(items, filter));
-            title.setText(Ui.serviceName(this, filter));
+            title.setText(filterName(filter));
             count.setText(getResources().getQuantityString(R.plurals.title_count, shown.size(), shown.size()));
             int active = filters.count();
             filterButton.setText(active == 0
@@ -676,7 +690,7 @@ public final class MainActivity extends Activity {
             filter = Catalog.FILTER_ALL;
         }
         for (String option : options) {
-            TextView chip = Ui.button(this, Ui.serviceName(this, option), Ui.SURFACE_HIGH, Ui.TEXT);
+            TextView chip = Ui.button(this, filterName(option), Ui.SURFACE_HIGH, Ui.TEXT);
             chip.setTag(option);
             chip.setTextSize(15);
             chip.setPadding(dp(16), 0, dp(16), 0);

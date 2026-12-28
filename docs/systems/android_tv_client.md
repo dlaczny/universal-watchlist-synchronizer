@@ -49,11 +49,15 @@ and movie requests.
 # UI Behavior
 
 - Home shows poster rows: on your streaming services, recently added, ready in
-  Plex, one row per service, not available yet, and Plex-only titles. Empty rows
+  Plex, one row per service, mood shelves, film series in release order, not
+  available yet, and Plex-only titles. Empty rows
   are hidden. A row holds 20 titles and then links to the full list in Browse.
 - Browse shows a poster grid with one source at a time. Filters cover genre, decade,
   runtime, ratings, original language, and unwatched. A title without the value does
   not match.
+- Mood shelves hold unwatched titles that can be played now. The backend decides the
+  moods with trial rules in `MoodShelves`. Browse has a chip for each shelf and
+  series.
 - Search looks through the loaded list at once and then through the chosen services.
   A button below the results searches all movies. Titles outside the library and the
   services have a `Download` button.

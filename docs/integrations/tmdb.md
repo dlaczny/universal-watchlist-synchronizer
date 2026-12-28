@@ -37,6 +37,12 @@ not the TV membership or progress source; Scrob owns those source facts.
 - Expose artwork to Android through backend-relative image proxy URLs.
 - Preserve existing metadata when a temporary TMDB failure occurs.
 
+# Movie Themes
+
+After the movie sync the backend reads keywords, the film series, and the release
+date of watchlist and Plex movies into `movie_themes`, at most once in 30 days.
+They feed the mood shelves and never affect a sync decision.
+
 # Owned Service Rules
 
 Owned subscribed-service availability currently uses Poland flatrate providers.

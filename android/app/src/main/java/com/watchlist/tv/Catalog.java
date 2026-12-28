@@ -3,9 +3,11 @@ package com.watchlist.tv;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /** Selects, orders, and searches the titles that the screens show. */
@@ -20,6 +22,15 @@ final class Catalog {
     static final String FILTER_STREAMING = "streaming";
     static final String FILTER_PLEX_ONLY = "plex_only";
     static final String FILTER_UNAVAILABLE = "unavailable";
+
+    private static final String MOOD_PREFIX = "mood:";
+    private static final String SAGA_PREFIX = "saga:";
+    private static final int SHELF_MINIMUM = 3;
+    private static final int SAGA_MINIMUM = 2;
+
+    private static final List<String> MOODS = List.of(
+            "mood:dark_scifi", "mood:light_comedy", "mood:suspense", "mood:mind_bending",
+            "mood:true_story", "mood:short_evening");
 
     /** Streaming services in display order; services without a constant follow them. */
     private static final List<String> SERVICE_ORDER = List.of(HBO, PRIME, SKYSHOWTIME, CRUNCHYROLL);
@@ -65,7 +76,56 @@ final class Catalog {
                 filters.add(candidate);
             }
         }
+        filters.addAll(moods(items));
+        filters.addAll(sagas(items));
         return filters;
+    }
+
+    /** Mood shelves with enough titles that can be watched now. */
+    static List<String> moods(List<WatchlistItem> items) {
+        List<String> moods = new ArrayList<>();
+        for (String mood : MOODS) {
+            if (filter(items, mood).size() >= SHELF_MINIMUM) {
+                moods.add(mood);
+            }
+        }
+        return moods;
+    }
+
+    /** Film series with at least two titles, the longest first. */
+    static List<String> sagas(List<WatchlistItem> items) {
+        Map<String, Integer> sizes = new LinkedHashMap<>();
+        for (WatchlistItem item : items) {
+            if (item.facts().sagaId != null) {
+                String key = SAGA_PREFIX + item.facts().sagaId;
+                Integer size = sizes.get(key);
+                sizes.put(key, size == null ? 1 : size + 1);
+            }
+        }
+        List<String> sagas = new ArrayList<>();
+        for (Map.Entry<String, Integer> saga : sizes.entrySet()) {
+            if (saga.getValue() >= SAGA_MINIMUM) {
+                sagas.add(saga.getKey());
+            }
+        }
+        Collections.sort(sagas, (first, second) -> sizes.get(second) - sizes.get(first));
+        return sagas;
+    }
+
+    static boolean isShelf(String filter) {
+        return filter.startsWith(MOOD_PREFIX) || filter.startsWith(SAGA_PREFIX);
+    }
+
+    /** Name of the film series behind the filter, or null for another filter. */
+    static String sagaName(List<WatchlistItem> items, String filter) {
+        if (filter.startsWith(SAGA_PREFIX)) {
+            for (WatchlistItem item : items) {
+                if (matches(item, filter)) {
+                    return item.facts().sagaName;
+                }
+            }
+        }
+        return null;
     }
 
     /**
@@ -105,6 +165,14 @@ final class Catalog {
 
     static boolean matches(WatchlistItem item, String filter) {
         List<String> services = services(item);
+        if (filter.startsWith(SAGA_PREFIX)) {
+            return filter.equals(SAGA_PREFIX + item.facts().sagaId);
+        }
+        if (filter.startsWith(MOOD_PREFIX)) {
+            return !services.isEmpty()
+                    && !Boolean.TRUE.equals(item.facts().watched)
+                    && item.facts().moods.contains(filter.substring(MOOD_PREFIX.length()));
+        }
         boolean plexOnly = WatchlistItem.MEMBERSHIP_PLEX_ONLY.equals(item.libraryMembership());
         switch (filter) {
             case FILTER_ALL:
@@ -127,7 +195,16 @@ final class Catalog {
                 result.add(item);
             }
         }
+        if (filter.startsWith(SAGA_PREFIX)) {
+            Collections.sort(result, (first, second) -> releaseKey(first).compareTo(releaseKey(second)));
+        }
         return result;
+    }
+
+    /** Titles without a date come last. */
+    private static String releaseKey(WatchlistItem item) {
+        String date = item.facts().releaseDate;
+        return date != null ? date : item.year() == null ? "9999" : item.year() + "-99";
     }
 
     /** Titles that contain every word of the query; titles that start with the query come first. */

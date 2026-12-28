@@ -23,6 +23,12 @@ public final class TitleFacts implements Serializable {
     final Integer metacritic;
     final Double letterboxd;
     final List<StreamingLink> links;
+    /** Keys of the mood shelves, for example dark_scifi. */
+    final List<String> moods;
+    /** Film series; its films are watched in order of their ISO release dates. */
+    final Integer sagaId;
+    final String sagaName;
+    final String releaseDate;
 
     public TitleFacts(
             Integer tmdbId,
@@ -35,6 +41,25 @@ public final class TitleFacts implements Serializable {
             Integer metacritic,
             Double letterboxd,
             List<StreamingLink> links) {
+        this(tmdbId, genres, runtimeMinutes, language, watched, imdb, rottenTomatoes, metacritic, letterboxd, links,
+                List.of(), null, null, null);
+    }
+
+    public TitleFacts(
+            Integer tmdbId,
+            List<String> genres,
+            Integer runtimeMinutes,
+            String language,
+            Boolean watched,
+            Double imdb,
+            Integer rottenTomatoes,
+            Integer metacritic,
+            Double letterboxd,
+            List<StreamingLink> links,
+            List<String> moods,
+            Integer sagaId,
+            String sagaName,
+            String releaseDate) {
         this.tmdbId = tmdbId;
         this.genres = Collections.unmodifiableList(new ArrayList<>(genres));
         this.runtimeMinutes = runtimeMinutes;
@@ -45,6 +70,10 @@ public final class TitleFacts implements Serializable {
         this.metacritic = metacritic;
         this.letterboxd = letterboxd;
         this.links = Collections.unmodifiableList(new ArrayList<>(links));
+        this.moods = Collections.unmodifiableList(new ArrayList<>(moods));
+        this.sagaId = sagaId;
+        this.sagaName = sagaName;
+        this.releaseDate = releaseDate;
     }
 
     /** Mean of the known ratings on a scale of 0 to 100, or -1 without any. */
@@ -84,6 +113,6 @@ public final class TitleFacts implements Serializable {
 
     @Override
     public String toString() {
-        return genres + "|" + runtimeMinutes + "|" + watched + "|" + ratingsSummary(4);
+        return genres + "|" + runtimeMinutes + "|" + watched + "|" + moods + "|" + sagaName + "|" + ratingsSummary(4);
     }
 }

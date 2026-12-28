@@ -9,6 +9,12 @@
     <string name="row_unavailable">Jeszcze niedostępne</string>
     <string name="row_plex_only">W Plexie, spoza listy</string>
     <string name="row_more">Zobacz wszystkie</string>
+    <string name="mood_dark_scifi">Mroczne sci-fi</string>
+    <string name="mood_light_comedy">Lekkie komedie</string>
+    <string name="mood_suspense">Trzymające w napięciu</string>
+    <string name="mood_mind_bending">Mieszające w głowie</string>
+    <string name="mood_true_story">Na faktach</string>
+    <string name="mood_short_evening">Krótkie i dobre</string>
     <string name="filter_all">Cała lista</string>
     <string name="filter_streaming">Na VOD</string>
     <string name="filter_plex_only">Tylko w Plexie</string>

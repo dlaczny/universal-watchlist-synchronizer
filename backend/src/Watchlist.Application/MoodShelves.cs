@@ -17,10 +17,10 @@ public static class MoodShelves
     private static readonly HashSet<string> MindBending = new(StringComparer.OrdinalIgnoreCase)
     {
         "time travel", "time loop", "time paradox", "parallel universe", "parallel world", "multiverse",
-        "alternate reality", "simulated reality", "virtual reality", "dream", "dreams",
-        "surreal", "surrealism", "hallucination", "amnesia", "memory loss", "false memory",
+        "alternate reality", "simulated reality", "virtual reality",
+        "amnesia", "memory loss", "false memory",
         "unreliable narrator", "split personality", "nonlinear timeline", "plot twist", "twist ending",
-        "psychological thriller", "doppelgänger"
+        "doppelgänger"
     };
 
     private static readonly HashSet<string> TrueStory = new(StringComparer.OrdinalIgnoreCase)

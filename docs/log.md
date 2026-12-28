@@ -17,6 +17,7 @@
 - Added ratings ([MDBList](integrations/mdblist.md), JustWatch), Browse filters,
   search in streaming catalogs and beyond, a choice of streaming services, and
   movie requests to [Radarr](integrations/radarr.md).
+- Added trial mood shelves and film series from TMDB keywords and collections.
 
 ## 2026-07-19
 

@@ -82,6 +82,40 @@ public class CatalogTest {
         return String.join(",", ids);
     }
 
+    @Test
+    public void sagas_areOrderedByReleaseDate() {
+        List<WatchlistItem> films = List.of(
+                themed("3", "available_on_plex", false, "1964-09-18", "x"),
+                themed("1", "available_on_plex", true, "1962-10-07", "x"),
+                themed("2", "not_on_plex", null, "1963-10-10", "x"));
+        assertEquals(List.of("saga:645"), Catalog.sagas(films));
+        assertEquals("1,2,3", ids(Catalog.filter(films, "saga:645")));
+        assertEquals("James Bond", Catalog.sagaName(films, "saga:645"));
+        assertEquals(List.of(), Catalog.sagas(films.subList(0, 1)));
+    }
+
+    @Test
+    public void moods_showOnlyWatchableUnwatchedTitles() {
+        List<WatchlistItem> films = new ArrayList<>(List.of(
+                themed("1", "available_on_plex", false, null, "suspense"),
+                themed("2", "available_on_plex", true, null, "suspense"),
+                themed("3", "not_on_plex", null, null, "suspense"),
+                themed("4", "available_on_plex", false, null, "suspense")));
+        assertEquals("1,4", ids(Catalog.filter(films, "mood:suspense")));
+        assertEquals(List.of(), Catalog.moods(films));
+        films.add(themed("5", "available_on_plex", null, null, "suspense"));
+        assertEquals(List.of("mood:suspense"), Catalog.moods(films));
+    }
+
+    private static WatchlistItem themed(
+            String id, String availability, Boolean watched, String releaseDate, String mood) {
+        return new WatchlistItem(
+                id, "movie", "letterboxd", id, id, 2000, "Overview", null, null, "released",
+                availability, "watchlist", true, true, List.of(), List.of(), "", "",
+                new TitleFacts(null, List.of(), null, null, watched, null, null, null, null, List.of(),
+                        List.of(mood), 645, "James Bond", releaseDate));
+    }
+
     private static WatchlistItem item(
             String id, String title, int year, String availability, String membership, String... services) {
         return new WatchlistItem(

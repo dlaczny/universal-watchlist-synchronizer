@@ -1,4 +1,3 @@
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -32,9 +31,8 @@ public sealed class MdbListRatingsSource(
         {
             using HttpRequestMessage request = new(
                 HttpMethod.Post,
-                $"{options.Value.BaseUrl.TrimEnd('/')}/tmdb/movie/");
-            // The header keeps the key out of logged request addresses.
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.Value.ApiKey);
+                // MDBList reads API keys only from the query. HttpClient logs leave the query out.
+                $"{options.Value.BaseUrl.TrimEnd('/')}/tmdb/movie/?apikey={Uri.EscapeDataString(options.Value.ApiKey)}");
             request.Content = JsonContent.Create(new { ids = movies.Select(movie => movie.TmdbId).ToArray() });
             using HttpResponseMessage response = await httpClientFactory
                 .CreateClient(HttpClientName)
@@ -67,7 +65,10 @@ public sealed class MdbListRatingsSource(
             or JsonException
             or InvalidOperationException)
         {
-            logger.LogWarning("MDBList ratings are unavailable ({ErrorType}).", exception.GetType().Name);
+            logger.LogWarning(
+                "MDBList ratings are unavailable ({ErrorType}, {StatusCode}).",
+                exception.GetType().Name,
+                (exception as HttpRequestException)?.StatusCode);
             return null;
         }
     }

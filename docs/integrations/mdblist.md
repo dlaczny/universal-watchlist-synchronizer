@@ -22,6 +22,9 @@ with Metacritic and Letterboxd ratings. Ratings never affect a sync decision.
 - Without a key, or when MDBList fails, [JustWatch](justwatch.md) supplies IMDb
   and Rotten Tomatoes only.
 
+The API key goes in the `apikey` query parameter; the `Authorization` header
+accepts only OAuth tokens.
+
 # Configuration
 
 | Setting | Meaning |

@@ -10,6 +10,12 @@
     <string name="row_unavailable">Not available yet</string>
     <string name="row_plex_only">In Plex, not on your watchlist</string>
     <string name="row_more">See all</string>
+    <string name="mood_dark_scifi">Dark sci-fi</string>
+    <string name="mood_light_comedy">Light comedies</string>
+    <string name="mood_suspense">Edge of your seat</string>
+    <string name="mood_mind_bending">Mind-bending</string>
+    <string name="mood_true_story">True stories</string>
+    <string name="mood_short_evening">Good and short</string>
     <string name="filter_all">Whole watchlist</string>
     <string name="filter_streaming">Streaming</string>
     <string name="filter_plex_only">Only in Plex</string>

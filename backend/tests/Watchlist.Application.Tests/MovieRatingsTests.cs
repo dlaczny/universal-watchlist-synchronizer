@@ -47,7 +47,7 @@ public sealed class MovieRatingsTests
     }
 
     [Fact]
-    public async Task MdbList_ReadsRatingsAndSendsKeyOnlyInHeader()
+    public async Task MdbList_ReadsRatingsAndSendsKeyInQuery()
     {
         RecordingHandler handler = new(
             """
@@ -68,8 +68,7 @@ public sealed class MovieRatingsTests
 
         ratings![111].Should().Be(new MovieRatings(8.3, 78, 65, 4.1));
         ratings[238].Should().Be(new MovieRatings(null, null, 100, null));
-        handler.Uri!.ToString().Should().NotContain("test-key");
-        handler.Authorization.Should().Be("Bearer test-key");
+        handler.Uri!.Query.Should().Be("?apikey=test-key");
         handler.Body.Should().Be("""{"ids":[111,238]}""");
     }
 
@@ -268,8 +267,6 @@ public sealed class MovieRatingsTests
     {
         public Uri? Uri { get; private set; }
 
-        public string? Authorization { get; private set; }
-
         public string? Body { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(
@@ -277,7 +274,6 @@ public sealed class MovieRatingsTests
             CancellationToken cancellationToken)
         {
             Uri = request.RequestUri;
-            Authorization = request.Headers.Authorization?.ToString();
             Body = await request.Content!.ReadAsStringAsync(cancellationToken);
             return new HttpResponseMessage(status) { Content = new StringContent(response) };
         }
