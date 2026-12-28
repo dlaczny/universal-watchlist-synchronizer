@@ -33,7 +33,9 @@ final class ExternalAppLauncher {
             return true;
         }
 
-        Intent plex = activity.getPackageManager().getLeanbackLaunchIntentForPackage(PLEX_PACKAGE);
+        Intent plex = isTelevision(activity)
+                ? activity.getPackageManager().getLeanbackLaunchIntentForPackage(PLEX_PACKAGE)
+                : null;
         if (plex == null) {
             plex = activity.getPackageManager().getLaunchIntentForPackage(PLEX_PACKAGE);
         }

@@ -8,6 +8,11 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
+    <!-- Lets Android 11+ find Plex when Plezy is not installed. -->
+    <queries>
+        <package android:name="com.plexapp.android" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:banner="@drawable/ic_launcher"
