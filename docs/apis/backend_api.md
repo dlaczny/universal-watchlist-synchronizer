@@ -84,6 +84,16 @@ browse/detail reads require the current published generation to be schema v3;
 a retained schema-v2 current pointer returns HTTP `503` with
 `code=tv_schema_v3_generation_required` and is never translated.
 
+Movie detail rows also carry `streamingLinks`, an array that is empty when no
+link is known:
+
+```text
+streamingLinks[]: { providerId, providerName, webUrl, androidUrl, androidTvUrl }
+```
+
+`androidUrl` and `androidTvUrl` are nullable. `androidTvUrl` may be an Android
+`intent://` URI. See [JustWatch](../integrations/justwatch.md).
+
 # Movie Sync
 
 `POST /api/sync/movies` is the production source-refresh operation. It runs:

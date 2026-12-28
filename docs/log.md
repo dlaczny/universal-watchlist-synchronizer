@@ -1,5 +1,13 @@
 # Change Log
 
+## 2026-12-28
+
+- Resumed Android TV work at the user's explicit request.
+- Added optional [JustWatch](integrations/justwatch.md) links for owned services
+  to movie details, and Crunchyroll to the default owned providers.
+- Android TV details open titles in the streaming app, or in Plezy/Plex when
+  the movie is in the library.
+
 ## 2026-07-19
 
 - Documented the implemented, non-destructive Phase 1 Trakt TV read model:

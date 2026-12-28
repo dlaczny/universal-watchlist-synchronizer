@@ -347,7 +347,10 @@ public class WatchlistApiClientTest {
                 + "\"tmdbVoteCount\":7000,"
                 + "\"primaryActionLabel\":\"Open in Plex\","
                 + "\"primaryActionEnabled\":true,"
-                + "\"primaryActionTarget\":null"
+                + "\"primaryActionTarget\":null,"
+                + "\"streamingLinks\":[{\"providerId\":1899,\"providerName\":\"HBO Max\","
+                + "\"webUrl\":\"https://play.hbomax.com/show/1\","
+                + "\"androidUrl\":\"https://play.hbomax.com/video/watch/1\",\"androidTvUrl\":null}]"
                 + "}";
 
         WatchlistItemDetails details = WatchlistApiClient.parseItemDetails(json, "http://10.0.2.2:5000");
@@ -363,6 +366,10 @@ public class WatchlistApiClientTest {
         assertEquals(true, details.primaryActionEnabled());
         assertEquals(null, details.primaryActionTarget());
         assertEquals("watchlist_and_plex", details.libraryMembership());
+        assertEquals(1, details.streamingLinks().size());
+        assertEquals("HBO Max", details.streamingLinks().get(0).providerName());
+        assertEquals("https://play.hbomax.com/video/watch/1", details.streamingLinks().get(0).androidUrl());
+        assertEquals(null, details.streamingLinks().get(0).androidTvUrl());
     }
 
     @Test
@@ -397,6 +404,7 @@ public class WatchlistApiClientTest {
         assertEquals(null, details.originalLanguage());
         assertEquals(null, details.tmdbVoteAverage());
         assertEquals(null, details.tmdbVoteCount());
+        assertEquals(0, details.streamingLinks().size());
     }
 
     @Test

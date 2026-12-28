@@ -137,7 +137,7 @@ public sealed class TvOptionsTests
         TmdbOptions options = new();
 
         options.ProviderRegion.Should().Be("PL");
-        options.OwnedProviderIds.Should().Equal(119, 1899, 1773);
+        options.OwnedProviderIds.Should().Equal(119, 1899, 1773, 283);
         options.ProviderCacheLifetime.Should().Be(TimeSpan.FromHours(24));
     }
 

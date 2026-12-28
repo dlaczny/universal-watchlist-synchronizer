@@ -43,6 +43,38 @@ public class WatchlistItemDetailsTest {
         assertEquals(true, details.isPlexOnly());
     }
 
+    @Test
+    public void showsPrimaryAction_whenDisabledAndStreamingLinkExists_returnsFalse() {
+        StreamingLink link = new StreamingLink("HBO Max", "https://web", null, null);
+
+        assertEquals(false, createActionDetails("letterboxd", "703", false, List.of(link)).showsPrimaryAction());
+        assertEquals(true, createActionDetails("letterboxd", "703", true, List.of(link)).showsPrimaryAction());
+        assertEquals(true, createActionDetails("letterboxd", "703", false, List.of()).showsPrimaryAction());
+    }
+
+    @Test
+    public void plezyUrl_playsLetterboxdMovieByTmdbIdAndOtherwiseOpensPlezy() {
+        assertEquals("plezy://play?type=movie&tmdb=703",
+                createActionDetails("letterboxd", "703", true, List.of()).plezyUrl());
+        assertEquals("plezy://open",
+                createActionDetails("plex", "703", true, List.of()).plezyUrl());
+    }
+
+    private static WatchlistItemDetails createActionDetails(
+            String source,
+            String sourceId,
+            boolean primaryActionEnabled,
+            List<StreamingLink> links) {
+        return new WatchlistItemDetails(
+                "movie-1", "movie", source, sourceId,
+                "Annie Hall", 1977, "Overview", null, null,
+                "released", "not_on_plex", "watchlist",
+                false, false, List.of(), List.of(),
+                "2026-05-24T10:00:00+02:00", "2026-05-25T10:00:00+02:00",
+                List.of(), null, null, null, null,
+                "Unavailable", primaryActionEnabled, null, links);
+    }
+
     private static WatchlistItemDetails createDetails(
             List<String> genres,
             Integer runtimeMinutes,
@@ -66,6 +98,6 @@ public class WatchlistItemDetailsTest {
                 false, false, List.of(), List.of(),
                 "2026-05-24T10:00:00+02:00", "2026-05-25T10:00:00+02:00",
                 genres, runtimeMinutes, language, score, voteCount,
-                "Open in Plex", true, null);
+                "Open in Plex", true, null, List.of());
     }
 }

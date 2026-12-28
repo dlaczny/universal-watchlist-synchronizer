@@ -12,10 +12,9 @@ version: 0.2.0
 
 # Overview
 
-The Android client lives under `android/`. Feature work and deployment are
-currently on hold. The preserved client is read-only and consumes backend DTOs
-through `WatchlistApiClient`; only contract-preserving fixes are in active
-scope.
+The Android client lives under `android/`. The user resumed feature work on
+2026-12-28; deployment has not restarted. The client is read-only and consumes
+backend DTOs through `WatchlistApiClient`.
 
 # Runtime Contract
 
@@ -33,6 +32,8 @@ scope.
 | `MainActivity` | Remote-first poster grid, left rail, sort controls, focus links, state persistence, startup availability refresh. |
 | `DetailsActivity` | Plex-like detail page rendered from grid data, then refreshed from `GET /api/watchlist/{id}`. |
 | `WatchlistApiClient` | Builds backend paths, performs HTTP GET/POST calls, parses JSON DTOs, resolves relative image URLs. |
+| `StreamingLink` | One owned service's links and the order in which to try them. |
+| `ExternalAppLauncher` | Opens streaming apps, Plezy, or Plex; reduces third-party `intent://` URIs to a VIEW action, data, and package. |
 | `WatchlistItem` | Serializable browse item DTO used by the UI. |
 | `WatchlistItemDetails` | Detail DTO and metadata summary formatting. |
 | `BrowsingState` | Immutable selected collection, sort, availability service, unavailable toggle, and focus state. |
@@ -51,6 +52,8 @@ scope.
   and backend error states.
 - D-pad focus links between rail, sort controls, and poster grid.
 - Select opens details; Back returns to grid with focus restored when possible.
+- Details show one `Open in ...` button per [streaming link](../integrations/justwatch.md)
+  and `Play from library` for Plex titles, which plays in Plezy or opens Plex.
 
 # Availability Badges
 
@@ -78,7 +81,9 @@ Use only D-pad navigation, Select, and Back:
 4. Confirm availability filters and unavailable toggle produce expected items.
 5. Confirm left/right focus movement between first grid column and rail.
 6. Confirm detail screen opens and Back restores grid focus.
-7. Confirm error, empty, and missing artwork states are readable on TV.
+7. Confirm each `Open in ...` button opens the title in its TV app.
+8. Confirm `Play from library` opens Plezy, or Plex without Plezy.
+9. Confirm error, empty, and missing artwork states are readable on TV.
 
 # Links
 

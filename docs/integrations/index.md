@@ -4,6 +4,7 @@
 - [Trakt](trakt.md) - Historical Trakt migration and rollback evidence; runtime routes are retired.
 - [Scrob](../architecture/tv_sync_read_model.md) - Active TV membership and watched-progress source.
 - [TMDB](tmdb.md) - Movie/TV metadata, artwork, and Poland provider observations.
+- [JustWatch](justwatch.md) - Optional links that open owned streaming apps.
 - [Plex](plex.md) - Availability source and Plex image proxy origin.
 - [MongoDB](mongodb.md) - Normalized read model and sync history.
 - [Radarr](radarr.md) - Worker-managed movie automation target.

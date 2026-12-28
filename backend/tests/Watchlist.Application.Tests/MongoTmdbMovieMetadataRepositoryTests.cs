@@ -69,7 +69,10 @@ public sealed class MongoTmdbMovieMetadataRepositoryTests : IAsyncLifetime
             ["PL", "US"],
             updatedAt,
             "enriched",
-            null);
+            null)
+        {
+            StreamingLinks = [new StreamingLink(119, "Prime", "https://app.primevideo.com/1", null, null)]
+        };
 
         IReadOnlyList<WatchlistItemWriteModel> letterboxdMovies =
             await repository.GetLetterboxdMoviesAsync(CancellationToken.None);
@@ -120,6 +123,17 @@ public sealed class MongoTmdbMovieMetadataRepositoryTests : IAsyncLifetime
         storedLetterboxdMovie.TmdbMetadataUpdatedAt.Should().Be(updatedAt);
         storedLetterboxdMovie.TmdbMetadataStatus.Should().Be("enriched");
         storedLetterboxdMovie.TmdbMetadataError.Should().BeNull();
+        storedLetterboxdMovie.StreamingLinks.Should().ContainSingle(link =>
+            link.ProviderId == 119 && link.WebUrl == "https://app.primevideo.com/1");
+
+        await repository.ApplyTmdbMetadataAsync(
+            "movie-letterboxd-1297842",
+            update with { StreamingLinks = null },
+            CancellationToken.None);
+        MongoWatchlistItemDocument afterUnknownLinks = await items
+            .Find(item => item.Id == "movie-letterboxd-1297842")
+            .SingleAsync();
+        afterUnknownLinks.StreamingLinks.Should().ContainSingle();
 
         storedLetterboxdMovie.AvailabilityStatus.Should().Be(letterboxdMovie.AvailabilityStatus);
         storedLetterboxdMovie.AddedAt.Should().Be(letterboxdMovie.AddedAt);

@@ -57,6 +57,8 @@ public sealed class MongoWatchlistItemDocument
 
     public IReadOnlyList<string> OwnedServiceAvailability { get; init; } = [];
 
+    public IReadOnlyList<MongoStreamingLinkDocument> StreamingLinks { get; init; } = [];
+
     public bool ReleasedOnVod { get; init; }
 
     public IReadOnlyList<string> VodRegions { get; init; } = [];
@@ -123,7 +125,8 @@ public sealed class MongoWatchlistItemDocument
             VodReleaseKnown = string.Equals(TmdbMetadataStatus, "enriched", StringComparison.Ordinal),
             ReleasedOnVod = ReleasedOnVod,
             VodRegions = VodRegions,
-            OwnedServiceAvailability = OwnedServiceAvailability
+            OwnedServiceAvailability = OwnedServiceAvailability,
+            StreamingLinks = StreamingLinks.Select(link => link.ToDomain()).ToArray()
         };
     }
 
@@ -155,6 +158,7 @@ public sealed class MongoWatchlistItemDocument
             ReleasedOnVod = item.ReleasedOnVod,
             VodRegions = item.VodRegions,
             OwnedServiceAvailability = item.OwnedServiceAvailability,
+            StreamingLinks = item.StreamingLinks.Select(MongoStreamingLinkDocument.FromDomain).ToArray(),
             ReleaseStatus = item.ReleaseStatus,
             AvailabilityStatus = item.AvailabilityStatus,
             AddedAt = item.AddedAt,

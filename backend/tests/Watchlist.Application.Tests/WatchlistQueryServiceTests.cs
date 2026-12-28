@@ -105,6 +105,33 @@ public sealed class WatchlistQueryServiceTests
     }
 
     [Fact]
+    public async Task GetItemDetailsAsync_WhenMovieHasStreamingLinks_MapsThem()
+    {
+        WatchlistItem movie = CreateItem("movie-1", MediaType.Movie, "Supergirl") with
+        {
+            StreamingLinks =
+            [
+                new StreamingLink(
+                    1899,
+                    "HBO Max",
+                    "https://play.hbomax.com/show/1",
+                    "https://play.hbomax.com/video/watch/1",
+                    null)
+            ]
+        };
+        WatchlistQueryService service = new(new StubWatchlistReadRepository([movie]));
+
+        WatchlistItemDetailsDto? result = await service.GetItemDetailsAsync("movie-1", CancellationToken.None);
+
+        result!.StreamingLinks.Should().Equal(new StreamingLinkDto(
+            1899,
+            "HBO Max",
+            "https://play.hbomax.com/show/1",
+            "https://play.hbomax.com/video/watch/1",
+            null));
+    }
+
+    [Fact]
     public async Task GetItemAsync_WhenLegacyTvIdExistsOnlyInMovieRepository_ReturnsNull()
     {
         WatchlistQueryService service = new(

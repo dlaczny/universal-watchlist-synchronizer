@@ -1,3 +1,5 @@
+using Watchlist.Domain;
+
 namespace Watchlist.Application;
 
 public sealed record TmdbMovieMetadataUpdate(
@@ -22,4 +24,8 @@ public sealed record TmdbMovieMetadataUpdate(
     IReadOnlyList<string> VodRegions,
     DateTimeOffset UpdatedAt,
     string MetadataStatus,
-    string? MetadataError);
+    string? MetadataError)
+{
+    /// <summary>Owned-service links, or <see langword="null"/> to keep the stored ones.</summary>
+    public IReadOnlyList<StreamingLink>? StreamingLinks { get; init; }
+}

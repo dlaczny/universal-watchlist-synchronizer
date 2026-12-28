@@ -40,6 +40,21 @@ public static class DependencyInjection
                 options => options.MetadataRefreshInterval > TimeSpan.Zero,
                 "Tmdb:MetadataRefreshInterval must be positive.")
             .ValidateOnStart();
+        services.AddOptions<JustWatchOptions>()
+            .Bind(configuration.GetSection(JustWatchOptions.SectionName))
+            .Validate(
+                options => Uri.TryCreate(options.GraphQlUrl, UriKind.Absolute, out Uri? uri)
+                    && uri.Scheme == Uri.UriSchemeHttps,
+                "JustWatch:GraphQlUrl must be an absolute HTTPS URL.")
+            .Validate(
+                options => options.HttpTimeout > TimeSpan.Zero
+                    && options.HttpTimeout <= TimeSpan.FromMinutes(1),
+                "JustWatch:HttpTimeout must be between zero and one minute.")
+            .Validate(
+                options => options.CacheLifetime > TimeSpan.Zero
+                    && options.FailureBackoff > TimeSpan.Zero,
+                "JustWatch cache and backoff durations must be positive.")
+            .ValidateOnStart();
         services.AddOptions<ScrobOptions>()
             .Bind(configuration.GetSection(ScrobOptions.SectionName))
             .Validate(
@@ -202,6 +217,15 @@ public static class DependencyInjection
             TmdbOptions options = serviceProvider.GetRequiredService<IOptions<TmdbOptions>>().Value;
             httpClient.BaseAddress = new Uri(options.BaseUrl);
         });
+        services.AddHttpClient(JustWatchStreamingLinkClient.HttpClientName, (serviceProvider, httpClient) =>
+        {
+            httpClient.Timeout = serviceProvider
+                .GetRequiredService<IOptions<JustWatchOptions>>()
+                .Value
+                .HttpTimeout;
+            httpClient.MaxResponseContentBufferSize = 4 * 1024 * 1024;
+        });
+        services.AddSingleton<IStreamingLinkClient, JustWatchStreamingLinkClient>();
         services.AddScoped<ILetterboxdMovieSyncService, LetterboxdMovieSyncService>();
         services.AddScoped<ITmdbMovieEnrichmentService, TmdbMovieEnrichmentService>();
         services.AddHttpClient(TmdbTvMetadataClient.HttpClientName, (serviceProvider, httpClient) =>

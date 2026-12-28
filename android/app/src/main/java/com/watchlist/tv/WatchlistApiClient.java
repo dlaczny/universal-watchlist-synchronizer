@@ -133,7 +133,26 @@ public final class WatchlistApiClient {
                 item.optString("primaryActionLabel", "Unavailable"),
                 item.has("primaryActionEnabled") && !item.isNull("primaryActionEnabled")
                         && item.getBoolean("primaryActionEnabled"),
-                nullableString(item, "primaryActionTarget"));
+                nullableString(item, "primaryActionTarget"),
+                parseStreamingLinks(item.optJSONArray("streamingLinks")));
+    }
+
+    private static List<StreamingLink> parseStreamingLinks(JSONArray array) throws JSONException {
+        List<StreamingLink> links = new ArrayList<>();
+        if (array == null) {
+            return links;
+        }
+
+        for (int index = 0; index < array.length(); index++) {
+            JSONObject link = array.getJSONObject(index);
+            links.add(new StreamingLink(
+                    link.getString("providerName"),
+                    link.getString("webUrl"),
+                    nullableString(link, "androidUrl"),
+                    nullableString(link, "androidTvUrl")));
+        }
+
+        return links;
     }
 
     private static List<String> parseStringArray(JSONArray array) throws JSONException {

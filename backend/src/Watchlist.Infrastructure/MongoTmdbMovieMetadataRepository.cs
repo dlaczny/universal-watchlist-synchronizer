@@ -85,7 +85,7 @@ public sealed class MongoTmdbMovieMetadataRepository(
                 .Set(document => document.TmdbMetadataError, metadata.MetadataError);
         }
 
-        return update
+        UpdateDefinition<MongoWatchlistItemDocument> definition = update
             .Set(document => document.TmdbId, metadata.TmdbId)
             .Set(document => document.ImdbId, metadata.ImdbId)
             .Set(document => document.TmdbTitle, metadata.TmdbTitle)
@@ -108,6 +108,12 @@ public sealed class MongoTmdbMovieMetadataRepository(
             .Set(document => document.TmdbMetadataUpdatedAt, metadata.UpdatedAt)
             .Set(document => document.TmdbMetadataStatus, metadata.MetadataStatus)
             .Set(document => document.TmdbMetadataError, metadata.MetadataError);
+
+        return metadata.StreamingLinks is null
+            ? definition
+            : definition.Set(
+                document => document.StreamingLinks,
+                metadata.StreamingLinks.Select(MongoStreamingLinkDocument.FromDomain).ToArray());
     }
 
     private static IReadOnlyDictionary<string, MongoRegionWatchProvidersDocument> ToProviderDocuments(

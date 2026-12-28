@@ -23,6 +23,8 @@ public sealed record WatchlistItem(
 
     public IReadOnlyList<string> OwnedServiceAvailability { get; init; } = [];
 
+    public IReadOnlyList<StreamingLink> StreamingLinks { get; init; } = [];
+
     public IReadOnlyList<string> Genres { get; init; } = [];
 
     public int? RuntimeMinutes { get; init; }

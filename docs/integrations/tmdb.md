@@ -40,8 +40,11 @@ not the TV membership or progress source; Scrob owns those source facts.
 # Owned Service Rules
 
 Owned subscribed-service availability currently uses Poland flatrate providers.
-Provider names are matched case-insensitively against Max/HBO Max,
-SkyShowtime, Crunchyroll, Amazon Prime Video, and Prime Video.
+Providers are matched by the stable IDs in `Tmdb:OwnedProviderIds`, never by
+name: Amazon Prime Video `119`, HBO Max `1899`, SkyShowtime `1773`, and
+Crunchyroll `283`.
+
+TMDB has no per-title links to these services; see [JustWatch](justwatch.md).
 
 Rent and buy providers do not count as owned subscribed-service availability.
 `releasedOnVod` is true when Poland or the US has at least one flatrate, rent,

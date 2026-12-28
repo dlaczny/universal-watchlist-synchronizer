@@ -30,6 +30,8 @@ public sealed record WatchlistItemDetailsDto(
     bool PrimaryActionEnabled,
     string? PrimaryActionTarget)
 {
+    public IReadOnlyList<StreamingLinkDto> StreamingLinks { get; init; } = [];
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TvDetailsDto? Tv { get; init; }
 }

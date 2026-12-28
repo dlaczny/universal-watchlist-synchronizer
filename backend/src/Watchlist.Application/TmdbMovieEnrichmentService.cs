@@ -6,7 +6,8 @@ public sealed class TmdbMovieEnrichmentService(
     ITmdbMovieClient client,
     ITmdbMovieMetadataRepository repository,
     TimeProvider timeProvider,
-    TmdbEnrichmentSettings settings) : ITmdbMovieEnrichmentService
+    TmdbEnrichmentSettings settings,
+    IStreamingLinkClient? streamingLinkClient = null) : ITmdbMovieEnrichmentService
 {
     private const string CompletedStatus = "completed";
     private const string EnrichedStatus = "enriched";
@@ -78,7 +79,7 @@ public sealed class TmdbMovieEnrichmentService(
                 candidateTmdbId,
                 item.ImdbId,
                 cancellationToken);
-            TmdbMovieMetadataUpdate update = CreateEnrichedUpdate(metadata);
+            TmdbMovieMetadataUpdate update = await CreateEnrichedUpdateAsync(metadata, cancellationToken);
 
             await repository.ApplyTmdbMetadataAsync(item.Item.Id, update, cancellationToken);
 
@@ -107,7 +108,7 @@ public sealed class TmdbMovieEnrichmentService(
                 candidateTmdbId,
                 item.ImdbId,
                 cancellationToken);
-            TmdbMovieMetadataUpdate update = CreateEnrichedUpdate(metadata);
+            TmdbMovieMetadataUpdate update = await CreateEnrichedUpdateAsync(metadata, cancellationToken);
 
             await repository.ApplyTmdbMetadataAsync(item.Item.Id, update, cancellationToken);
             return MovieEnrichmentOutcome.Enriched;
@@ -124,11 +125,17 @@ public sealed class TmdbMovieEnrichmentService(
         }
     }
 
-    private TmdbMovieMetadataUpdate CreateEnrichedUpdate(TmdbMovieMetadataDto metadata)
+    private async Task<TmdbMovieMetadataUpdate> CreateEnrichedUpdateAsync(
+        TmdbMovieMetadataDto metadata,
+        CancellationToken cancellationToken)
     {
         TmdbMovieDetailsDto details = metadata.Details;
         IReadOnlyList<string> ownedServiceAvailability = GetOwnedServiceAvailability(metadata.Providers);
         IReadOnlyList<string> vodRegions = GetVodRegions(metadata.Providers);
+        IReadOnlyList<StreamingLink>? streamingLinks = await GetStreamingLinksAsync(
+            details,
+            ownedServiceAvailability,
+            cancellationToken);
 
         return new TmdbMovieMetadataUpdate(
             details.TmdbId,
@@ -152,7 +159,45 @@ public sealed class TmdbMovieEnrichmentService(
             vodRegions,
             timeProvider.GetUtcNow(),
             EnrichedStatus,
-            null);
+            null)
+        {
+            StreamingLinks = streamingLinks
+        };
+    }
+
+    private async Task<IReadOnlyList<StreamingLink>?> GetStreamingLinksAsync(
+        TmdbMovieDetailsDto details,
+        IReadOnlyList<string> ownedServiceAvailability,
+        CancellationToken cancellationToken)
+    {
+        if (ownedServiceAvailability.Count == 0)
+        {
+            return [];
+        }
+
+        if (streamingLinkClient is null)
+        {
+            return null;
+        }
+
+        List<string> titles = [];
+        if (!string.IsNullOrWhiteSpace(details.Title))
+        {
+            titles.Add(details.Title);
+        }
+
+        if (!string.IsNullOrWhiteSpace(details.OriginalTitle))
+        {
+            titles.Add(details.OriginalTitle);
+        }
+
+        return await streamingLinkClient.GetMovieLinksAsync(
+            new StreamingLinkRequest(
+                details.TmdbId,
+                titles,
+                settings.ProviderRegion,
+                settings.OwnedProviderIds),
+            cancellationToken);
     }
 
     private async Task ApplyFailureAsync(

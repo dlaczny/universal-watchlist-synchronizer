@@ -479,7 +479,17 @@ public sealed class WatchlistQueryService(
             item.TmdbVoteCount,
             action.Label,
             action.Enabled,
-            action.Target);
+            action.Target)
+        {
+            StreamingLinks = item.StreamingLinks
+                .Select(link => new StreamingLinkDto(
+                    link.ProviderId,
+                    link.ProviderName,
+                    link.WebUrl,
+                    link.AndroidUrl,
+                    link.AndroidTvUrl))
+                .ToArray()
+        };
     }
 
     private static WatchlistItemDto ToPlexOnlyDto(PlexMovieDto movie)

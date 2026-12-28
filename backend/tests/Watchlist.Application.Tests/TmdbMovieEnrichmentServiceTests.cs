@@ -271,9 +271,67 @@ public sealed class TmdbMovieEnrichmentServiceTests
             && update.MetadataError == "Letterboxd movie source id 'bad' is not a valid TMDB id.");
     }
 
+    [Fact]
+    public async Task SyncMoviesAsync_WhenOwnedServiceHasMovie_StoresStreamingLinks()
+    {
+        StreamingLink link = new(1899, "HBO Max", "https://play.hbomax.com/show/1", null, null);
+        FakeStreamingLinkClient links = new([link]);
+
+        TmdbMovieMetadataUpdate update = await SyncSingleMovieAsync(links, ownedProviderId: 1899);
+
+        update.StreamingLinks.Should().Equal(link);
+        links.Requests.Should().ContainSingle().Which.Should().Match<StreamingLinkRequest>(request =>
+            request.TmdbId == 1297842
+            && request.Region == "PL"
+            && request.Titles.SequenceEqual(new[] { "GOAT", "GOAT Original" })
+            && request.OwnedProviderIds.SequenceEqual(new[] { 119, 1899, 1773 }));
+    }
+
+    [Fact]
+    public async Task SyncMoviesAsync_WhenLinksAreUnknown_KeepsStoredLinksAndStillEnriches()
+    {
+        TmdbMovieMetadataUpdate update = await SyncSingleMovieAsync(
+            new FakeStreamingLinkClient(null),
+            ownedProviderId: 1899);
+
+        update.MetadataStatus.Should().Be("enriched");
+        update.StreamingLinks.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SyncMoviesAsync_WhenNoOwnedServiceHasMovie_ClearsLinksWithoutLookup()
+    {
+        FakeStreamingLinkClient links = new(null);
+
+        TmdbMovieMetadataUpdate update = await SyncSingleMovieAsync(links, ownedProviderId: 8);
+
+        update.StreamingLinks.Should().NotBeNull().And.BeEmpty();
+        links.Requests.Should().BeEmpty();
+    }
+
+    private static async Task<TmdbMovieMetadataUpdate> SyncSingleMovieAsync(
+        IStreamingLinkClient links,
+        int ownedProviderId)
+    {
+        TmdbMovieProviderDataDto providers = new(new Dictionary<string, TmdbRegionWatchProvidersDto>
+        {
+            ["PL"] = new([new TmdbWatchProviderDto(ownedProviderId, "Service", null, 1)], [], [])
+        });
+        FakeTmdbMovieClient client = new();
+        client.MetadataByCandidateId[1297842] = CreateMetadata(1297842, "GOAT", providers);
+        FakeTmdbMovieMetadataRepository repository = new([
+            CreateWriteModel("movie-letterboxd-1297842", MediaType.Movie, WatchlistSource.Letterboxd, "1297842")
+        ]);
+
+        await CreateService(client, repository, links).SyncMoviesAsync(CancellationToken.None);
+
+        return repository.Updates.Single().Update;
+    }
+
     private static TmdbMovieEnrichmentService CreateService(
         ITmdbMovieClient client,
-        ITmdbMovieMetadataRepository repository)
+        ITmdbMovieMetadataRepository repository,
+        IStreamingLinkClient? streamingLinkClient = null)
     {
         return new TmdbMovieEnrichmentService(
             client,
@@ -283,7 +341,8 @@ public sealed class TmdbMovieEnrichmentServiceTests
                 "PL",
                 [119, 1899, 1773],
                 TimeSpan.FromDays(1),
-                TimeSpan.FromHours(24)));
+                TimeSpan.FromHours(24)),
+            streamingLinkClient);
     }
 
     private static WatchlistItemWriteModel CreateWriteModel(
@@ -333,6 +392,19 @@ public sealed class TmdbMovieEnrichmentServiceTests
                 7.4,
                 812),
             providers ?? new TmdbMovieProviderDataDto(new Dictionary<string, TmdbRegionWatchProvidersDto>()));
+    }
+
+    private sealed class FakeStreamingLinkClient(IReadOnlyList<StreamingLink>? links) : IStreamingLinkClient
+    {
+        public List<StreamingLinkRequest> Requests { get; } = [];
+
+        public Task<IReadOnlyList<StreamingLink>?> GetMovieLinksAsync(
+            StreamingLinkRequest request,
+            CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Task.FromResult(links);
+        }
     }
 
     private sealed class FakeTmdbMovieClient : ITmdbMovieClient

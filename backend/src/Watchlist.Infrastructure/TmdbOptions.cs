@@ -2,7 +2,7 @@ namespace Watchlist.Infrastructure;
 
 public sealed class TmdbOptions
 {
-    private IReadOnlyList<int> _ownedProviderIds = SnapshotProviderIds([119, 1899, 1773]);
+    private IReadOnlyList<int> _ownedProviderIds = SnapshotProviderIds([119, 1899, 1773, 283]);
 
     public const string SectionName = "Tmdb";
 

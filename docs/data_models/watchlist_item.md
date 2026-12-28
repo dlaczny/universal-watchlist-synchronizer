@@ -51,6 +51,7 @@ watchlist so their watched authorization and event history remain auditable.
 | `releasedOnVod` | True when PL or US has stream, rent, or buy provider data. |
 | `vodRegions` | Regions that contributed VOD release evidence. |
 | `ownedServiceAvailability` | Subscribed service matches, for example Prime or Max. |
+| `streamingLinks` | Detail-only web, Android, and Android TV links for owned services. |
 
 # Timing Fields
 

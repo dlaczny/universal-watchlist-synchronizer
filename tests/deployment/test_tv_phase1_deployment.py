@@ -126,7 +126,7 @@ def test_tv_phase_one_deployment_contract_is_secret_safe_and_mutation_locked() -
         "OrphanGracePeriod": "1.00:00:00",
     }
     assert settings["Tmdb"]["ProviderRegion"] == "PL"
-    assert settings["Tmdb"]["OwnedProviderIds"] == [119, 1899, 1773]
+    assert settings["Tmdb"]["OwnedProviderIds"] == [119, 1899, 1773, 283]
     assert settings["Tmdb"]["ProviderCacheLifetime"] == "1.00:00:00"
     assert settings["Tmdb"]["MetadataRefreshInterval"] == "1.00:00:00"
     assert "DataProtection" not in local_settings
@@ -147,7 +147,7 @@ def test_tv_phase_one_deployment_contract_is_secret_safe_and_mutation_locked() -
         assert "Trakt__ClientId" not in env
         assert "Trakt__ClientSecret" not in env
         assert env["Tmdb__ProviderRegion"] == "PL"
-        assert [env[f"Tmdb__OwnedProviderIds__{index}"] for index in range(3)] == ["119", "1899", "1773"]
+        assert [env[f"Tmdb__OwnedProviderIds__{index}"] for index in range(4)] == ["119", "1899", "1773", "283"]
         assert env["Tmdb__ProviderCacheLifetime"] == "1.00:00:00"
         assert env["Tmdb__MetadataRefreshInterval"] == "1.00:00:00"
         assert env["Scrob__BaseUrl"] == "http://192.168.50.163:7330"

@@ -4,6 +4,10 @@
     <string name="nav_movies">Movies</string>
     <string name="nav_tv_shows">TV Shows</string>
     <string name="action_search">Search</string>
+    <string name="action_play_library">Play from library</string>
+    <string name="action_open_in">Open in %1$s</string>
+    <string name="player_apps">Plezy or Plex</string>
+    <string name="message_app_not_opened">Could not open %1$s. Is the app installed?</string>
     <string name="action_filter">Filter</string>
     <string name="sort_date_added">Date added</string>
     <string name="sort_alphabetical">A-Z</string>

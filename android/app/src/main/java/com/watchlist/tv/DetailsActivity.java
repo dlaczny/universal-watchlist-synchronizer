@@ -15,6 +15,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -41,6 +42,7 @@ public final class DetailsActivity extends Activity {
     private TextView membershipView;
     private TextView overviewView;
     private TextView errorView;
+    private LinearLayout actionsView;
     private Button primaryActionButton;
     private volatile boolean destroyed;
 
@@ -142,14 +144,20 @@ public final class DetailsActivity extends Activity {
         membershipView.setPadding(0, dp(14), 0, 0);
         details.addView(membershipView);
 
-        primaryActionButton = new Button(this);
-        primaryActionButton.setAllCaps(false);
-        primaryActionButton.setTextSize(18);
-        primaryActionButton.setMinHeight(dp(54));
-        primaryActionButton.setOnClickListener(view -> view.requestFocus());
-        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(220), dp(58));
-        actionParams.setMargins(0, dp(26), 0, dp(24));
-        details.addView(primaryActionButton, actionParams);
+        actionsView = new LinearLayout(this);
+        actionsView.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        actionsParams.setMargins(0, dp(26), 0, dp(24));
+        HorizontalScrollView actionsScroll = new HorizontalScrollView(this);
+        actionsScroll.setHorizontalScrollBarEnabled(false);
+        actionsScroll.addView(actionsView);
+        details.addView(actionsScroll, actionsParams);
+
+        primaryActionButton = actionButton();
+        primaryActionButton.setOnClickListener(view -> openInPlayer());
+        actionsView.addView(primaryActionButton, actionParams());
 
         overviewView = new TextView(this);
         overviewView.setTextColor(Color.WHITE);
@@ -202,12 +210,7 @@ public final class DetailsActivity extends Activity {
         overviewView.setText(details.overview() == null || details.overview().isEmpty()
                 ? getString(R.string.message_no_description)
                 : details.overview());
-        primaryActionButton.setText(details.primaryActionLabel());
-        primaryActionButton.setEnabled(details.primaryActionEnabled());
-        primaryActionButton.setTextColor(details.primaryActionEnabled() ? Color.rgb(15, 20, 25) : Color.rgb(203, 213, 225));
-        primaryActionButton.setBackground(actionBackground(details.primaryActionEnabled(), primaryActionButton.hasFocus()));
-        primaryActionButton.setOnFocusChangeListener((view, hasFocus) ->
-                view.setBackground(actionBackground(details.primaryActionEnabled(), hasFocus)));
+        renderActions(details);
 
         imageLoader.load(backdropView, details.backdropUrl(), Color.rgb(15, 20, 25), loaded -> {});
         missingPosterView.setVisibility(details.posterUrl() == null || details.posterUrl().isEmpty()
@@ -215,6 +218,67 @@ public final class DetailsActivity extends Activity {
                 : View.GONE);
         imageLoader.load(posterView, details.posterUrl(), Color.rgb(42, 48, 56), loaded ->
                 missingPosterView.setVisibility(loaded ? View.GONE : View.VISIBLE));
+    }
+
+    private void renderActions(WatchlistItemDetails details) {
+        boolean hadFocus = actionsView.hasFocus();
+        actionsView.removeViews(1, actionsView.getChildCount() - 1);
+        primaryActionButton.setText(details.primaryActionEnabled()
+                ? getString(R.string.action_play_library)
+                : details.primaryActionLabel());
+        styleAction(primaryActionButton, details.primaryActionEnabled());
+        primaryActionButton.setVisibility(details.showsPrimaryAction() ? View.VISIBLE : View.GONE);
+
+        for (StreamingLink link : details.streamingLinks()) {
+            Button button = actionButton();
+            button.setText(getString(R.string.action_open_in, link.providerName()));
+            button.setOnClickListener(view -> showLaunchResult(
+                    ExternalAppLauncher.openStreamingLink(this, link),
+                    link.providerName()));
+            styleAction(button, true);
+            actionsView.addView(button, actionParams());
+        }
+
+        if (hadFocus && !details.primaryActionEnabled() && actionsView.getChildCount() > 1) {
+            actionsView.getChildAt(1).requestFocus();
+        }
+    }
+
+    private void openInPlayer() {
+        if (currentDetails.primaryActionEnabled()) {
+            showLaunchResult(
+                    ExternalAppLauncher.openLibraryItem(this, currentDetails.plezyUrl()),
+                    getString(R.string.player_apps));
+        }
+    }
+
+    private void showLaunchResult(boolean opened, String appName) {
+        errorView.setText(opened ? "" : getString(R.string.message_app_not_opened, appName));
+    }
+
+    private Button actionButton() {
+        Button button = new Button(this);
+        button.setAllCaps(false);
+        button.setTextSize(18);
+        button.setMinHeight(dp(54));
+        button.setPadding(dp(22), 0, dp(22), 0);
+        return button;
+    }
+
+    private LinearLayout.LayoutParams actionParams() {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(58));
+        params.setMarginEnd(dp(14));
+        return params;
+    }
+
+    private void styleAction(Button button, boolean enabled) {
+        button.setEnabled(enabled);
+        button.setTextColor(enabled ? Color.rgb(15, 20, 25) : Color.rgb(203, 213, 225));
+        button.setBackground(actionBackground(enabled, button.hasFocus()));
+        button.setOnFocusChangeListener((view, hasFocus) ->
+                view.setBackground(actionBackground(enabled, hasFocus)));
     }
 
     private GradientDrawable actionBackground(boolean enabled, boolean focused) {
