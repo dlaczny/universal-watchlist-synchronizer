@@ -77,6 +77,38 @@ public sealed class TraktTvClientTests
         });
     }
 
+    [Fact]
+    public async Task GetMoviePlaysAsync_ReadsEveryPlayAndUnknownDays()
+    {
+        RecordingHandler handler = new(request => JsonResponse(request.PathAndQuery switch
+        {
+            "/sync/history/movies?page=1&limit=100" => """
+                [{"id":9,"watched_at":"2026-12-01T20:00:00.000Z","movie":{"ids":{"trakt":1,"tmdb":771}}},
+                 {"id":8,"watched_at":"1970-01-01T00:00:01.000Z","movie":{"ids":{"trakt":1,"tmdb":771}}},
+                 {"id":7,"watched_at":null,"movie":{"ids":{"trakt":2,"tmdb":603}}}]
+                """,
+            _ => "[]"
+        }));
+
+        (await CreateClient(handler).GetMoviePlaysAsync(AccessToken, CancellationToken.None)).Should().Equal(
+            new PastMoviePlay(771, DateTimeOffset.Parse("2026-12-01T20:00:00Z")),
+            new PastMoviePlay(771, null),
+            new PastMoviePlay(603, null));
+    }
+
+    [Fact]
+    public async Task AddMoviesAsync_ReturnsUnknownMoviesAndRejectsAnIncompleteAnswer()
+    {
+        PastMoviePlay[] plays = [new(603, DateTimeOffset.Parse("2026-12-02T20:00:00Z")), new(5, null)];
+        TraktTvClient client = CreateClient(new RecordingHandler(_ => JsonResponse(
+            """{"added":{"movies":1},"not_found":{"movies":[{"ids":{"tmdb":5}}]}}""")));
+        TraktTvClient incomplete = CreateClient(new RecordingHandler(_ => JsonResponse("""{"added":{"movies":1}}""")));
+
+        (await client.AddMoviesAsync(AccessToken, plays, CancellationToken.None)).Should().Equal(5);
+        await incomplete.Invoking(trakt => trakt.AddMoviesAsync(AccessToken, plays, CancellationToken.None))
+            .Should().ThrowAsync<TraktParseException>();
+    }
+
     [Theory]
     [InlineData(1, true)]
     [InlineData(0, false)]

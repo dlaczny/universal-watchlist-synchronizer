@@ -7,7 +7,7 @@
 - Started a trial of [noticing titles](architecture/vod_plays.md) that were watched in
   streaming apps. They are only listed in the Android app.
 - Movies from the Letterboxd diary are saved to [Trakt](integrations/trakt_source.md)
-  once a day, without duplicates.
+  once a day, without duplicates. An older history can be imported.
 - Added rows with this week's [popular movies and series](integrations/justwatch.md) in the
   region and in the world to the home screen of the Android app, without watched titles.
 - [Watched cleanup](architecture/watched_cleanup.md) no longer depends on the disk usage,

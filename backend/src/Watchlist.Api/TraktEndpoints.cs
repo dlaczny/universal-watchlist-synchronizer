@@ -4,6 +4,8 @@ namespace Watchlist.Api;
 
 public static class TraktEndpoints
 {
+    private const int MaximumImportedPlays = 5000;
+
     /// <summary>Maps the protected routes that connect and disconnect the one Trakt account.</summary>
     public static IEndpointRouteBuilder MapTraktEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -48,6 +50,34 @@ public static class TraktEndpoints
             ITraktConnectionService connectionService,
             CancellationToken cancellationToken) =>
             Results.Ok(await connectionService.DisconnectAsync(cancellationToken)));
+        trakt.MapPost("/movies/import", async (
+            PastMoviePlay[] plays,
+            HttpContext context,
+            CancellationToken cancellationToken,
+            bool preview = true) =>
+        {
+            if (plays.Length is 0 or > MaximumImportedPlays || plays.Any(play => play is not { TmdbId: > 0 }))
+            {
+                return Results.BadRequest(new { error = "Invalid plays." });
+            }
+
+            try
+            {
+                return Results.Ok(await context.RequestServices.GetRequiredService<MovieHistoryService>()
+                    .ImportAsync(plays, preview, cancellationToken));
+            }
+            catch (Exception exception) when (exception is TraktNotConnectedException
+                or TraktUnavailableException
+                or TraktRateLimitedException
+                or TraktPersistenceUnavailableException
+                or TraktParseException)
+            {
+                return ToError(
+                    StatusCodes.Status503ServiceUnavailable,
+                    "trakt_unavailable",
+                    "The import did not finish. It is safe to start it again.");
+            }
+        });
 
         return endpoints;
     }

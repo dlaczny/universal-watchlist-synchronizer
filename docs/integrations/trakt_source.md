@@ -62,6 +62,9 @@ The Letterboxd diary covers movies seen in a cinema. It needs `Letterboxd:DiaryU
 - The time is that of the entry when it was added on the same day, otherwise 20:00.
 - Handled entries are stored in the `diary_history` settings document. A play that the
   user removes from Trakt does not come back. A movie unknown to Trakt is tried again.
+- `movies/import` is for an old history, for example an export from Letterboxd. It
+  compares every play with the whole history, so it can be started again. Without
+  `watchedAt` the movie is saved as watched on an unknown day.
 - [Watched cleanup](../architecture/watched_cleanup.md) reads the diary and Plex for
   movies, not Trakt, so these plays do not change what it deletes.
 
@@ -104,6 +107,7 @@ return `410` with `code=trakt_integration_retired` and call nothing.
 | `POST /api/integrations/trakt/device/start` | User code and address. `409` when a sign-in is pending, `503` when Trakt or MongoDB is unavailable. |
 | `GET /api/integrations/trakt/status` | Connection state without secrets. |
 | `DELETE /api/integrations/trakt/connection` | Forgets the connection. |
+| `POST /api/integrations/trakt/movies/import` | Saves a list of `{tmdbId, watchedAt}`. Counts only, unless `preview=false`. |
 
 # History
 

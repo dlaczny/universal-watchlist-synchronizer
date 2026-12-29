@@ -87,6 +87,36 @@ public sealed class DiaryHistoryServiceTests
             .Should().Equal(MoviePlayResult.AlreadySaved, MoviePlayResult.Saved);
     }
 
+    [Fact]
+    public async Task ImportAsync_SavesEveryPlayOnceAndPreviewsWithoutSaving()
+    {
+        DateTimeOffset first = DateTimeOffset.Parse("2015-08-03T18:00:00Z");
+        trakt.History.Add(new(70, DateTimeOffset.Parse("2026-12-27T22:00:00Z")));
+        PastMoviePlay[] plays =
+        [
+            new(70, DateTimeOffset.Parse("2026-12-27T19:00:00Z")),
+            new(70, null),
+            new(71, null),
+            new(72, first),
+            new(72, first.AddYears(9)),
+            new(73, first)
+        ];
+        trakt.Unknown.Add(73);
+        MovieHistoryService service = new(trakt, trakt);
+
+        (await service.ImportAsync(plays, preview: true, CancellationToken.None))
+            .Should().BeEquivalentTo(new MovieImportResult(4, 2, []));
+        trakt.History.Should().HaveCount(1);
+        (await service.ImportAsync(plays, preview: false, CancellationToken.None))
+            .Should().BeEquivalentTo(new MovieImportResult(3, 2, [73]));
+        (await service.ImportAsync(plays, preview: false, CancellationToken.None))
+            .Should().BeEquivalentTo(new MovieImportResult(0, 5, [73]));
+
+        trakt.History.Skip(1).Should().BeEquivalentTo(
+            [new PastMoviePlay(71, null), new PastMoviePlay(72, first), new PastMoviePlay(72, first.AddYears(9))]);
+        trakt.Batches.Should().OnlyContain(batch => batch.Select(play => play.TmdbId).Distinct().Count() == batch.Count);
+    }
+
     private DiaryHistoryService CreateService()
     {
         return new DiaryHistoryService(diary, diary, new MovieHistoryService(trakt, trakt), new WarsawTime());
@@ -144,6 +174,28 @@ public sealed class DiaryHistoryServiceTests
             Added.Add(play);
             Known[play.TmdbId] = play.WatchedAt;
             return Task.FromResult(true);
+        }
+
+        public List<PastMoviePlay> History { get; } = [];
+
+        public List<IReadOnlyList<PastMoviePlay>> Batches { get; } = [];
+
+        public Task<IReadOnlyList<PastMoviePlay>> GetMoviePlaysAsync(
+            string accessToken,
+            CancellationToken cancellationToken)
+        {
+            return Task.FromResult<IReadOnlyList<PastMoviePlay>>(History.ToArray());
+        }
+
+        public Task<IReadOnlyList<int>> AddMoviesAsync(
+            string accessToken,
+            IReadOnlyList<PastMoviePlay> plays,
+            CancellationToken cancellationToken)
+        {
+            Batches.Add(plays);
+            History.AddRange(plays.Where(play => !Unknown.Contains(play.TmdbId)));
+            return Task.FromResult<IReadOnlyList<int>>(
+                plays.Select(play => play.TmdbId).Where(Unknown.Contains).ToArray());
         }
 
         public Task<string> GetValidAccessTokenAsync(CancellationToken cancellationToken)
