@@ -23,6 +23,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.List;
+import java.util.Map;
+import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -289,10 +291,22 @@ public final class DetailsActivity extends Activity {
     private String restingMessage(WatchlistItemDetails details) {
         long removeAt = cleanup == null ? 0 : cleanup.removeAt(item);
         if (removeAt > 0) {
-            return getString(R.string.cleanup_scheduled, DateUtils.formatDateTime(
-                    this, removeAt, DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_NO_YEAR));
+            Map<Long, String> days = cleanup.episodesByDay(item, TimeZone.getDefault());
+            if (days.isEmpty()) {
+                return getString(R.string.cleanup_scheduled, day(removeAt));
+            }
+            // Only some episodes of a series may go, and not all on the same day.
+            StringBuilder text = new StringBuilder(getString(R.string.cleanup_scheduled_episodes));
+            for (Map.Entry<Long, String> entry : days.entrySet()) {
+                text.append('\n').append(day(entry.getKey())).append(": ").append(entry.getValue());
+            }
+            return text.append('\n').append(getString(R.string.cleanup_keep_help)).toString();
         }
         return details.isPlexOnly() ? getString(R.string.message_plex_only_detail) : "";
+    }
+
+    private String day(long time) {
+        return DateUtils.formatDateTime(this, time, DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_NO_YEAR);
     }
 
     private void onMain(Runnable work) {

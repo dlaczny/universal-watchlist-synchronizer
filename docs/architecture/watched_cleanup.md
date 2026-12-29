@@ -63,6 +63,11 @@ When any source cannot be read, except the diary, the run changes nothing.
 [Automatic seasons](../integrations/sonarr.md) skip seasons with deleted episodes. A
 download that the user starts in the app still works.
 
+# Shelf In The App
+
+The shelf starts with the title that goes first. The page of a title shows the date, and
+for a series the episodes that go on each day.
+
 # Deleting In The App
 
 "Delete" on a movie, series, season, or episode asks for a confirmation and puts its

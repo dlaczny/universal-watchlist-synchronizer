@@ -170,6 +170,8 @@
     <string name="cleanup_keep">Zachowaj</string>
     <string name="cleanup_kept">Zachowane · cofnij</string>
     <string name="cleanup_scheduled">Zniknie z dysku %1$s. Wybierz „Zachowaj”, aby zostało.</string>
+    <string name="cleanup_scheduled_episodes">Z dysku znikną odcinki:</string>
+    <string name="cleanup_keep_help">Wybierz „Zachowaj”, aby zostały.</string>
     <string name="cleanup_kept_message">Nie zostanie usunięte automatycznie.</string>
     <string name="cleanup_failed">Nie udało się zapisać zmiany. Spróbuj później.</string>
     <string name="removal_action">Usuń</string>

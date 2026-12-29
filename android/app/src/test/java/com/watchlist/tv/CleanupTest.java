@@ -4,6 +4,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TimeZone;
 import org.junit.Test;
 
 public class CleanupTest {
@@ -32,6 +36,30 @@ public class CleanupTest {
         assertEquals(0, cleanup.removeAt(show));
         cleanup.setKept(movie, false);
         assertFalse(cleanup.isKept(movie));
+    }
+
+    @Test
+    public void parse_keepsTheOrderAndListsEpisodesByDay() throws Exception {
+        Cleanup cleanup = Cleanup.parse("{\"kept\":[],\"scheduled\":["
+                + episode("S3E2", "2027-01-05T22:30:00+00:00") + ","
+                + scheduled("movie:7", "2027-01-05T22:40:00+00:00", MOVIE) + ","
+                + episode("S3E4E5", "2027-01-05T23:30:00+00:00") + ","
+                + episode("S3E3", "2027-01-05T23:10:00+00:00") + ","
+                + episode("S4E1", "2027-01-05T23:40:00+00:00") + "]}", "http://home");
+        WatchlistItem show = cleanup.items.get(0);
+
+        assertEquals("series:5", Cleanup.key(show));
+        assertEquals("movie:7", Cleanup.key(cleanup.items.get(1)));
+        Map<Long, String> days = cleanup.episodesByDay(show, TimeZone.getTimeZone("GMT+1"));
+        assertEquals(List.of("S3E2", "S3E3\u2013E5, S4E1"), new ArrayList<>(days.values()));
+        assertEquals(
+                List.of(HomeRow.time("2027-01-05T22:30:00"), HomeRow.time("2027-01-05T23:10:00")),
+                new ArrayList<>(days.keySet()));
+        assertTrue(cleanup.episodesByDay(cleanup.items.get(1), TimeZone.getTimeZone("UTC")).isEmpty());
+    }
+
+    private static String episode(String number, String removeAt) {
+        return scheduled("series:5", removeAt, SHOW).replace("{\"keepKey\"", "{\"title\":\"Title " + number + "\",\"keepKey\"");
     }
 
     private static String scheduled(String key, String removeAt, String item) {

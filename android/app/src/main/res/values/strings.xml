@@ -165,6 +165,8 @@
     <string name="cleanup_keep">Keep</string>
     <string name="cleanup_kept">Kept · undo</string>
     <string name="cleanup_scheduled">These files will be deleted from the disk on %1$s. Choose “Keep” to leave them.</string>
+    <string name="cleanup_scheduled_episodes">These episodes will be deleted from the disk:</string>
+    <string name="cleanup_keep_help">Choose “Keep” to leave them.</string>
     <string name="cleanup_kept_message">It will not be deleted automatically.</string>
     <string name="cleanup_failed">The change was not saved. Try again later.</string>
     <string name="removal_action">Delete</string>
