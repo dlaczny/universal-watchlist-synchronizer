@@ -134,11 +134,14 @@ have no sign-in, so the API must stay inside the home network.
   `series:1396`), `scheduled` (`key`, `keepKey`, `title`, `bytes`, `removeAt`, and
   `item` as in browse results, or null), and `removed`.
 - `GET /api/cleanup/preview` lists started and watched titles with what the rules say
-  about each now, whatever the disk usage is. With `sources=true` it also searches the
+  about each now. With `sources=true` it also searches the
   indexers, which takes minutes. It changes nothing. When a source cannot be read it
   returns `502`.
 - `PUT /api/cleanup/kept` with `mediaType` (`movie` or `tv`), `tmdbId`, and `kept`
   protects a movie or a whole series, or takes that back.
+- `POST /api/cleanup/requests` with `mediaType`, `tmdbId`, and for series optional
+  `seasonNumber` and `episodeNumber` puts files on the shelf. It returns `files` and
+  `status`: `scheduled`, `no_files`, `unavailable`, or `disabled`.
 
 # Movie Sync
 

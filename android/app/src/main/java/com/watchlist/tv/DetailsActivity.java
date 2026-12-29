@@ -48,6 +48,7 @@ public final class DetailsActivity extends Activity {
 
     /** Null until it is read, or when the server cannot tell. */
     private Cleanup cleanup;
+    private WatchlistItemDetails shownDetails;
 
     private ImageView backdropView;
     private ImageView posterView;
@@ -339,6 +340,7 @@ public final class DetailsActivity extends Activity {
     }
 
     private void renderActions(WatchlistItemDetails details) {
+        shownDetails = details;
         actionsView.removeAllViews();
         if (details.isInLibrary()) {
             boolean plezy = ExternalAppLauncher.playsInPlezy(this, details);
@@ -364,7 +366,8 @@ public final class DetailsActivity extends Activity {
         if (details.series() != null && !details.series().seasons.isEmpty()) {
             TextView seasons = Ui.button(this, getString(R.string.series_seasons), Ui.SURFACE_HIGH, Ui.TEXT);
             seasons.setOnClickListener(view -> {
-                seriesDialog = new SeriesDialog(this, television, details, apiClient, this::showChanged);
+                seriesDialog = new SeriesDialog(this, television, details, apiClient,
+                        cleanup != null && cleanup.enabled, this::showChanged);
                 seriesDialog.show();
             });
             addButton(seasons);
@@ -459,6 +462,35 @@ public final class DetailsActivity extends Activity {
             });
         });
         addButton(button);
+        if (cleanup.enabled && cleanup.removeAt(item) == 0) {
+            TextView delete = Ui.button(this, getString(R.string.removal_action), Ui.SURFACE_HIGH, Ui.TEXT);
+            delete.setOnClickListener(view -> RemovalDialog.show(this, details.title(), this::requestRemoval));
+            addButton(delete);
+        }
+    }
+
+    private void requestRemoval() {
+        showMessage(getString(R.string.removal_saving));
+        apiExecutor.execute(() -> {
+            String status;
+            Cleanup loaded = null;
+            try {
+                status = apiClient.requestRemoval(item.series() != null, Cleanup.tmdbId(item), null, null);
+                loaded = loadCleanup();
+            } catch (Exception exception) {
+                status = "unavailable";
+            }
+            String result = status;
+            Cleanup changed = loaded;
+            onMain(() -> {
+                MainActivity.reloadOnReturn();
+                showMessage(getString(RemovalDialog.message(result)));
+                if (changed != null) {
+                    cleanup = changed;
+                    renderActions(shownDetails);
+                }
+            });
+        });
     }
 
     private void mark(List<SeriesInfo.Episode> episodes, boolean takeBack) {

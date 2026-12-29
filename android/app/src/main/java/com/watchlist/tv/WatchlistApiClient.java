@@ -76,6 +76,21 @@ public final class WatchlistApiClient {
         send("PUT", "/api/cleanup/kept", request.toString()).requireSuccess();
     }
 
+    /**
+     * Puts a movie, or files of a series, on the shelf of titles to delete. Without a season it is the
+     * whole series, and without an episode the whole season. Returns the status.
+     */
+    String requestRemoval(boolean series, int tmdbId, Integer season, Integer episode)
+            throws IOException, JSONException {
+        JSONObject request = new JSONObject()
+                .put("mediaType", series ? "tv" : "movie")
+                .put("tmdbId", tmdbId)
+                .put("seasonNumber", season)
+                .put("episodeNumber", episode);
+        return new JSONObject(send("POST", "/api/cleanup/requests", request.toString()).requireSuccess())
+                .getString("status");
+    }
+
     static List<StreamingService> parseStreamingServices(String json) throws JSONException {
         JSONArray array = new JSONArray(json);
         List<StreamingService> services = new ArrayList<>();

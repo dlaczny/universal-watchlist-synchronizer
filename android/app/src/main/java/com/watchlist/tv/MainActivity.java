@@ -619,9 +619,14 @@ public final class MainActivity extends Activity {
     /** Adds a poster row; empty rows are left out. A zero title uses the filter name. */
     private void addRow(ScrollView scroll, LinearLayout rows, int titleId, String rowFilter) {
         boolean recent = Catalog.FILTER_RECENT.equals(rowFilter);
+        boolean watched = Catalog.FILTER_WATCHED.equals(rowFilter);
         List<WatchlistItem> all = Catalog.filter(items, rowFilter);
         List<WatchlistItem> rowItems = new ArrayList<>();
         for (WatchlistItem item : all) {
+            if (watched && cleanup.removeAt(item) > 0) {
+                // It is on the shelf of titles to delete.
+                continue;
+            }
             boolean plexOnly = Catalog.matches(item, Catalog.FILTER_PLEX_ONLY);
             boolean fits = !plexOnly || recent || Catalog.FILTER_PLEX_ONLY.equals(rowFilter) || Catalog.isShelf(rowFilter);
             if (rowItems.size() < ROW_LIMIT && fits) {

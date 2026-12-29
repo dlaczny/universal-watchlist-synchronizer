@@ -24,11 +24,12 @@ public sealed class CleanupApiTests
         {
             Scheduled =
             [
-                new ScheduledRemoval($"movie:{tmdbId}", "Movie", 5, noticedAt),
-                new ScheduledRemoval("season:99999:2", "Unknown", 6, noticedAt),
-                new ScheduledRemoval("movie:99998", "Not announced", 7, null)
+                new ScheduledRemoval($"movie:{tmdbId}", "Movie", 5, noticedAt, noticedAt),
+                new ScheduledRemoval("episode:99999:2:1", "Unknown", 6, noticedAt.AddDays(9), noticedAt)
             ]
         };
+        await factory.Services.GetRequiredService<IRemovalRequestRepository>().AddRequestsAsync(
+            [new RemovalRequest("movie:99998", "Requested", 7, noticedAt.AddDays(10))], CancellationToken.None);
 
         JsonElement before = await client.GetFromJsonAsync<JsonElement>("/api/cleanup");
         HttpResponseMessage saved = await client.PutAsJsonAsync(
@@ -38,15 +39,36 @@ public sealed class CleanupApiTests
 
         before.GetProperty("enabled").GetBoolean().Should().BeFalse();
         JsonElement[] scheduled = before.GetProperty("scheduled").EnumerateArray().ToArray();
-        scheduled.Should().HaveCount(2);
+        scheduled.Should().HaveCount(3);
+        scheduled[1].GetProperty("removeAt").GetDateTimeOffset().Should().Be(noticedAt.AddDays(9));
+        scheduled[2].GetProperty("keepKey").GetString().Should().Be("movie:99998");
         scheduled[0].GetProperty("item").GetProperty("id").GetString().Should().Be(movie.GetProperty("id").GetString());
         scheduled[0].GetProperty("removeAt").GetDateTimeOffset().Should().Be(noticedAt.AddDays(7));
         scheduled[1].GetProperty("keepKey").GetString().Should().Be("series:99999");
         scheduled[1].GetProperty("item").ValueKind.Should().Be(JsonValueKind.Null);
         saved.StatusCode.Should().Be(HttpStatusCode.OK);
-        after.GetProperty("scheduled").GetArrayLength().Should().Be(0);
+        after.GetProperty("scheduled").GetArrayLength().Should().Be(1);
         after.GetProperty("kept").EnumerateArray().Select(key => key.GetString())
             .Should().BeEquivalentTo($"movie:{tmdbId}", "series:99999");
+    }
+
+    [Theory]
+    [InlineData("{\"mediaType\":\"movie\",\"tmdbId\":1,\"seasonNumber\":1}", HttpStatusCode.BadRequest)]
+    [InlineData("{\"mediaType\":\"tv\",\"tmdbId\":1,\"episodeNumber\":1}", HttpStatusCode.BadRequest)]
+    [InlineData("{\"mediaType\":\"tv\",\"tmdbId\":1,\"seasonNumber\":1}", HttpStatusCode.OK)]
+    public async Task Requests_NeedAValidTitleAndTheCleanupTurnedOn(string body, HttpStatusCode expected)
+    {
+        using SeededApiFactory factory = new();
+
+        HttpResponseMessage response = await factory.CreateClient().PostAsync(
+            "/api/cleanup/requests", new StringContent(body, System.Text.Encoding.UTF8, "application/json"));
+
+        response.StatusCode.Should().Be(expected);
+        if (expected == HttpStatusCode.OK)
+        {
+            (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString()
+                .Should().Be("disabled");
+        }
     }
 
     [Theory]

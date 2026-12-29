@@ -41,6 +41,8 @@ final class SeriesDialog extends Dialog {
     private final TextView markSeason;
     private final TextView saveSelected;
     private final TextView undo;
+    private final TextView delete;
+    private final boolean canDelete;
     /** Ticked episodes while several are being chosen, otherwise null. */
     private List<SeriesInfo.Episode> selected;
     private List<SeriesInfo.Episode> undoable = new ArrayList<>();
@@ -64,12 +66,14 @@ final class SeriesDialog extends Dialog {
             boolean television,
             WatchlistItemDetails details,
             WatchlistApiClient apiClient,
+            boolean canDelete,
             Listener listener) {
         super(activity, android.R.style.Theme_Black_NoTitleBar);
         series = details.series();
         itemId = details.id();
         this.listener = listener;
         this.apiClient = apiClient;
+        this.canDelete = canDelete;
         edge = dp(television ? 48 : 16);
 
         LinearLayout root = column();
@@ -104,6 +108,8 @@ final class SeriesDialog extends Dialog {
         download = addBarButton(bar, Ui.SURFACE_HIGH, Ui.TEXT, this::request);
         markSeason = addBarButton(bar, Ui.SURFACE_HIGH, Ui.TEXT, () -> mark(SeriesInfo.unwatched(season, today), false));
         markSeason.setText(R.string.watched_season);
+        delete = addBarButton(bar, Ui.SURFACE_HIGH, Ui.TEXT, () -> askToDelete(null));
+        delete.setText(R.string.removal_season);
         message = Ui.text(activity, 15, Ui.TEXT_MUTED, false);
         message.setPadding(edge, dp(8), edge, dp(8));
         root.addView(message);
@@ -234,7 +240,7 @@ final class SeriesDialog extends Dialog {
                 : selected != null && canMark
                         ? selected.contains(episode) ? "\u2611" : "\u2610"
                         : next ? "\u25B6" : "");
-        if (canMark) {
+        if (canMark || hasFiles()) {
             row.setOnClickListener(view -> onEpisode(episode));
         }
         row.addView(mark, new LinearLayout.LayoutParams(dp(28), WRAP));
@@ -256,32 +262,74 @@ final class SeriesDialog extends Dialog {
         if (saving) {
             return;
         }
+        boolean canMark = episode.canMark(today);
         if (selected != null) {
+            if (!canMark) {
+                return;
+            }
             if (!selected.remove(episode)) {
                 selected.add(episode);
             }
             showEpisodes(true);
             return;
         }
-        List<SeriesInfo.Episode> before = series.unwatchedUpTo(episode, today);
         List<CharSequence> labels = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
-        labels.add(getContext().getString(R.string.watched_one));
-        actions.add(() -> mark(List.of(episode), false));
-        if (before.size() > 1) {
-            labels.add(getContext().getString(R.string.watched_up_to, before.size()));
-            actions.add(() -> mark(before, false));
+        if (canMark) {
+            List<SeriesInfo.Episode> before = series.unwatchedUpTo(episode, today);
+            labels.add(getContext().getString(R.string.watched_one));
+            actions.add(() -> mark(List.of(episode), false));
+            if (before.size() > 1) {
+                labels.add(getContext().getString(R.string.watched_up_to, before.size()));
+                actions.add(() -> mark(before, false));
+            }
+            labels.add(getContext().getString(R.string.watched_choose));
+            actions.add(() -> {
+                selected = new ArrayList<>(List.of(episode));
+                message.setText(R.string.watched_choose_help);
+                showEpisodes(true);
+            });
         }
-        labels.add(getContext().getString(R.string.watched_choose));
-        actions.add(() -> {
-            selected = new ArrayList<>(List.of(episode));
-            message.setText(R.string.watched_choose_help);
-            showEpisodes(true);
-        });
+        if (hasFiles()) {
+            labels.add(getContext().getString(R.string.removal_episode));
+            actions.add(() -> askToDelete(episode));
+        }
         new AlertDialog.Builder(getContext(), android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(episode.label())
                 .setItems(labels.toArray(new CharSequence[0]), (dialog, index) -> actions.get(index).run())
                 .show();
+    }
+
+    // Deleting
+
+    private boolean hasFiles() {
+        SeasonDownloads.Season state = downloads == null ? null : downloads.season(season.number);
+        return canDelete && state != null && state.downloadedEpisodes > 0;
+    }
+
+    /** Asks about one episode, or about the whole season without one. */
+    private void askToDelete(SeriesInfo.Episode episode) {
+        int number = season.number;
+        String title = episode == null
+                ? getContext().getString(R.string.series_season, number)
+                : episode.label();
+        RemovalDialog.show(getContext(), title, () -> {
+            message.setText(R.string.removal_saving);
+            executor.execute(() -> {
+                String status;
+                try {
+                    status = apiClient.requestRemoval(
+                            true, series.tmdbId, number, episode == null ? null : episode.number);
+                } catch (Exception exception) {
+                    status = "unavailable";
+                }
+                int result = RemovalDialog.message(status);
+                onMain(() -> {
+                    MainActivity.reloadOnReturn();
+                    message.setText(result);
+                });
+            });
+        });
     }
 
     private void mark(List<SeriesInfo.Episode> marked, boolean takeBack) {
@@ -339,7 +387,8 @@ final class SeriesDialog extends Dialog {
             SeasonDownloads result = loaded;
             onMain(() -> {
                 downloads = result;
-                showDownload();
+                // The rows open a menu only when the season has files.
+                showEpisodes(true);
                 readStatus();
             });
         });
@@ -400,6 +449,7 @@ final class SeriesDialog extends Dialog {
         markSeason.setVisibility(
                 selected == null && !SeriesInfo.unwatched(season, today).isEmpty() ? View.VISIBLE : View.GONE);
         markSeason.setEnabled(!saving);
+        delete.setVisibility(selected == null && hasFiles() ? View.VISIBLE : View.GONE);
 
         boolean done = requested.contains(season.number);
         boolean missing = state != null && !state.complete && season.airedEpisodes > 0;

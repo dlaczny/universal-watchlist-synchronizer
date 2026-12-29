@@ -7,10 +7,7 @@ public static class WatchedCleanupRules
 {
     public static readonly TimeSpan MovieAge = TimeSpan.FromDays(30);
 
-    public static readonly TimeSpan SeasonAge = TimeSpan.FromDays(14);
-
-    /// <summary>Removal is allowed only above this part of the disk.</summary>
-    public const double MaximumUsedPart = 0.8;
+    public static readonly TimeSpan EpisodeAge = TimeSpan.FromDays(14);
 
     /// <summary>
     /// Returns every title that was at least started, the first to remove at the front. A play counts
@@ -22,6 +19,7 @@ public static class WatchedCleanupRules
         IEnumerable<WatchedMovie> diary,
         IEnumerable<TvShow> shows,
         IReadOnlySet<string> kept,
+        IReadOnlySet<int> watchlist,
         DateTimeOffset now)
     {
         Dictionary<int, DateTimeOffset> movies = diary
@@ -37,31 +35,30 @@ public static class WatchedCleanupRules
                     WatchedAt: episode.WatchedAt!.Value)))
             .GroupBy(episode => episode.Key)
             .ToDictionary(group => group.Key, group => group.Max(episode => episode.WatchedAt));
-        ILookup<(int, int?), IGrouping<LibraryEpisode, PlaybackItem>> seasons = playback.Episodes
-            .ToLookup(episode => (episode.Key.SeriesTmdbId, (int?)episode.Key.SeasonNumber));
 
         return stored.Titles
-            .Select(title => title.SeasonNumber is null
+            .Select(title => title.SeasonNumber is int season
                 ? ToCandidate(
+                    title,
+                    title.Episodes
+                        .Select(number => new LibraryEpisode(title.TmdbId, season, number))
+                        .SelectMany(episode => playback.Episodes[episode]
+                            // Only Trakt says that an episode was watched. Plex says whether it was left in the middle.
+                            .Select(item => ToPlay(item with { Finished = false }, Find(episodes, episode)))
+                            .DefaultIfEmpty(new Play(PlayState.None, null)))
+                        .ToArray(),
+                    EpisodeAge,
+                    kept,
+                    false,
+                    now)
+                : ToCandidate(
                     title,
                     playback.Movies[title.TmdbId]
                         .Select(item => ToPlay(item, Find(movies, title.TmdbId)))
                         .ToArray(),
                     MovieAge,
                     kept,
-                    now)
-                : ToCandidate(
-                    // An episode that the media server does not show may be one that was not watched.
-                    title with
-                    {
-                        Complete = title.Complete
-                            && seasons[(title.TmdbId, title.SeasonNumber)].Count() >= title.Episodes
-                    },
-                    seasons[(title.TmdbId, title.SeasonNumber)]
-                        .SelectMany(episode => episode.Select(item => ToPlay(item, Find(episodes, episode.Key))))
-                        .ToArray(),
-                    SeasonAge,
-                    kept,
+                    watchlist.Contains(title.TmdbId),
                     now))
             .OfType<CleanupCandidate>()
             .OrderBy(candidate => candidate.Status)
@@ -80,6 +77,7 @@ public static class WatchedCleanupRules
         Play[] plays,
         TimeSpan age,
         IReadOnlySet<string> kept,
+        bool onWatchlist,
         DateTimeOffset now)
     {
         if (plays.All(play => play.State == PlayState.None))
@@ -91,7 +89,7 @@ public static class WatchedCleanupRules
         CleanupStatus status = kept.Contains(title.KeepKey) ? CleanupStatus.Kept
             : plays.All(play => play.State == PlayState.BeforeDownload) ? CleanupStatus.WatchedBeforeDownload
             : plays.Any(play => play.State != PlayState.Finished) ? CleanupStatus.Started
-            : !title.Complete ? CleanupStatus.SeasonIncomplete
+            : onWatchlist ? CleanupStatus.OnWatchlist
             : now - watchedAt < age ? CleanupStatus.WatchedRecently
             : CleanupStatus.CanBeRemoved;
         return new CleanupCandidate(title, status, watchedAt);

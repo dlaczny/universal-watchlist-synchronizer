@@ -13,14 +13,27 @@ public static class CleanupEndpoints
         // Titles that will be removed, for the shelf, and titles that the user keeps.
         endpoints.MapGet("/api/cleanup", async (
             IWatchedCleanupRepository repository,
+            IRemovalRequestRepository requestRepository,
             IOptions<CleanupOptions> options,
+            TimeProvider timeProvider,
             WatchlistQueryService queryService,
             CancellationToken cancellationToken) =>
         {
             WatchedCleanupState state = await repository.GetAsync(cancellationToken);
             IReadOnlySet<string> kept = await repository.GetKeptAsync(cancellationToken);
-            ScheduledRemoval[] scheduled = state.Scheduled
-                .Where(title => title.NoticedAt is not null && !kept.Contains(ToKeepKey(title.Key)))
+            IReadOnlyList<RemovalRequest> requests = await requestRepository.GetRequestsAsync(cancellationToken);
+            DateTimeOffset now = timeProvider.GetUtcNow();
+            (string Key, string Title, long Bytes, DateTimeOffset RemoveAt)[] scheduled = requests
+                .Select(title => (title.Key, title.Title, title.Bytes, title.RequestedAt + WatchedCleanupService.NoticePeriod))
+                .Concat(state.Scheduled
+                    .Where(title => !kept.Contains(ToKeepKey(title.Key))
+                        && requests.All(request => request.Key != title.Key))
+                    .Select(title => (title.Key, title.Title, title.Bytes, new[]
+                    {
+                        title.DueAt,
+                        (title.NoticedAt ?? now) + WatchedCleanupService.NoticePeriod
+                    }.Max())))
+                .OrderBy(title => title.Item4)
                 .ToArray();
             Dictionary<string, WatchlistItemDto> items = scheduled.Length == 0
                 ? []
@@ -35,7 +48,7 @@ public static class CleanupEndpoints
                     keepKey = ToKeepKey(title.Key),
                     title.Title,
                     title.Bytes,
-                    removeAt = title.NoticedAt + WatchedCleanupService.NoticePeriod,
+                    title.RemoveAt,
                     item = items.TryGetValue(ToKeepKey(title.Key), out WatchlistItemDto? item)
                         ? toBackendImageUrls(item)
                         : null
@@ -58,7 +71,6 @@ public static class CleanupEndpoints
                     preview.TotalBytes,
                     preview.FreeBytes,
                     usedPercent = Math.Round(100 - 100d * preview.FreeBytes / preview.TotalBytes, 1),
-                    limitPercent = 100 * WatchedCleanupRules.MaximumUsedPart,
                     titles = preview.Candidates.Select(candidate => new
                     {
                         candidate.Title.Key,
@@ -72,7 +84,7 @@ public static class CleanupEndpoints
 
         endpoints.MapPut("/api/cleanup/kept", async (
             KeepRequest request,
-            IWatchedCleanupRepository repository,
+            WatchedCleanupService cleanup,
             CancellationToken cancellationToken) =>
         {
             if (request.TmdbId <= 0 || request.MediaType is not ("movie" or "tv"))
@@ -81,19 +93,45 @@ public static class CleanupEndpoints
             }
 
             string key = $"{(request.MediaType == "tv" ? "series" : "movie")}:{request.TmdbId}";
-            await repository.SetKeptAsync(key, request.Kept, cancellationToken);
+            await cleanup.SetKeptAsync(key, request.Kept, cancellationToken);
             return Results.Ok(new { key, kept = request.Kept });
+        });
+
+        // Puts a movie, series, season, or episode on the shelf because the user chose to delete it.
+        endpoints.MapPost("/api/cleanup/requests", async (
+            RemovalRequestBody request,
+            WatchedCleanupService cleanup,
+            IOptions<CleanupOptions> options,
+            CancellationToken cancellationToken) =>
+        {
+            if (request.TmdbId <= 0
+                || request.MediaType is not ("movie" or "tv")
+                || request.MediaType == "movie" && request.SeasonNumber is not null
+                || request.SeasonNumber is null && request.EpisodeNumber is not null)
+            {
+                return Results.BadRequest(new { error = "Invalid title." });
+            }
+
+            if (!options.Value.Enabled)
+            {
+                return Results.Ok(new { status = "disabled", files = 0 });
+            }
+
+            IReadOnlyList<RemovalRequest>? added = await cleanup.RequestAsync(
+                new RemovalSelection(
+                    request.MediaType == "movie", request.TmdbId, request.SeasonNumber, request.EpisodeNumber),
+                cancellationToken);
+            return Results.Ok(new
+            {
+                status = added is null ? "unavailable" : added.Count == 0 ? "no_files" : "scheduled",
+                files = added?.Count ?? 0
+            });
         });
 
         return endpoints;
     }
 
-    /// <summary>The key of a season starts with the ID of its series.</summary>
-    private static string ToKeepKey(string key)
-    {
-        string[] parts = key.Split(':');
-        return parts[0] == "season" ? $"series:{parts[1]}" : key;
-    }
+    private static string ToKeepKey(string key) => WatchedCleanupService.ToKeepKey(key);
 
     private static async Task<Dictionary<string, WatchlistItemDto>> GetItemsAsync(
         WatchlistQueryService queryService,
@@ -119,6 +157,8 @@ public static class CleanupEndpoints
             .GroupBy(item => item.Tv is null ? $"movie:{item.TmdbId}" : $"series:{item.Tv.TmdbId}")
             .ToDictionary(group => group.Key, group => group.First());
     }
+
+    private sealed record RemovalRequestBody(string MediaType, int TmdbId, int? SeasonNumber, int? EpisodeNumber);
 
     private sealed record KeepRequest(string MediaType, int TmdbId, bool Kept);
 }

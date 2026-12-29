@@ -154,3 +154,23 @@ internal sealed class InMemoryCleanupRepository : IWatchedCleanupRepository
         return Task.CompletedTask;
     }
 }
+
+internal sealed class InMemoryRemovalRequests : IRemovalRequestRepository
+{
+    private readonly List<RemovalRequest> requests = [];
+
+    public Task<IReadOnlyList<RemovalRequest>> GetRequestsAsync(CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlyList<RemovalRequest>>(requests.ToArray());
+
+    public Task AddRequestsAsync(IReadOnlyList<RemovalRequest> added, CancellationToken cancellationToken)
+    {
+        requests.AddRange(added);
+        return Task.CompletedTask;
+    }
+
+    public Task RemoveRequestsAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken)
+    {
+        requests.RemoveAll(request => keys.Contains(request.Key));
+        return Task.CompletedTask;
+    }
+}

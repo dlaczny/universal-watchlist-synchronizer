@@ -26,7 +26,7 @@ public sealed class MongoWatchedCleanupRepositoryTests : IAsyncLifetime
         (await repository.GetAsync(CancellationToken.None)).Should().BeEquivalentTo(WatchedCleanupState.Empty);
         (await repository.GetKeptAsync(CancellationToken.None)).Should().BeEmpty();
         WatchedCleanupState state = new(
-            [new ScheduledRemoval("movie:1", "One", 5, Now), new ScheduledRemoval("season:2:1", "Two", 6, null)],
+            [new ScheduledRemoval("movie:1", "One", 5, Now, Now), new ScheduledRemoval("episode:2:1:1", "Two", 6, Now, null)],
             [new RemovedTitle("movie:3", "Three", 7, Now)],
             [new WatchedMovie(4, Now)],
             new Dictionary<string, DateTimeOffset> { ["movie:5"] = Now });
@@ -39,5 +39,25 @@ public sealed class MongoWatchedCleanupRepositoryTests : IAsyncLifetime
 
         (await repository.GetAsync(CancellationToken.None)).Should().BeEquivalentTo(state);
         (await repository.GetKeptAsync(CancellationToken.None)).Should().Equal("movie:1");
+    }
+
+    [Fact]
+    public async Task Requests_AreReplacedAndRemovedByKey()
+    {
+        MongoWatchedCleanupRepository repository = new(
+            client.GetDatabase(databaseName),
+            Options.Create(new MongoDbOptions { DatabaseName = databaseName }));
+        RemovalRequest first = new("movie:1", "One", 5, Now);
+        RemovalRequest second = new("episode:2:1:1", "Two", 6, Now);
+        await repository.RemoveRequestsAsync(["movie:1"], CancellationToken.None);
+        (await repository.GetRequestsAsync(CancellationToken.None)).Should().BeEmpty();
+
+        await repository.AddRequestsAsync([first, second], CancellationToken.None);
+        await repository.AddRequestsAsync([first with { RequestedAt = Now.AddDays(1) }], CancellationToken.None);
+        (await repository.GetRequestsAsync(CancellationToken.None))
+            .Should().BeEquivalentTo([second, first with { RequestedAt = Now.AddDays(1) }]);
+        await repository.RemoveRequestsAsync(["movie:1"], CancellationToken.None);
+
+        (await repository.GetRequestsAsync(CancellationToken.None)).Should().Equal(second);
     }
 }

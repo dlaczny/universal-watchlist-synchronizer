@@ -612,10 +612,7 @@ public sealed class WatchlistQueryService(
             item.UpdatedAt)
         {
             // Letterboxd movies use their TMDB ID as source ID.
-            TmdbId = item.Source == WatchlistSource.Letterboxd
-                && int.TryParse(item.SourceId, CultureInfo.InvariantCulture, out int tmdbId)
-                    ? tmdbId
-                    : null,
+            TmdbId = GetTmdbId(item),
             Genres = NullIfEmpty(item.Genres),
             RuntimeMinutes = item.RuntimeMinutes,
             OriginalLanguage = item.OriginalLanguage
@@ -663,6 +660,14 @@ public sealed class WatchlistQueryService(
                 .Select(StreamingLinkDto.FromDomain)
                 .ToArray()
         };
+    }
+
+    internal static int? GetTmdbId(WatchlistItem item)
+    {
+        return item.Source == WatchlistSource.Letterboxd
+            && int.TryParse(item.SourceId, CultureInfo.InvariantCulture, out int tmdbId)
+                ? tmdbId
+                : null;
     }
 
     private static WatchlistItemDto ToPlexOnlyDto(PlexMovieDto movie)

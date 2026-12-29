@@ -9,8 +9,8 @@ namespace Watchlist.Application.Tests;
 
 public sealed class WatchedCleanupClientTests
 {
-    private static readonly StoredTitle Movie = new(7, 70, null, "Movie", 5);
-    private static readonly StoredTitle Season = new(9, 90, 2, "Show, sezon 2", 8, true, 8);
+    private static readonly StoredTitle Movie = new(7, 33, 70, null, "Movie", 5);
+    private static readonly StoredTitle Episode = new(9, 2, 90, 2, "Show S2E1E2", 8) { Episodes = [1, 2] };
 
     [Fact]
     public async Task GetAsync_ReadsSizesAndTheDiskOfTheLibrary()
@@ -18,28 +18,29 @@ public sealed class WatchedCleanupClientTests
         Handler handler = new(new()
         {
             ["GET movie"] = """
-                [{"id":7,"tmdbId":70,"title":"Movie","hasFile":true,"sizeOnDisk":5,"path":"/media/Movies/Movie"},
+                [{"id":7,"tmdbId":70,"title":"Movie","hasFile":true,"sizeOnDisk":5,"movieFile":{"id":33},"path":"/media/Movies/Movie"},
                  {"id":8,"tmdbId":80,"title":"Missing","hasFile":false,"sizeOnDisk":0,"path":"/media/Movies/Missing"}]
                 """,
             ["GET diskspace"] = """
                 [{"path":"/","freeSpace":1,"totalSpace":2},{"path":"/media","freeSpace":30,"totalSpace":100}]
                 """,
             ["GET series"] = """
-                [{"id":9,"tmdbId":90,"title":"Show","seasons":[
-                  {"seasonNumber":0,"statistics":{"sizeOnDisk":3,"episodeFileCount":1,"totalEpisodeCount":1}},
-                  {"seasonNumber":1,"statistics":{"sizeOnDisk":0,"episodeFileCount":0,"totalEpisodeCount":8}},
-                  {"seasonNumber":2,"statistics":{"sizeOnDisk":8,"episodeFileCount":8,"totalEpisodeCount":8}},
-                  {"seasonNumber":3,"statistics":{"sizeOnDisk":4,"episodeFileCount":3,"totalEpisodeCount":8}}]}]
-                """
+                [{"id":9,"tmdbId":90,"title":"Show","statistics":{"sizeOnDisk":12}},
+                 {"id":10,"tmdbId":91,"title":"Empty","statistics":{"sizeOnDisk":0}}]
+                """,
+            ["GET episode?seriesId=9"] = """
+                [{"id":20,"seasonNumber":0,"episodeNumber":1,"episodeFileId":1},
+                 {"id":22,"seasonNumber":2,"episodeNumber":2,"episodeFileId":2},
+                 {"id":21,"seasonNumber":2,"episodeNumber":1,"episodeFileId":2},
+                 {"id":23,"seasonNumber":2,"episodeNumber":3,"episodeFileId":0}]
+                """,
+            ["GET episodefile?seriesId=9"] = """[{"id":1,"size":4},{"id":2,"size":8}]"""
         });
 
         StoredTitles stored = (await Client(handler).GetAsync(CancellationToken.None))!;
 
         (stored.TotalBytes, stored.FreeBytes).Should().Be((100, 30));
-        stored.Titles.Should().Equal(
-            Movie,
-            Season,
-            Season with { SeasonNumber = 3, Title = "Show, sezon 3", Bytes = 4, Complete = false });
+        stored.Titles.Should().BeEquivalentTo([Movie, Episode]);
     }
 
     [Fact]
@@ -69,89 +70,71 @@ public sealed class WatchedCleanupClientTests
     }
 
     [Fact]
-    public async Task CanDownloadAgain_ForASeason_CountsOnlyWholeSeasons()
+    public async Task CanDownloadAgain_ForAnEpisode_CountsItsReleasesAndWholeSeasons()
     {
-        string Release(string title, bool full, int season) => $$"""
+        string Release(string title, bool full, int season, string episodes) => $$"""
             {"title":"{{title}}","mappedSeriesId":9,"mappedSeasonNumber":{{season}},"fullSeason":{{(full ? "true" : "false")}},
-             "protocol":"torrent","seeders":50,"rejections":[]}
+             "mappedEpisodeNumbers":[{{episodes}}],"protocol":"torrent","seeders":50,"rejections":[]}
             """;
         Handler Handler(params string[] releases) => new(new()
         {
             ["GET release?seriesId=9&seasonNumber=2"] = $"[{string.Join(',', releases)}]"
         });
 
-        (await Client(Handler(Release("A", true, 2), Release("B", false, 2), Release("C", true, 1)))
-            .CanDownloadAgainAsync(Season, CancellationToken.None)).Should().BeFalse();
-        (await Client(Handler(Release("A", true, 2), Release("B", true, 2)))
-            .CanDownloadAgainAsync(Season, CancellationToken.None)).Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task DeleteFiles_ForAMovie_StopsMonitoringFirst()
-    {
-        Handler handler = new(new()
-        {
-            ["GET queue/details?movieId=7"] = "[]",
-            ["GET movie/7"] = """{"id":7,"monitored":true,"movieFile":{"id":33}}""",
-            ["PUT movie/7"] = "{}",
-            ["DELETE moviefile/33"] = "{}"
-        });
-        handler.After("PUT movie/7", "GET movie/7", """{"id":7,"monitored":false,"movieFile":{"id":33}}""");
-
-        (await Client(handler).DeleteFilesAsync(Movie, CancellationToken.None)).Should().BeTrue();
-
-        handler.Changes.Should().HaveCount(2);
-        handler.Changes[0].Should().StartWith("PUT movie/7").And.Contain("\"monitored\":false");
-        handler.Changes[1].Should().Be("DELETE moviefile/33");
+        (await Client(Handler(Release("A", true, 2, ""), Release("B", false, 2, "1"), Release("C", true, 1, "")))
+            .CanDownloadAgainAsync(Episode, CancellationToken.None)).Should().BeFalse();
+        Handler good = Handler(Release("A", true, 2, ""), Release("B", false, 2, "1,2"));
+        StoredTitlesClient client = Client(good);
+        (await client.CanDownloadAgainAsync(Episode, CancellationToken.None)).Should().BeTrue();
+        (await client.CanDownloadAgainAsync(Episode, CancellationToken.None)).Should().BeTrue();
+        good.Reads.Should().Be(1);
     }
 
     [Theory]
-    [InlineData("""[{"movieId":7}]""")]
-    [InlineData("[]")]
-    public async Task DeleteFiles_WhenItWouldComeBack_DeletesNothing(string queue)
+    [InlineData("[]", 33, true)]
+    [InlineData("""[{"movieId":7}]""", 33, false)]
+    [InlineData("[]", 34, false)]
+    public async Task DeleteFiles_ForAMovie_RemovesItFromRadarrUnlessItChanged(string queue, int fileId, bool expected)
     {
-        // Either a download is running, or Radarr did not save the change.
         Handler handler = new(new()
         {
             ["GET queue/details?movieId=7"] = queue,
-            ["GET movie/7"] = """{"id":7,"monitored":true,"movieFile":{"id":33}}""",
-            ["PUT movie/7"] = "{}",
-            ["DELETE moviefile/33"] = "{}"
+            ["GET movie/7"] = $$"""{"id":7,"tmdbId":70,"movieFile":{"id":{{fileId}} } }""",
+            ["DELETE movie/7?deleteFiles=true&addImportExclusion=false"] = "{}"
         });
 
-        (await Client(handler).DeleteFilesAsync(Movie, CancellationToken.None)).Should().BeFalse();
+        (await Client(handler).DeleteFilesAsync(Movie, false, CancellationToken.None)).Should().Be(expected);
 
-        handler.Changes.Should().NotContain(change => change.StartsWith("DELETE"));
+        handler.Changes.Should().HaveCount(expected ? 1 : 0);
     }
 
-    [Fact]
-    public async Task DeleteFiles_ForASeason_LeavesTheOtherSeasons()
+    [Theory]
+    [InlineData("""[{"seasonNumber":3}]""", true, true)]
+    [InlineData("""[{"seasonNumber":2}]""", true, false)]
+    [InlineData("[]", false, false)]
+    public async Task DeleteFiles_ForAnEpisode_StopsMonitoringFirst(string queue, bool saves, bool expected)
     {
+        string Episodes(bool monitored) => $$"""
+            [{"id":21,"episodeNumber":1,"episodeFileId":2,"monitored":{{(monitored ? "true" : "false")}}},
+             {"id":22,"episodeNumber":2,"episodeFileId":2,"monitored":{{(monitored ? "true" : "false")}}},
+             {"id":23,"episodeNumber":3,"episodeFileId":3,"monitored":true}]
+            """;
         Handler handler = new(new()
         {
-            ["GET queue/details?seriesId=9"] = """[{"seasonNumber":3}]""",
-            ["GET series/9"] = """
-                {"id":9,"monitored":true,"monitorNewItems":"all",
-                 "seasons":[{"seasonNumber":1,"monitored":true},{"seasonNumber":2,"monitored":true}]}
-                """,
-            ["PUT series/9"] = "{}",
-            ["GET episode?seriesId=9&seasonNumber=2"] = """[{"id":21,"monitored":true},{"id":22,"monitored":true}]""",
+            ["GET queue/details?seriesId=9"] = queue,
+            ["GET episode?seriesId=9&seasonNumber=2"] = Episodes(true),
             ["PUT episode/monitor"] = "{}",
-            ["GET episodefile?seriesId=9"] = """[{"id":1,"seasonNumber":1},{"id":2,"seasonNumber":2},{"id":3,"seasonNumber":2}]""",
-            ["DELETE episodefile/bulk"] = "{}"
+            ["DELETE episodefile/2"] = "{}"
         });
-        handler.After(
-            "PUT episode/monitor",
-            "GET episode?seriesId=9&seasonNumber=2",
-            """[{"id":21,"monitored":false},{"id":22,"monitored":false}]""");
+        handler.After("PUT episode/monitor", "GET episode?seriesId=9&seasonNumber=2", Episodes(!saves));
 
-        (await Client(handler).DeleteFilesAsync(Season, CancellationToken.None)).Should().BeTrue();
+        (await Client(handler).DeleteFilesAsync(Episode, false, CancellationToken.None)).Should().Be(expected);
 
-        handler.Changes.Should().HaveCount(3);
-        handler.Changes[0].Should().Contain("""{"seasonNumber":1,"monitored":true},{"seasonNumber":2,"monitored":false}""")
-            .And.Contain("\"monitorNewItems\":\"all\"");
-        handler.Changes[1].Should().Contain("""{"episodeIds":[21,22],"monitored":false}""");
-        handler.Changes[2].Should().EndWith("""{"episodeFileIds":[2,3]}""");
+        handler.Changes.Contains("DELETE episodefile/2").Should().Be(expected);
+        if (expected)
+        {
+            handler.Changes[0].Should().Contain("""{"episodeIds":[21,22],"monitored":false}""");
+        }
     }
 
     [Fact]
@@ -189,12 +172,15 @@ public sealed class WatchedCleanupClientTests
             ["GET /user/rss/"] = """
                 <rss xmlns:letterboxd="https://letterboxd.com" xmlns:tmdb="https://themoviedb.org"><channel>
                 <item><letterboxd:watchedDate>2026-10-17</letterboxd:watchedDate><tmdb:movieId>70</tmdb:movieId></item>
+                <item><pubDate>Mon, 28 Dec 2026 11:12:42 +1300</pubDate><letterboxd:watchedDate>2026-12-01</letterboxd:watchedDate><tmdb:movieId>71</tmdb:movieId></item>
                 <item><title>A list</title></item></channel></rss>
                 """
         });
 
         (await Diary(handler).GetAsync(CancellationToken.None))
-            .Should().Equal(new WatchedMovie(70, new DateTimeOffset(2026, 10, 17, 23, 59, 59, TimeSpan.Zero)));
+            .Should().Equal(
+                new WatchedMovie(70, new DateTimeOffset(2026, 10, 17, 23, 59, 59, TimeSpan.Zero)),
+                new WatchedMovie(71, new DateTimeOffset(2026, 12, 27, 22, 12, 42, TimeSpan.Zero)));
         (await Diary(new Handler([])).GetAsync(CancellationToken.None)).Should().BeNull();
     }
 
@@ -232,6 +218,8 @@ public sealed class WatchedCleanupClientTests
 
         public List<string> Changes { get; } = [];
 
+        public int Reads { get; private set; }
+
         public void After(string trigger, string request, string response) => later = (trigger, request, response);
 
         protected override async Task<HttpResponseMessage> SendAsync(
@@ -243,6 +231,10 @@ public sealed class WatchedCleanupClientTests
             {
                 string body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
                 Changes.Add($"{key} {body}".TrimEnd());
+            }
+            else
+            {
+                Reads++;
             }
 
             HttpResponseMessage response = responses.TryGetValue(key, out string? content)

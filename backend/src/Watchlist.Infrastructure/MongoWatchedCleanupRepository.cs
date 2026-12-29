@@ -30,6 +30,8 @@ public sealed class MongoCleanupTitleDocument
     public long Bytes { get; init; }
 
     public DateTime? AtUtc { get; init; }
+
+    public DateTime? DueAtUtc { get; init; }
 }
 
 public sealed class MongoDiaryMovieDocument
@@ -50,10 +52,23 @@ public sealed class MongoKeptTitlesDocument
     public IReadOnlyList<string> Keys { get; init; } = [];
 }
 
+public sealed class MongoRemovalRequestsDocument
+{
+    public const string SingletonId = "removal_requests";
+
+    [BsonId]
+    public string Id { get; init; } = SingletonId;
+
+    public IReadOnlyList<MongoCleanupTitleDocument> Titles { get; init; } = [];
+}
+
 public sealed class MongoWatchedCleanupRepository(
     IMongoDatabase database,
-    IOptions<MongoDbOptions> options) : IWatchedCleanupRepository
+    IOptions<MongoDbOptions> options) : IWatchedCleanupRepository, IRemovalRequestRepository
 {
+    private readonly IMongoCollection<MongoRemovalRequestsDocument> requests =
+        database.GetCollection<MongoRemovalRequestsDocument>(options.Value.SettingsCollectionName);
+
     private readonly IMongoCollection<MongoWatchedCleanupDocument> states =
         database.GetCollection<MongoWatchedCleanupDocument>(options.Value.SettingsCollectionName);
 
@@ -73,6 +88,7 @@ public sealed class MongoWatchedCleanupRepository(
                         title.Key,
                         title.Title,
                         title.Bytes,
+                        ToOffset(title.DueAtUtc ?? DateTime.MinValue),
                         title.AtUtc is DateTime noticedAt ? ToOffset(noticedAt) : null))
                     .ToArray(),
                 document.Removed
@@ -91,7 +107,7 @@ public sealed class MongoWatchedCleanupRepository(
             new MongoWatchedCleanupDocument
             {
                 Scheduled = state.Scheduled
-                    .Select(title => ToDocument(title.Key, title.Title, title.Bytes, title.NoticedAt))
+                    .Select(title => ToDocument(title.Key, title.Title, title.Bytes, title.NoticedAt, title.DueAt))
                     .ToArray(),
                 Removed = state.Removed
                     .Select(title => ToDocument(title.Key, title.Title, title.Bytes, title.RemovedAt))
@@ -129,9 +145,53 @@ public sealed class MongoWatchedCleanupRepository(
             cancellationToken);
     }
 
-    private static MongoCleanupTitleDocument ToDocument(string key, string title, long bytes, DateTimeOffset? at)
+    public async Task<IReadOnlyList<RemovalRequest>> GetRequestsAsync(CancellationToken cancellationToken)
     {
-        return new MongoCleanupTitleDocument { Key = key, Title = title, Bytes = bytes, AtUtc = at?.UtcDateTime };
+        MongoRemovalRequestsDocument? document = await requests
+            .Find(stored => stored.Id == MongoRemovalRequestsDocument.SingletonId)
+            .FirstOrDefaultAsync(cancellationToken);
+        return (document?.Titles ?? [])
+            .Select(title => new RemovalRequest(title.Key, title.Title, title.Bytes, ToOffset(title.AtUtc!.Value)))
+            .ToArray();
+    }
+
+    public async Task AddRequestsAsync(IReadOnlyList<RemovalRequest> added, CancellationToken cancellationToken)
+    {
+        await RemoveRequestsAsync(added.Select(request => request.Key).ToArray(), cancellationToken);
+        await requests.UpdateOneAsync(
+            stored => stored.Id == MongoRemovalRequestsDocument.SingletonId,
+            Builders<MongoRemovalRequestsDocument>.Update.PushEach(
+                stored => stored.Titles,
+                added.Select(request => ToDocument(request.Key, request.Title, request.Bytes, request.RequestedAt))),
+            new UpdateOptions { IsUpsert = true },
+            cancellationToken);
+    }
+
+    public async Task RemoveRequestsAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken)
+    {
+        await requests.UpdateOneAsync(
+            stored => stored.Id == MongoRemovalRequestsDocument.SingletonId,
+            Builders<MongoRemovalRequestsDocument>.Update.PullFilter(
+                stored => stored.Titles,
+                title => keys.Contains(title.Key)),
+            cancellationToken: cancellationToken);
+    }
+
+    private static MongoCleanupTitleDocument ToDocument(
+        string key,
+        string title,
+        long bytes,
+        DateTimeOffset? at,
+        DateTimeOffset? dueAt = null)
+    {
+        return new MongoCleanupTitleDocument
+        {
+            Key = key,
+            Title = title,
+            Bytes = bytes,
+            AtUtc = at?.UtcDateTime,
+            DueAtUtc = dueAt?.UtcDateTime
+        };
     }
 
     private static DateTimeOffset ToOffset(DateTime utc)

@@ -14,7 +14,7 @@ public sealed class SeasonAutomationServiceTests
     private readonly FixedTimeProvider time = new();
     private readonly Dictionary<LibraryEpisode, LibraryItem> library = new() { [new(999, 1, 1)] = new("x") };
     private List<TvShow> shows = [CreateShow(1, watched: 0)];
-    private string? removedSeason;
+    private string? removedEpisode;
 
     [Fact]
     public async Task RunAsync_LeavesSeriesFromTheFirstRunAlone()
@@ -56,11 +56,11 @@ public sealed class SeasonAutomationServiceTests
     }
 
     [Fact]
-    public async Task RunAsync_DoesNotBringBackASeasonThatTheCleanupRemoved()
+    public async Task RunAsync_DoesNotBringBackEpisodesThatTheCleanupRemoved()
     {
         await RunAsync();
         shows.Add(CreateShow(2, 2));
-        removedSeason = "season:2:1";
+        removedEpisode = "episode:2:1:1";
 
         await RunAsync();
 
@@ -224,7 +224,7 @@ public sealed class SeasonAutomationServiceTests
             new SeriesRequestService(client, repositoryOfShows, recent),
             recent,
             time,
-            new StubCleanup(removedSeason));
+            new StubCleanup(removedEpisode));
     }
 
     private sealed class StubCleanup(string? removed) : IWatchedCleanupRepository

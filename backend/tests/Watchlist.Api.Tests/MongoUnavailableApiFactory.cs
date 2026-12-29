@@ -28,6 +28,8 @@ public sealed class MongoUnavailableApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<IStreamingServiceSelectionRepository>();
             services.RemoveAll<IWatchedCleanupRepository>();
             services.AddSingleton<IWatchedCleanupRepository, InMemoryCleanupRepository>();
+            services.RemoveAll<IRemovalRequestRepository>();
+            services.AddSingleton<IRemovalRequestRepository, InMemoryRemovalRequests>();
             services.AddSingleton<IStreamingServiceSelectionRepository, InMemoryServiceSelectionRepository>();
             services.AddSingleton<IWatchlistReadRepository, ThrowingWatchlistReadRepository>();
             services.AddSingleton<IWatchlistExportRepository, ThrowingWatchlistExportRepository>();

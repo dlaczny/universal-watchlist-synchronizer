@@ -131,10 +131,10 @@ public sealed class SeasonAutomationService(
             return [];
         }
 
-        // A season removed after it was watched must not come back by itself.
-        HashSet<string> removed = cleanupRepository is null
+        // Requesting a season would bring back its episodes that were removed after they were watched.
+        string[] removed = cleanupRepository is null
             ? []
-            : (await cleanupRepository.GetAsync(cancellationToken)).Removed.Select(title => title.Key).ToHashSet();
+            : (await cleanupRepository.GetAsync(cancellationToken)).Removed.Select(title => title.Key).ToArray();
         IReadOnlyList<int>? selection = await selectionRepository.GetAsync(cancellationToken);
         DateTimeOffset now = timeProvider.GetUtcNow();
         List<PlannedSeason> plan = [];
@@ -147,7 +147,8 @@ public sealed class SeasonAutomationService(
             {
                 plan.AddRange(SeasonsToWatch(show, now)
                     .Where(season => followed.Seasons.All(requested => requested.SeasonNumber != season.SeasonNumber)
-                        && !removed.Contains($"season:{followed.TmdbId}:{season.SeasonNumber}"))
+                        && !removed.Any(key => key.StartsWith(
+                            $"episode:{followed.TmdbId}:{season.SeasonNumber}:", StringComparison.Ordinal)))
                     .Select(season => new PlannedSeason(
                         followed.TmdbId,
                         show.Title,

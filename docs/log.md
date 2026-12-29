@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- [Watched cleanup](architecture/watched_cleanup.md) no longer depends on the disk usage,
+  deletes single episodes, and takes files that were chosen with "Delete" in the app.
 - The Android app shows watched movies only on a
   ["Watched" shelf](architecture/watched_cleanup.md) and in search.
 - Added optional [deletion of watched titles](architecture/watched_cleanup.md), off by

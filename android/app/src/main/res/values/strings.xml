@@ -164,7 +164,17 @@
     <string name="row_cleanup">To be deleted</string>
     <string name="cleanup_keep">Keep</string>
     <string name="cleanup_kept">Kept · undo</string>
-    <string name="cleanup_scheduled">Watched, so it will be deleted from the disk on %1$s. Choose “Keep” to leave it.</string>
+    <string name="cleanup_scheduled">These files will be deleted from the disk on %1$s. Choose “Keep” to leave them.</string>
     <string name="cleanup_kept_message">It will not be deleted automatically.</string>
     <string name="cleanup_failed">The change was not saved. Try again later.</string>
+    <string name="removal_action">Delete</string>
+    <string name="removal_season">Delete season</string>
+    <string name="removal_episode">Delete the file</string>
+    <string name="removal_question">Delete “%1$s”?</string>
+    <string name="removal_explanation">It goes to the “To be deleted” shelf and disappears from the disk in 7 days. Until then “Keep” takes this back.</string>
+    <string name="removal_ok">OK</string>
+    <string name="removal_cancel">Cancel</string>
+    <string name="removal_saving">Saving…</string>
+    <string name="removal_scheduled">It is on the “To be deleted” shelf.</string>
+    <string name="removal_no_files">Radarr and Sonarr have no file of this title.</string>
 </resources>

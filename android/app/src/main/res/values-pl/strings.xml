@@ -169,7 +169,17 @@
     <string name="row_cleanup">Do usunięcia</string>
     <string name="cleanup_keep">Zachowaj</string>
     <string name="cleanup_kept">Zachowane · cofnij</string>
-    <string name="cleanup_scheduled">Obejrzane, więc zniknie z dysku %1$s. Wybierz „Zachowaj”, aby zostało.</string>
+    <string name="cleanup_scheduled">Zniknie z dysku %1$s. Wybierz „Zachowaj”, aby zostało.</string>
     <string name="cleanup_kept_message">Nie zostanie usunięte automatycznie.</string>
     <string name="cleanup_failed">Nie udało się zapisać zmiany. Spróbuj później.</string>
+    <string name="removal_action">Usuń</string>
+    <string name="removal_season">Usuń sezon</string>
+    <string name="removal_episode">Usuń plik</string>
+    <string name="removal_question">Usunąć „%1$s”?</string>
+    <string name="removal_explanation">Trafi na półkę „Do usunięcia” i zniknie z dysku za 7 dni. Do tego czasu „Zachowaj” to cofa.</string>
+    <string name="removal_ok">OK</string>
+    <string name="removal_cancel">Anuluj</string>
+    <string name="removal_saving">Zapisuję…</string>
+    <string name="removal_scheduled">Jest na półce „Do usunięcia”.</string>
+    <string name="removal_no_files">Radarr i Sonarr nie mają pliku tego tytułu.</string>
 </resources>

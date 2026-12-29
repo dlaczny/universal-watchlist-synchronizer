@@ -19,6 +19,9 @@ public sealed class StoredTitlesClient(
 
     public const int MinimumSeeders = 10;
 
+    /// <summary>Answers of the indexers, null after a failure. The client lives as long as one run.</summary>
+    private readonly Dictionary<string, JsonArray?> searches = [];
+
     public async Task<StoredTitles?> GetAsync(CancellationToken cancellationToken)
     {
         StoredTitles? stored = null;
@@ -28,6 +31,13 @@ public sealed class StoredTitlesClient(
                 JsonArray movies = (await SendAsync(true, HttpMethod.Get, "movie", null, cancellationToken))!.AsArray();
                 JsonArray series = (await SendAsync(false, HttpMethod.Get, "series", null, cancellationToken))!.AsArray();
                 JsonArray disks = (await SendAsync(true, HttpMethod.Get, "diskspace", null, cancellationToken))!.AsArray();
+                List<StoredTitle> episodes = [];
+                foreach (JsonNode? show in series.Where(show => Id(show!, "tmdbId") > 0
+                    && show!["statistics"]?["sizeOnDisk"]?.GetValue<long>() > 0))
+                {
+                    episodes.AddRange(await GetEpisodesAsync(show!, cancellationToken));
+                }
+
                 string folder = movies[0]!["path"]!.GetValue<string>();
                 JsonNode disk = disks
                     .Where(candidate => IsInside(folder, candidate!["path"]!.GetValue<string>()))
@@ -40,16 +50,12 @@ public sealed class StoredTitlesClient(
                             .Where(movie => movie!["hasFile"]?.GetValue<bool>() == true && Id(movie, "tmdbId") > 0)
                             .Select(movie => new StoredTitle(
                                 Id(movie!, "id"),
+                                Id(movie!["movieFile"]!, "id"),
                                 Id(movie!, "tmdbId"),
                                 null,
                                 movie!["title"]!.GetValue<string>(),
                                 movie["sizeOnDisk"]!.GetValue<long>())),
-                        .. series
-                            .Where(show => Id(show!, "tmdbId") > 0)
-                            .SelectMany(show => show!["seasons"]!.AsArray()
-                                .Where(season => Id(season!, "seasonNumber") > 0
-                                    && season!["statistics"]?["sizeOnDisk"]?.GetValue<long>() > 0)
-                                .Select(season => ToSeason(show, season!)))
+                        .. episodes
                     ]);
                 return true;
             },
@@ -59,7 +65,8 @@ public sealed class StoredTitlesClient(
 
     /// <summary>
     /// Counts releases that the download manager would take if the file was not there already: they have
-    /// a wanted quality and size, enough seeders, and are not blocked. A season needs whole-season releases.
+    /// a wanted quality and size, enough seeders, and are not blocked. For an episode, releases of the whole
+    /// season count too.
     /// </summary>
     public async Task<bool?> CanDownloadAgainAsync(StoredTitle title, CancellationToken cancellationToken)
     {
@@ -68,20 +75,24 @@ public sealed class StoredTitlesClient(
         bool read = await RunAsync(
             async () =>
             {
-                releases = (await SendAsync(
-                        isMovie,
-                        HttpMethod.Get,
-                        isMovie
-                            ? $"release?movieId={title.ManagerId}"
-                            : $"release?seriesId={title.ManagerId}&seasonNumber={title.SeasonNumber}",
-                        null,
-                        cancellationToken))!
-                    .AsArray()
+                string path = isMovie
+                    ? $"release?movieId={title.ManagerId}"
+                    : $"release?seriesId={title.ManagerId}&seasonNumber={title.SeasonNumber}";
+                if (!searches.TryGetValue(path, out JsonArray? found))
+                {
+                    searches[path] = null;
+                    found = (await SendAsync(isMovie, HttpMethod.Get, path, null, cancellationToken))!.AsArray();
+                    searches[path] = found;
+                }
+
+                releases = found!
                     .Where(release => isMovie
                         ? release!["mappedMovieId"]?.GetValue<int>() == title.ManagerId
                         : release!["mappedSeriesId"]?.GetValue<int>() == title.ManagerId
                             && release["mappedSeasonNumber"]?.GetValue<int>() == title.SeasonNumber
-                            && release["fullSeason"]?.GetValue<bool>() == true)
+                            && (release["fullSeason"]?.GetValue<bool>() == true
+                                || title.Episodes.All(number => (release["mappedEpisodeNumbers"]?.AsArray() ?? [])
+                                    .Any(mapped => mapped!.GetValue<int>() == number))))
                     .Where(release => release!["protocol"]?.GetValue<string>() == "usenet"
                         || release["seeders"]?.GetValue<int>() >= MinimumSeeders)
                     .Where(release => (release!["rejections"]?.AsArray() ?? [])
@@ -95,104 +106,105 @@ public sealed class StoredTitlesClient(
         return read ? releases >= MinimumReleases : null;
     }
 
-    public Task<bool> DeleteFilesAsync(StoredTitle title, CancellationToken cancellationToken)
+    public Task<bool> DeleteFilesAsync(StoredTitle title, bool onWatchlist, CancellationToken cancellationToken)
     {
         return RunAsync(
-            () => title.SeasonNumber is int season
-                ? DeleteSeasonAsync(title.ManagerId, season, cancellationToken)
-                : DeleteMovieAsync(title.ManagerId, cancellationToken),
+            () => title.SeasonNumber is null
+                ? DeleteMovieAsync(title, onWatchlist, cancellationToken)
+                : DeleteEpisodeAsync(title, cancellationToken),
             cancellationToken);
     }
 
-    private async Task<bool> DeleteMovieAsync(int id, CancellationToken cancellationToken)
+    private async Task<bool> DeleteMovieAsync(StoredTitle title, bool onWatchlist, CancellationToken cancellationToken)
     {
-        if (await HasDownloadsAsync(true, $"movieId={id}", null, cancellationToken))
+        JsonNode movie = (await SendAsync(
+            true, HttpMethod.Get, $"movie/{title.ManagerId}", null, cancellationToken))!;
+        JsonArray queue = (await SendAsync(
+            true, HttpMethod.Get, $"queue/details?movieId={title.ManagerId}", null, cancellationToken))!.AsArray();
+        if (queue.Count > 0 || Id(movie, "tmdbId") != title.TmdbId || Id(movie["movieFile"]!, "id") != title.FileId)
         {
             return false;
         }
 
-        JsonObject movie = (await SendAsync(true, HttpMethod.Get, $"movie/{id}", null, cancellationToken))!.AsObject();
-        int fileId = movie["movieFile"]!["id"]!.GetValue<int>();
-        movie["monitored"] = false;
-        await SendAsync(true, HttpMethod.Put, $"movie/{id}", movie, cancellationToken);
-        JsonNode saved = (await SendAsync(true, HttpMethod.Get, $"movie/{id}", null, cancellationToken))!;
-        if (saved["monitored"]!.GetValue<bool>())
-        {
-            return false;
-        }
-
-        await SendAsync(true, HttpMethod.Delete, $"moviefile/{fileId}", null, cancellationToken);
+        // Excluded only from lists: the user can still download it again in the app.
+        await SendAsync(
+            true,
+            HttpMethod.Delete,
+            $"movie/{title.ManagerId}?deleteFiles=true&addImportExclusion={(onWatchlist ? "true" : "false")}",
+            null,
+            cancellationToken);
         return true;
     }
 
-    private async Task<bool> DeleteSeasonAsync(int id, int seasonNumber, CancellationToken cancellationToken)
+    private async Task<bool> DeleteEpisodeAsync(StoredTitle title, CancellationToken cancellationToken)
     {
-        if (await HasDownloadsAsync(false, $"seriesId={id}", seasonNumber, cancellationToken))
+        string path = $"episode?seriesId={title.ManagerId}&seasonNumber={title.SeasonNumber}";
+        JsonNode[] episodes = await GetFileEpisodesAsync(path, title.FileId, cancellationToken);
+        JsonArray queue = (await SendAsync(
+            false, HttpMethod.Get, $"queue/details?seriesId={title.ManagerId}", null, cancellationToken))!.AsArray();
+        if (queue.Any(item => Id(item!, "seasonNumber") == title.SeasonNumber)
+            || !episodes.Select(episode => Id(episode, "episodeNumber")).Order().SequenceEqual(title.Episodes))
         {
             return false;
         }
 
-        JsonObject series = (await SendAsync(false, HttpMethod.Get, $"series/{id}", null, cancellationToken))!.AsObject();
-        series["seasons"]!.AsArray().Single(season => Id(season!, "seasonNumber") == seasonNumber)!["monitored"] = false;
-        await SendAsync(false, HttpMethod.Put, $"series/{id}", series, cancellationToken);
-        string episodesPath = $"episode?seriesId={id}&seasonNumber={seasonNumber}";
-        JsonArray episodes = (await SendAsync(false, HttpMethod.Get, episodesPath, null, cancellationToken))!.AsArray();
         await SendAsync(
             false,
             HttpMethod.Put,
             "episode/monitor",
             new JsonObject
             {
-                ["episodeIds"] = new JsonArray(episodes.Select(episode => (JsonNode)Id(episode!, "id")).ToArray()),
+                ["episodeIds"] = new JsonArray(episodes.Select(episode => (JsonNode)Id(episode, "id")).ToArray()),
                 ["monitored"] = false
             },
             cancellationToken);
-        episodes = (await SendAsync(false, HttpMethod.Get, episodesPath, null, cancellationToken))!.AsArray();
-        if (episodes.Any(episode => episode!["monitored"]!.GetValue<bool>()))
+        episodes = await GetFileEpisodesAsync(path, title.FileId, cancellationToken);
+        if (episodes.Length == 0 || episodes.Any(episode => episode["monitored"]!.GetValue<bool>()))
         {
             return false;
         }
 
-        JsonNode[] files = (await SendAsync(false, HttpMethod.Get, $"episodefile?seriesId={id}", null, cancellationToken))!
-            .AsArray()
-            .Where(file => Id(file!, "seasonNumber") == seasonNumber)
-            .Select(file => (JsonNode)Id(file!, "id"))
-            .ToArray();
-        await SendAsync(
-            false,
-            HttpMethod.Delete,
-            "episodefile/bulk",
-            new JsonObject { ["episodeFileIds"] = new JsonArray(files) },
-            cancellationToken);
+        await SendAsync(false, HttpMethod.Delete, $"episodefile/{title.FileId}", null, cancellationToken);
         return true;
     }
 
-    private async Task<bool> HasDownloadsAsync(
-        bool isMovie,
-        string filter,
-        int? seasonNumber,
-        CancellationToken cancellationToken)
+    private async Task<JsonNode[]> GetFileEpisodesAsync(string path, int fileId, CancellationToken cancellationToken)
     {
-        return (await SendAsync(isMovie, HttpMethod.Get, $"queue/details?{filter}", null, cancellationToken))!
+        return (await SendAsync(false, HttpMethod.Get, path, null, cancellationToken))!
             .AsArray()
-            .Any(item => seasonNumber is null || item!["seasonNumber"]?.GetValue<int>() == seasonNumber);
+            .Where(episode => Id(episode!, "episodeFileId") == fileId)
+            .Select(episode => episode!)
+            .ToArray();
     }
 
-    private static StoredTitle ToSeason(JsonNode show, JsonNode season)
+    /// <summary>One title for each episode file. Specials are left out.</summary>
+    private async Task<IEnumerable<StoredTitle>> GetEpisodesAsync(JsonNode show, CancellationToken cancellationToken)
     {
-        JsonNode statistics = season["statistics"]!;
-        int number = Id(season, "seasonNumber");
-        int total = statistics["totalEpisodeCount"]?.GetValue<int>() ?? 0;
-        return new StoredTitle(
-            Id(show, "id"),
-            Id(show, "tmdbId"),
-            number,
-            $"{show["title"]!.GetValue<string>()}, sezon {number}",
-            statistics["sizeOnDisk"]!.GetValue<long>(),
-            total > 0
-                && statistics["episodeFileCount"]?.GetValue<int>() >= total
-                && statistics["nextAiring"] is null,
-            total);
+        int seriesId = Id(show, "id");
+        JsonArray episodes = (await SendAsync(
+            false, HttpMethod.Get, $"episode?seriesId={seriesId}", null, cancellationToken))!.AsArray();
+        Dictionary<int, long> sizes = (await SendAsync(
+                false, HttpMethod.Get, $"episodefile?seriesId={seriesId}", null, cancellationToken))!
+            .AsArray()
+            .ToDictionary(file => Id(file!, "id"), file => file!["size"]!.GetValue<long>());
+        return episodes
+            .Where(episode => Id(episode!, "seasonNumber") > 0 && sizes.ContainsKey(Id(episode!, "episodeFileId")))
+            .GroupBy(episode => (File: Id(episode!, "episodeFileId"), Season: Id(episode!, "seasonNumber")))
+            .Select(file =>
+            {
+                int[] numbers = file.Select(episode => Id(episode!, "episodeNumber")).Order().ToArray();
+                return new StoredTitle(
+                    seriesId,
+                    file.Key.File,
+                    Id(show, "tmdbId"),
+                    file.Key.Season,
+                    $"{show["title"]!.GetValue<string>()} S{file.Key.Season}{string.Concat(numbers.Select(number => $"E{number}"))}",
+                    sizes[file.Key.File])
+                {
+                    Episodes = numbers
+                };
+            })
+            .ToArray();
     }
 
     private static bool IsInside(string path, string folder)

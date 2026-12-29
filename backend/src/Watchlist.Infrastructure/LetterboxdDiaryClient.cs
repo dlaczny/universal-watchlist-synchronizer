@@ -38,7 +38,13 @@ public sealed class LetterboxdDiaryClient(
 
     private static WatchedMovie? ToMovie(XElement item)
     {
-        // The feed has only the day, so the movie counts as watched at its end.
+        // A movie seen in a cinema may get its entry days later, when its file is already there. So the
+        // time of the entry counts when it is later than the day, which counts to its end.
+        DateTimeOffset.TryParse(
+            item.Element("pubDate")?.Value,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal,
+            out DateTimeOffset loggedAt);
         return int.TryParse(item.Element(Tmdb + "movieId")?.Value, out int tmdbId)
             && DateTimeOffset.TryParseExact(
                 item.Element(Letterboxd + "watchedDate")?.Value,
@@ -46,7 +52,7 @@ public sealed class LetterboxdDiaryClient(
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.AssumeUniversal,
                 out DateTimeOffset day)
-                    ? new WatchedMovie(tmdbId, day.AddDays(1).AddSeconds(-1))
+                    ? new WatchedMovie(tmdbId, new[] { loggedAt, day.AddDays(1).AddSeconds(-1) }.Max())
                     : null;
     }
 }

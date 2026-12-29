@@ -289,6 +289,7 @@ public static class DependencyInjection
         }
 
         services.AddSingleton<IWatchedCleanupRepository, MongoWatchedCleanupRepository>();
+        services.AddSingleton<IRemovalRequestRepository, MongoWatchedCleanupRepository>();
         // A search asks every indexer before it answers.
         services.AddHttpClient<IStoredTitlesClient, StoredTitlesClient>(httpClient =>
             httpClient.Timeout = TimeSpan.FromMinutes(3));

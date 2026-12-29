@@ -10,7 +10,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Watched titles that the server deletes soon, and titles that the user keeps. */
+/** Titles whose files the server deletes soon, and titles that the user keeps. */
 final class Cleanup {
     static final Cleanup NONE = new Cleanup();
 
@@ -19,12 +19,16 @@ final class Cleanup {
     private final Set<String> kept = new HashSet<>();
     private final Map<String, String> removeAt = new HashMap<>();
 
+    /** Whether the server deletes anything. Without that nothing can be put on the shelf. */
+    boolean enabled;
+
     private Cleanup() {
     }
 
     static Cleanup parse(String json, String baseUrl) throws JSONException {
         JSONObject object = new JSONObject(json);
         Cleanup cleanup = new Cleanup();
+        cleanup.enabled = object.optBoolean("enabled");
         JSONArray keys = object.getJSONArray("kept");
         for (int index = 0; index < keys.length(); index++) {
             cleanup.kept.add(keys.getString(index));
@@ -58,19 +62,21 @@ final class Cleanup {
         return item.series() == null ? item.facts().tmdbId : Integer.valueOf(item.series().tmdbId);
     }
 
+    /** A kept series can still have single files on the shelf, and "Keep" takes them back. */
     boolean isKept(WatchlistItem item) {
-        return kept.contains(key(item));
+        return kept.contains(key(item)) && !removeAt.containsKey(key(item));
     }
 
     /** When the title is deleted, in milliseconds, or zero when it is not going to be. */
     long removeAt(WatchlistItem item) {
-        String time = isKept(item) ? null : removeAt.get(key(item));
+        String time = removeAt.get(key(item));
         return time == null ? 0 : HomeRow.time(time);
     }
 
     void setKept(WatchlistItem item, boolean keep) {
         if (keep) {
             kept.add(key(item));
+            removeAt.remove(key(item));
         } else {
             kept.remove(key(item));
         }
