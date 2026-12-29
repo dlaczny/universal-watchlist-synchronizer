@@ -158,6 +158,7 @@ app.MapGet("/api/requests/movies/{tmdbId:int}", async (
 
 app.MapSeriesRequestEndpoints();
 app.MapWatchedEndpoints();
+app.MapVodPlayEndpoints();
 app.MapCleanupEndpoints(ToBackendImageUrls);
 
 app.MapGet("/api/settings/streaming-services", async (

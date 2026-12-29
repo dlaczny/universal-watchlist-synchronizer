@@ -35,6 +35,9 @@
             android:name=".DetailsActivity"
             android:exported="false" />
         <activity
+            android:name=".VodPlaysActivity"
+            android:exported="false" />
+        <activity
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>
@@ -47,6 +50,19 @@
             android:name=".HomeRowJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- Only for playback of streaming apps: every notification type is turned off. -->
+        <service
+            android:name=".VodListener"
+            android:exported="false"
+            android:label="@string/vod_listener"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.notification.disabled_filter_types"
+                android:value="conversations|alerting|ongoing|silent" />
+        </service>
         <receiver
             android:name=".HomeRowJob$Starter"
             android:exported="true">

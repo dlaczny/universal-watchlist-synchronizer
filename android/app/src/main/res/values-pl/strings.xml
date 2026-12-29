@@ -192,4 +192,14 @@
     <string name="offers_free">Za darmo: %1$s</string>
     <string name="offers_rent_or_buy">Do wypożyczenia lub kupienia: %1$s</string>
     <string name="series_episode_size">(ok. %1$d GB na odcinek)</string>
+    <string name="vod_listener">Watchlist: obejrzane w serwisach VOD</string>
+    <string name="vod_title">Obejrzane na VOD (próba)</string>
+    <string name="vod_help">Tytuły, które aplikacja zauważyła sama. W czasie próby nic nie trafia do Trakta.</string>
+    <string name="vod_not_allowed">Na tym urządzeniu nie ma dostępu do powiadomień, więc aplikacja niczego tu nie zauważy.</string>
+    <string name="vod_empty">Jeszcze nic tu nie ma. Tytuł pojawi się po obejrzeniu 90%.</string>
+    <string name="vod_certain">Rozpoznane</string>
+    <string name="vod_uncertain">Niepewne</string>
+    <string name="vod_uncertain_choice">Niepewne: %1$s</string>
+    <string name="vod_unfinished">Nieobejrzane do końca</string>
+    <string name="vod_unknown">Nierozpoznane</string>
 </resources>

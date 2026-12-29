@@ -187,4 +187,14 @@
     <string name="offers_free">Free: %1$s</string>
     <string name="offers_rent_or_buy">To rent or buy: %1$s</string>
     <string name="series_episode_size">(about %1$d GB per episode)</string>
+    <string name="vod_listener">Watchlist: watched in streaming apps</string>
+    <string name="vod_title">Watched on streaming (trial)</string>
+    <string name="vod_help">Titles that the app noticed by itself. During the trial nothing is saved to Trakt.</string>
+    <string name="vod_not_allowed">Notification access is off on this device, so nothing is noticed here.</string>
+    <string name="vod_empty">Nothing yet. A title appears after 90% of it was watched.</string>
+    <string name="vod_certain">Recognized</string>
+    <string name="vod_uncertain">Not certain</string>
+    <string name="vod_uncertain_choice">Not certain: %1$s</string>
+    <string name="vod_unfinished">Not finished</string>
+    <string name="vod_unknown">Not recognized</string>
 </resources>

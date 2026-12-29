@@ -67,6 +67,20 @@ public final class WatchlistApiClient {
         return Popular.parse(get("/api/popular"), baseUrl);
     }
 
+    /** Reports a title that was watched in a streaming app. */
+    void sendVodPlay(JSONObject play) throws IOException {
+        Response response = send("POST", "/api/vod/plays", play.toString());
+        // The backend refuses a play that makes no sense, and would refuse it again.
+        if (response.statusCode != HttpURLConnection.HTTP_BAD_REQUEST) {
+            response.requireSuccess();
+        }
+    }
+
+    /** Titles that were watched in streaming apps, the newest first. */
+    List<VodPlay> getVodPlays() throws IOException, JSONException {
+        return VodPlay.parse(get("/api/vod/plays"));
+    }
+
     Cleanup getCleanup() throws IOException, JSONException {
         return Cleanup.parse(get("/api/cleanup"), baseUrl);
     }

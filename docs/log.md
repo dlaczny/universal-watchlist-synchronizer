@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- Started a trial of [noticing titles](architecture/vod_plays.md) that were watched in
+  streaming apps. They are only listed in the Android app.
 - Movies from the Letterboxd diary are saved to [Trakt](integrations/trakt_source.md)
   once a day, without duplicates.
 - Added rows with this week's [popular movies and series](integrations/justwatch.md) in the

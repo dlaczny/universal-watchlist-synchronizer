@@ -1076,6 +1076,11 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(television ? dp(220) : MATCH, dp(50));
         params.topMargin = dp(8);
         choices.addView(save, params);
+        TextView watched = Ui.button(this, getString(R.string.vod_title), Ui.SURFACE_HIGH, Ui.TEXT);
+        watched.setOnClickListener(view -> startActivity(new Intent(this, VodPlaysActivity.class)));
+        LinearLayout.LayoutParams watchedParams = new LinearLayout.LayoutParams(television ? WRAP : MATCH, dp(50));
+        watchedParams.topMargin = dp(24);
+        choices.addView(watched, watchedParams);
         if (!Catalog.filter(items, Catalog.SERIES).isEmpty()) {
             TextView notice = Ui.text(this, 13, Ui.TEXT_MUTED, false);
             notice.setText(R.string.trakt_notice);

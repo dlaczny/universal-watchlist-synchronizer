@@ -245,6 +245,9 @@ public static class DependencyInjection
         services.AddSingleton<IStreamingLinkClient, JustWatchStreamingLinkClient>();
         services.AddSingleton<RecentlyWatchedEpisodes>();
         services.AddSingleton<ISeriesLinkClient, JustWatchSeriesLinkClient>();
+        services.AddSingleton<IVodCatalog, JustWatchVodCatalog>();
+        services.AddSingleton<IVodPlayRepository, MongoVodPlayRepository>();
+        services.AddTransient<VodPlayRecognizer>();
         services.AddHttpClient<IMovieSearchClient, TmdbMovieSearchClient>(httpClient =>
             httpClient.Timeout = TimeSpan.FromSeconds(10));
         services.AddOptions<RadarrOptions>()

@@ -144,6 +144,18 @@ have no sign-in, so the API must stay inside the home network.
   `seasonNumber` and `episodeNumber` puts files on the shelf. It returns `files` and
   `status`: `scheduled`, `no_files`, `unavailable`, or `disabled`.
 
+# Streaming Plays
+
+[Streaming Plays](../architecture/vod_plays.md) explains the recognition. Nothing is
+saved to Trakt.
+
+- `POST /api/vod/plays` takes what a streaming app said: `id` (GUID), `app` (Android
+  package), `title`, `displayTitle`, `displaySubtitle`, `mediaId`, `date`,
+  `durationSeconds`, `positionSeconds`, `playedSeconds`, and `watchedAt`. The same `id`
+  is stored once. `503` means that the device should try again later.
+- `GET /api/vod/plays` returns the last 100 plays, the newest first, with `status`
+  (`certain`, `uncertain`, `unknown`, `unfinished`) and `matches`.
+
 # Movie Sync
 
 `POST /api/sync/movies` is the production source-refresh operation. It runs:
