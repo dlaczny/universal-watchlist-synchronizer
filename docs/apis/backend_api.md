@@ -112,7 +112,7 @@ episode. `episodeCount` counts episodes of that season added within a day.
 | Endpoint | Contract |
 |---|---|
 | `GET /api/search?query=&scope=` | Movies by title. `scope=streaming` (default) searches the chosen services, `scope=everywhere` any movie. |
-| `GET /api/popular` | `{ movies, series }`: [popular titles](../integrations/justwatch.md) on any service, as search rows with `offers` (`subscription`, `free`, `rentOrBuy`: service names). `503` when the ranking is not known. |
+| `GET /api/popular` | `{ movies, series, worldMovies, worldSeries }`: this week's [popular titles](../integrations/justwatch.md) on any service, as search rows with `offers` (`subscription`, `free`, `rentOrBuy`: service names). `503` when the ranking is not known. |
 | `GET /api/settings/streaming-services` | Known services: `[{ providerId, name, selected }]`. |
 | `PUT /api/settings/streaming-services` | Saves `{ providerIds: [] }`, asks Radarr to read its lists, and returns the services. |
 | `POST /api/requests/movies` | Adds `{ tmdbId }` to [Radarr](../integrations/radarr.md) and starts a search. |

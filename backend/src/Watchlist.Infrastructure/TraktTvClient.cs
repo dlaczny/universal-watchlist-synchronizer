@@ -273,6 +273,20 @@ public sealed class TraktTvClient(
             .ToArray();
     }
 
+    /// <summary>TMDB IDs of every movie in the watch history.</summary>
+    public async Task<IReadOnlySet<int>> GetWatchedMovieIdsAsync(
+        string accessToken,
+        CancellationToken cancellationToken)
+    {
+        int pageSize = GetPageSize();
+        IReadOnlyList<WatchedMovieResponse> movies = await ReadUntilEmptyAsync<WatchedMovieResponse>(
+            accessToken,
+            page => $"/sync/watched/movies?page={page}&limit={pageSize}",
+            movie => MapShowIds(movie.Movie?.Ids).TraktId,
+            cancellationToken).ConfigureAwait(false);
+        return movies.Select(movie => movie.Movie!.Ids!.Tmdb).OfType<int>().ToHashSet();
+    }
+
     public async Task<IReadOnlyList<TraktUpNextShow>> GetUpNextAsync(
         string accessToken,
         CancellationToken cancellationToken)
@@ -854,6 +868,12 @@ public sealed class TraktTvClient(
         [property: JsonPropertyName("trakt")] long? Trakt,
         [property: JsonPropertyName("tvdb")] int? Tvdb,
         [property: JsonPropertyName("tmdb")] int? Tmdb = null);
+
+    private sealed record WatchedMovieResponse(
+        [property: JsonPropertyName("movie")] MovieResponse? Movie);
+
+    private sealed record MovieResponse(
+        [property: JsonPropertyName("ids")] ShowIdsResponse? Ids);
 
     private sealed record WatchedShowResponse(
         [property: JsonPropertyName("show")] ShowResponse? Show,

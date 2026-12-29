@@ -503,6 +503,8 @@ public final class MainActivity extends Activity {
         addRow(scroll, rows, R.string.row_recent, Catalog.FILTER_RECENT);
         addCards(scroll, rows, getString(R.string.row_popular_movies), popular.movies, false, null);
         addCards(scroll, rows, getString(R.string.row_popular_series), popular.series, false, null);
+        addCards(scroll, rows, getString(R.string.row_popular_world_movies), popular.worldMovies, false, null);
+        addCards(scroll, rows, getString(R.string.row_popular_world_series), popular.worldSeries, false, null);
         addRow(scroll, rows, R.string.row_series_watchlist, Catalog.SERIES_WATCHLIST);
         addRow(scroll, rows, R.string.row_plex, Catalog.PLEX);
         for (String service : Catalog.streamingServices(items)) {

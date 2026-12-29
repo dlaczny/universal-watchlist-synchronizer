@@ -55,6 +55,7 @@ internal static class TraktServiceCollectionExtensions
         services.AddSingleton<ITraktProgressClient>(provider => provider.GetRequiredService<TraktTvClient>());
         services.AddSingleton<ITraktHistoryClient>(provider => provider.GetRequiredService<TraktTvClient>());
         services.AddSingleton<EpisodeHistoryService>();
+        services.AddSingleton<IWatchedMoviesSource, TraktWatchedMovies>();
         services.AddSingleton(provider => new TraktConnectionService(
             provider.GetRequiredService<ITraktConnectionRepository>(),
             provider.GetRequiredService<ITraktOAuthClient>(),

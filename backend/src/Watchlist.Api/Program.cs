@@ -107,7 +107,7 @@ app.MapGet("/api/search", async (
         : Results.Ok(items.Select(ToBackendImageUrls).ToList());
 });
 
-// What is popular in the region now, on any service.
+// What is popular this week in the region and in the world, on any service.
 app.MapGet("/api/popular", async (
     PopularTitlesService popularService,
     CancellationToken cancellationToken) =>
@@ -119,7 +119,9 @@ app.MapGet("/api/popular", async (
             statusCode: StatusCodes.Status503ServiceUnavailable)
         : Results.Ok(new PopularTitlesDto(
             titles.Movies.Select(ToBackendImageUrls).ToArray(),
-            titles.Series.Select(ToBackendImageUrls).ToArray()));
+            titles.Series.Select(ToBackendImageUrls).ToArray(),
+            titles.WorldMovies.Select(ToBackendImageUrls).ToArray(),
+            titles.WorldSeries.Select(ToBackendImageUrls).ToArray()));
 });
 
 app.MapPost("/api/requests/movies", async (

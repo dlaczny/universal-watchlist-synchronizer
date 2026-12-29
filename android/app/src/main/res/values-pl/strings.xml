@@ -184,8 +184,10 @@
     <string name="removal_saving">Zapisuję…</string>
     <string name="removal_scheduled">Jest na półce „Do usunięcia”.</string>
     <string name="removal_no_files">Radarr i Sonarr nie mają pliku tego tytułu.</string>
-    <string name="row_popular_movies">Popularne filmy</string>
-    <string name="row_popular_series">Popularne seriale</string>
+    <string name="row_popular_movies">Popularne filmy w Polsce</string>
+    <string name="row_popular_series">Popularne seriale w Polsce</string>
+    <string name="row_popular_world_movies">Popularne filmy na świecie</string>
+    <string name="row_popular_world_series">Popularne seriale na świecie</string>
     <string name="offers_subscription">W abonamencie: %1$s</string>
     <string name="offers_free">Za darmo: %1$s</string>
     <string name="offers_rent_or_buy">Do wypożyczenia lub kupienia: %1$s</string>

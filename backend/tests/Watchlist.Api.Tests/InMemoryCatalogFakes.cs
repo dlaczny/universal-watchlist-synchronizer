@@ -120,13 +120,22 @@ internal sealed class SeededPopularTitlesClient : IPopularTitlesClient
 
     public Task<IReadOnlyList<PopularTitle>?> GetAsync(
         bool series,
+        bool world,
         string region,
         IReadOnlyList<int> providerIds,
         CancellationToken cancellationToken)
     {
         PopularTitle[] titles = series
-            ? [Create(700, "Wśród nocnej ciszy")]
-            : [Create(1368337, "Odyseja"), Create(646, "Doktor No"), Create(1368337, "Odyseja")];
+            ? [Create(457, "Obejrzany"), Create(456, "Zaczęty"), Create(700, "Wśród nocnej ciszy")]
+            :
+            [
+                Create(1368337, "Odyseja"),
+                Create(646, "Doktor No"),
+                Create(1368337, "Odyseja"),
+                Create(SeededWatchedMovies.TmdbId, "Kevin sam w domu"),
+                Create(5, "Tylko w kinie") with { Offers = new MarketOffers([], [], []) },
+                .. Enumerable.Range(9000, 20).Select(tmdbId => Create(tmdbId, $"Film {tmdbId}"))
+            ];
         return Task.FromResult<IReadOnlyList<PopularTitle>?>(IsAvailable ? titles : null);
     }
 
@@ -135,6 +144,16 @@ internal sealed class SeededPopularTitlesClient : IPopularTitlesClient
         return new PopularTitle(
             new StreamingCatalogMovie(tmdbId, title, title, 2026, null, null, null, null, [], MovieRatings.None, []),
             new MarketOffers([], [], ["Rakuten TV"]));
+    }
+}
+
+internal sealed class SeededWatchedMovies : IWatchedMoviesSource
+{
+    public const int TmdbId = 771;
+
+    public Task<IReadOnlySet<int>> GetAsync(CancellationToken cancellationToken)
+    {
+        return Task.FromResult<IReadOnlySet<int>>(new HashSet<int> { TmdbId });
     }
 }
 

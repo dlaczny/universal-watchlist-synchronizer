@@ -357,13 +357,14 @@ public class WatchlistApiClientTest {
 
 
     @Test
-    public void parsePopular_readsBothRankingsAndOffers() throws Exception {
+    public void parsePopular_readsRankingsAndOffers() throws Exception {
         String item = "\"source\":\"justwatch\",\"sourceId\":\"1\",\"releaseStatus\":\"released\","
                 + "\"availabilityStatus\":\"not_on_plex\",\"libraryMembership\":\"not_on_watchlist\","
                 + "\"addedAt\":\"\",\"updatedAt\":\"\",\"tmdbId\":1";
         String json = "{\"movies\":[{\"id\":\"vod-movie-1\",\"mediaType\":\"movie\",\"title\":\"Odyseja\"," + item
                 + ",\"offers\":{\"subscription\":[],\"free\":[],\"rentOrBuy\":[\"Rakuten TV\"]}}],"
-                + "\"series\":[{\"id\":\"vod-tv-1\",\"mediaType\":\"tv\",\"title\":\"Cisza\"," + item + "}]}";
+                + "\"series\":[{\"id\":\"vod-tv-1\",\"mediaType\":\"tv\",\"title\":\"Cisza\"," + item + "}],"
+                + "\"worldMovies\":[],\"worldSeries\":[]}";
 
         Popular popular = Popular.parse(json, "http://home");
 

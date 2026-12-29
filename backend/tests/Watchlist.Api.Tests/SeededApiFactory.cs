@@ -87,6 +87,7 @@ public sealed class SeededApiFactory(
             services.AddSingleton<IRemovalRequestRepository, InMemoryRemovalRequests>();
             services.RemoveAll<IStreamingCatalogClient>();
             services.RemoveAll<IPopularTitlesClient>();
+            services.RemoveAll<IWatchedMoviesSource>();
             services.RemoveAll<IMovieRatingsSource>();
             services.RemoveAll<IMovieSearchClient>();
             services.AddSingleton<IMovieSearchClient, SeededMovieSearchClient>();
@@ -96,6 +97,7 @@ public sealed class SeededApiFactory(
             services.AddSingleton<IStreamingServiceSelectionRepository, InMemoryServiceSelectionRepository>();
             services.AddSingleton<IStreamingCatalogClient, SeededStreamingCatalogClient>();
             services.AddSingleton<IPopularTitlesClient, SeededPopularTitlesClient>();
+            services.AddSingleton<IWatchedMoviesSource, SeededWatchedMovies>();
             services.AddSingleton<IWatchlistReadRepository, SeededWatchlistReadRepository>();
             services.AddSingleton<ITvShowReadRepository>(
                 _ => new SeededTvShowReadRepository(serveLegacyTvGeneration));
@@ -291,7 +293,7 @@ public sealed class SeededApiFactory(
                     lifecycleState == TvLifecycleState.Active,
                     lifecycleState == TvLifecycleState.Active),
                 1,
-                0,
+                lifecycleState == TvLifecycleState.CaughtUp ? 1 : 0,
                 null,
                 Episode,
                 [new TvSeasonProgress(1, 1, 0, false, Availability, [Episode])],

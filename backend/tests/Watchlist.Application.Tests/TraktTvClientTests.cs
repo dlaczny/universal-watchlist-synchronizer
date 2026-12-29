@@ -57,6 +57,23 @@ public sealed class TraktTvClientTests
     }
 
     [Fact]
+    public async Task GetWatchedMovieIdsAsync_ReadsEveryPageAndSkipsMoviesWithoutTmdbId()
+    {
+        RecordingHandler handler = new(request => JsonResponse(request.PathAndQuery switch
+        {
+            "/sync/watched/movies?page=1&limit=100" =>
+                """[{"movie":{"ids":{"trakt":1,"tmdb":771}}},{"movie":{"ids":{"trakt":2,"tmdb":null}}}]""",
+            "/sync/watched/movies?page=2&limit=100" => """[{"movie":{"ids":{"trakt":3,"tmdb":603}}}]""",
+            _ => "[]"
+        }));
+
+        IReadOnlySet<int> movies = await CreateClient(handler)
+            .GetWatchedMovieIdsAsync(AccessToken, CancellationToken.None);
+
+        movies.Should().BeEquivalentTo([771, 603]);
+    }
+
+    [Fact]
     public async Task GetLastActivitiesAsync_MapsRelevantUtcCursorCaseInsensitively()
     {
         RecordingHandler handler = new(_ => JsonResponse("""

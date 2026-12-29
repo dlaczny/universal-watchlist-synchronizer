@@ -42,11 +42,14 @@ TMDB use the same provider IDs).
 
 # Popular Titles
 
-`GET /api/popular` returns JustWatch's popularity ranking for the region: 20 movies
-and 20 series. JustWatch only returns titles with a subscription, free, rent, or buy
-offer, so titles that are only in cinemas are left out, and so are watched movies.
-The ranking is kept for `JustWatch:PopularLifetime`, and after a failure the last
-one stays.
+`GET /api/popular` returns JustWatch's weekly streaming charts: 10 movies and 10 series
+that are popular in the region, and 15 of each that are popular in the world. Every
+title has a subscription, free, rent, or buy offer in the region, so titles that are
+only in cinemas are left out.
+
+The next titles of the chart take the places of watched movies (Plex, the Letterboxd
+diary, Trakt history) and of series whose aired episodes are all watched. The charts are
+kept for `JustWatch:PopularLifetime`, and after a failure the last ones stay.
 
 # Configuration
 

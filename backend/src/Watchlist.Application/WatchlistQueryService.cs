@@ -122,6 +122,18 @@ public sealed class WatchlistQueryService(
             .ToLookup(item => item.TmdbId!.Value);
     }
 
+    /// <summary>TMDB IDs of movies that are watched in Plex or have a diary entry.</summary>
+    internal async Task<HashSet<int>> GetWatchedMovieIdsAsync(CancellationToken cancellationToken)
+    {
+        IEnumerable<int> library = (await plexRepository.GetMoviesAsync(cancellationToken))
+            .Where(movie => movie.Watched && movie.TmdbId is not null)
+            .Select(movie => movie.TmdbId!.Value);
+        IEnumerable<int> diary = cleanupRepository is null
+            ? []
+            : (await cleanupRepository.GetAsync(cancellationToken)).Diary.Select(movie => movie.TmdbId);
+        return library.Concat(diary).ToHashSet();
+    }
+
     /// <summary>Series that the user follows or followed, by TMDB ID.</summary>
     internal async Task<ILookup<int, WatchlistItemDto>> GetKnownSeriesAsync(CancellationToken cancellationToken)
     {

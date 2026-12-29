@@ -147,7 +147,7 @@ public sealed class MovieRatingsTests
             """);
         IPopularTitlesClient client = CreateJustWatch(handler);
 
-        IReadOnlyList<PopularTitle>? titles = await client.GetAsync(false, "PL", [1773], CancellationToken.None);
+        IReadOnlyList<PopularTitle>? titles = await client.GetAsync(false, false, "PL", [1773], CancellationToken.None);
 
         PopularTitle title = titles.Should().ContainSingle().Subject;
         title.Title.TmdbId.Should().Be(1368337);
@@ -155,7 +155,7 @@ public sealed class MovieRatingsTests
         title.Offers.Subscription.Should().Equal("SkyShowtime");
         title.Offers.RentOrBuy.Should().Equal("Rakuten TV");
         title.Offers.Free.Should().BeEmpty();
-        handler.Body.Should().Contain("\"monetizationTypes\"").And.NotContain("CINEMA");
+        handler.Body.Should().Contain("WEEKLY_POPULARITY").And.Contain("streamingCharts(country: $country");
     }
 
     [Fact]
@@ -167,13 +167,13 @@ public sealed class MovieRatingsTests
         MovingTimeProvider time = new();
         IPopularTitlesClient client = CreateJustWatch(handler, time);
 
-        (await client.GetAsync(true, "PL", [], CancellationToken.None)).Should().BeEmpty();
-        (await client.GetAsync(true, "PL", [], CancellationToken.None)).Should().BeEmpty();
+        (await client.GetAsync(true, true, "PL", [], CancellationToken.None)).Should().BeEmpty();
+        (await client.GetAsync(true, true, "PL", [], CancellationToken.None)).Should().BeEmpty();
         handler.Calls.Should().Be(1);
         time.Current += TimeSpan.FromHours(4);
-        (await client.GetAsync(true, "PL", [], CancellationToken.None)).Should().BeEmpty();
+        (await client.GetAsync(true, true, "PL", [], CancellationToken.None)).Should().BeEmpty();
         handler.Calls.Should().Be(2);
-        (await client.GetAsync(false, "PL", [], CancellationToken.None)).Should().BeNull();
+        (await client.GetAsync(false, true, "PL", [], CancellationToken.None)).Should().BeNull();
     }
 
     [Fact]

@@ -58,10 +58,11 @@ public sealed class JustWatchCatalogClient(
         }
         """;
 
-    private const string PopularQuery =
+    // Watched titles leave gaps, so this reads more titles than are shown.
+    private const string ChartQuery =
         $$"""
-        query PopularTitles($country: Country!, $language: Language!, $filter: TitleFilter) {
-          popular: popularTitles(country: $country, filter: $filter, first: 50, sortBy: POPULAR) {
+        query Chart($country: Country!, $language: Language!, $filter: StreamingChartsFilter) {
+          popular: streamingCharts(country: $country, filter: $filter, first: 100) {
             edges {
               node {
                 ... on Movie { {{TitleFields}} }
@@ -72,8 +73,11 @@ public sealed class JustWatchCatalogClient(
         }
         """;
 
-    /// <summary>Ways to watch at home. The other ones are cinemas.</summary>
-    private static readonly string[] HomeOffers = ["FLATRATE", "FLATRATE_AND_BUY", "FREE", "ADS", "RENT", "BUY"];
+    /// <summary>Without a country the chart is that of the whole world.</summary>
+    private static readonly string WorldChartQuery = ChartQuery.Replace(
+        "streamingCharts(country: $country, ",
+        "streamingCharts(",
+        StringComparison.Ordinal);
 
     // JustWatch codes to the genre names that TMDB uses.
     private static readonly Dictionary<string, string> GenreNames = new(StringComparer.Ordinal)
@@ -157,6 +161,7 @@ public sealed class JustWatchCatalogClient(
 
     async Task<IReadOnlyList<PopularTitle>?> IPopularTitlesClient.GetAsync(
         bool series,
+        bool world,
         string region,
         IReadOnlyList<int> providerIds,
         CancellationToken cancellationToken)
@@ -167,13 +172,18 @@ public sealed class JustWatchCatalogClient(
         }
 
         DateTimeOffset now = timeProvider.GetUtcNow();
-        string key = $"{series}:{region}:{string.Join(',', providerIds)}";
+        string key = $"{series}:{world}:{region}:{string.Join(',', providerIds)}";
         if (popular.TryGetValue(key, out PopularEntry? cached) && cached.ExpiresAt > now)
         {
             return cached.Titles;
         }
 
-        IReadOnlyList<PopularTitle>? titles = await ReadPopularAsync(series, region, providerIds, cancellationToken);
+        IReadOnlyList<PopularTitle>? titles = await ReadPopularAsync(
+            series,
+            world,
+            region,
+            providerIds,
+            cancellationToken);
         // After a failure the last known titles stay for a while.
         popular[key] = titles is null
             ? new PopularEntry(cached?.Titles, now + options.Value.FailureBackoff)
@@ -183,20 +193,21 @@ public sealed class JustWatchCatalogClient(
 
     private async Task<IReadOnlyList<PopularTitle>?> ReadPopularAsync(
         bool series,
+        bool world,
         string region,
         IReadOnlyList<int> providerIds,
         CancellationToken cancellationToken)
     {
         using JsonDocument? document = await PostAsync(
-            PopularQuery,
+            world ? WorldChartQuery : ChartQuery,
             new
             {
                 country = region,
                 language = options.Value.Language,
                 filter = new
                 {
-                    objectTypes = new[] { series ? "SHOW" : "MOVIE" },
-                    monetizationTypes = HomeOffers
+                    objectType = series ? "SHOW" : "MOVIE",
+                    category = "WEEKLY_POPULARITY_SAME_CONTENT_TYPE"
                 }
             },
             cancellationToken);
