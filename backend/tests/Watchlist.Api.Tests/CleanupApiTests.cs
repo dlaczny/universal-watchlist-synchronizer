@@ -2,10 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Watchlist.Application;
 
 namespace Watchlist.Api.Tests;
@@ -15,14 +12,9 @@ public sealed class CleanupApiTests
     [Fact]
     public async Task Cleanup_ShowsScheduledTitlesUntilTheyAreKept()
     {
-        using SeededApiFactory seeded = new();
-        InMemoryCleanupRepository repository = new();
-        using WebApplicationFactory<Program> factory = seeded.WithWebHostBuilder(builder =>
-            builder.ConfigureTestServices(services =>
-            {
-                services.RemoveAll<IWatchedCleanupRepository>();
-                services.AddSingleton<IWatchedCleanupRepository>(repository);
-            }));
+        using SeededApiFactory factory = new();
+        InMemoryCleanupRepository repository =
+            (InMemoryCleanupRepository)factory.Services.GetRequiredService<IWatchedCleanupRepository>();
         HttpClient client = factory.CreateClient();
         JsonElement movie = (await client.GetFromJsonAsync<JsonElement[]>("/api/watchlist?collection=movie"))!
             .First(item => item.GetProperty("tmdbId").ValueKind == JsonValueKind.Number);
@@ -68,29 +60,5 @@ public sealed class CleanupApiTests
             "/api/cleanup/kept", new { mediaType, tmdbId, kept = true });
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    private sealed class InMemoryCleanupRepository : IWatchedCleanupRepository
-    {
-        private readonly HashSet<string> kept = [];
-
-        public WatchedCleanupState State { get; set; } = WatchedCleanupState.Empty;
-
-        public Task<WatchedCleanupState> GetAsync(CancellationToken cancellationToken) => Task.FromResult(State);
-
-        public Task SaveAsync(WatchedCleanupState state, CancellationToken cancellationToken)
-        {
-            State = state;
-            return Task.CompletedTask;
-        }
-
-        public Task<IReadOnlySet<string>> GetKeptAsync(CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlySet<string>>(kept);
-
-        public Task SetKeptAsync(string keepKey, bool keep, CancellationToken cancellationToken)
-        {
-            _ = keep ? kept.Add(keepKey) : kept.Remove(keepKey);
-            return Task.CompletedTask;
-        }
     }
 }

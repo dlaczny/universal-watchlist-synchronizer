@@ -65,8 +65,6 @@
     <string name="filters_runtime">Length</string>
     <string name="filters_rating">%1$s rating</string>
     <string name="filters_language">Original language</string>
-    <string name="filters_other">Other</string>
-    <string name="filters_unwatched">Not watched in Plex</string>
     <string name="rating_from">from %1$s</string>
     <string name="runtime_up_to">up to %1$d min</string>
     <string name="runtime_between">%1$d–%2$d min</string>
@@ -162,6 +160,7 @@
     <string name="series_offer">Download season %1$d?</string>
     <string name="series_offer_no">Not now</string>
     <string name="series_no_link">No link to %1$s in your services.</string>
+    <string name="row_watched">Watched</string>
     <string name="row_cleanup">To be deleted</string>
     <string name="cleanup_keep">Keep</string>
     <string name="cleanup_kept">Kept · undo</string>

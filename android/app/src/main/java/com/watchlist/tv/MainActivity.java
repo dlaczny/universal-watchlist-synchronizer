@@ -502,6 +502,7 @@ public final class MainActivity extends Activity {
         }
         addRow(scroll, rows, R.string.row_unavailable, Catalog.FILTER_UNAVAILABLE);
         addRow(scroll, rows, R.string.row_plex_only, Catalog.FILTER_PLEX_ONLY);
+        addRow(scroll, rows, R.string.row_watched, Catalog.FILTER_WATCHED);
         if (!television) {
             return scroll;
         }

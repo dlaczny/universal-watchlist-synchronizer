@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- The Android app shows watched movies only on a
+  ["Watched" shelf](architecture/watched_cleanup.md) and in search.
 - Added optional [deletion of watched titles](architecture/watched_cleanup.md), off by
   default, with a "To be deleted" shelf and a "Keep" button in the Android app.
 - Added optional [phone notifications](integrations/phone_notifications.md) about

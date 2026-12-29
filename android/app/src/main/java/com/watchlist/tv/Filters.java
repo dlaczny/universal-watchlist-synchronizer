@@ -28,11 +28,10 @@ final class Filters implements Serializable {
     Double letterboxd;
     Double imdb;
     String language;
-    boolean unwatched;
 
     /** Number of active filters, without the order. */
     int count() {
-        int count = genres.size() + (unwatched ? 1 : 0);
+        int count = genres.size();
         for (Object value : new Object[] {decade, runtime, rottenTomatoes, metacritic, letterboxd, imdb, language}) {
             if (value != null) {
                 count++;
@@ -51,7 +50,6 @@ final class Filters implements Serializable {
         letterboxd = null;
         imdb = null;
         language = null;
-        unwatched = false;
     }
 
     boolean matches(WatchlistItem item) {
@@ -63,8 +61,7 @@ final class Filters implements Serializable {
                 && atLeast(facts.metacritic, metacritic)
                 && atLeast(facts.letterboxd, letterboxd)
                 && atLeast(facts.imdb, imdb)
-                && (language == null || language.equals(facts.language))
-                && (!unwatched || !Boolean.TRUE.equals(facts.watched));
+                && (language == null || language.equals(facts.language));
     }
 
     /** Matching titles in the chosen order; the given order counts as newest first. */

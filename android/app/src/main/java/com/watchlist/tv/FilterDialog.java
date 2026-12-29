@@ -92,7 +92,6 @@ final class FilterDialog extends Dialog {
         Map<String, Integer> languageCounts = new HashMap<>();
         TreeSet<Integer> decades = new TreeSet<>(Collections.reverseOrder());
         boolean runtimes = false;
-        boolean watched = false;
         boolean tomatoes = false;
         boolean metacritic = false;
         boolean letterboxd = false;
@@ -109,7 +108,6 @@ final class FilterDialog extends Dialog {
                 decades.add(Filters.decadeOf(item.year()));
             }
             runtimes |= facts.runtimeMinutes != null;
-            watched |= Boolean.TRUE.equals(facts.watched);
             tomatoes |= facts.rottenTomatoes != null;
             metacritic |= facts.metacritic != null;
             letterboxd |= facts.letterboxd != null;
@@ -154,12 +152,6 @@ final class FilterDialog extends Dialog {
             languages.put(language, new Locale(language).getDisplayLanguage());
         }
         addChoice(R.string.filters_language, languages, () -> filters.language, value -> filters.language = value);
-
-        LinearLayout other = addSection(R.string.filters_other, watched);
-        if (watched) {
-            addChip(other, activity.getString(R.string.filters_unwatched), () -> filters.unwatched,
-                    () -> filters.unwatched = !filters.unwatched);
-        }
     }
 
     private void addRating(

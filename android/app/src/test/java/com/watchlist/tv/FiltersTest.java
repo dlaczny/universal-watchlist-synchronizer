@@ -49,9 +49,6 @@ public class FiltersTest {
         filters.clear();
         filters.language = "pl";
         assertEquals("lodz", ids());
-        filters.clear();
-        filters.unwatched = true;
-        assertEquals("unknown,lodz", ids());
     }
 
     @Test

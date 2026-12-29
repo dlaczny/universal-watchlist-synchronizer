@@ -189,6 +189,8 @@ final class Ui {
                 return context.getString(R.string.filter_streaming);
             case Catalog.FILTER_PLEX_ONLY:
                 return context.getString(R.string.filter_plex_only);
+            case Catalog.FILTER_WATCHED:
+                return context.getString(R.string.row_watched);
             case Catalog.FILTER_UNAVAILABLE:
                 return context.getString(R.string.filter_unavailable);
             default:

@@ -130,3 +130,27 @@ internal sealed class SeededMovieSearchClient : IMovieSearchClient
         ]);
     }
 }
+
+internal sealed class InMemoryCleanupRepository : IWatchedCleanupRepository
+{
+    private readonly HashSet<string> kept = [];
+
+    public WatchedCleanupState State { get; set; } = WatchedCleanupState.Empty;
+
+    public Task<WatchedCleanupState> GetAsync(CancellationToken cancellationToken) => Task.FromResult(State);
+
+    public Task SaveAsync(WatchedCleanupState state, CancellationToken cancellationToken)
+    {
+        State = state;
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlySet<string>> GetKeptAsync(CancellationToken cancellationToken)
+        => Task.FromResult<IReadOnlySet<string>>(kept);
+
+    public Task SetKeptAsync(string keepKey, bool keep, CancellationToken cancellationToken)
+    {
+        _ = keep ? kept.Add(keepKey) : kept.Remove(keepKey);
+        return Task.CompletedTask;
+    }
+}

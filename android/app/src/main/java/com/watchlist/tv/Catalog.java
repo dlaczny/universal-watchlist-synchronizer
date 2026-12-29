@@ -25,6 +25,8 @@ final class Catalog {
     static final String FILTER_STREAMING = "streaming";
     static final String FILTER_PLEX_ONLY = "plex_only";
     static final String FILTER_UNAVAILABLE = "unavailable";
+    /** Films that were already watched. They are left out of every other filter, but search finds them. */
+    static final String FILTER_WATCHED = "watched";
     /** Series from both Trakt sections: started ones with a next episode, and the watchlist. */
     static final String SERIES = "series";
     static final String SERIES_CONTINUE = "series:continue";
@@ -81,7 +83,7 @@ final class Catalog {
         candidates.addAll(List.of(PLEX, FILTER_PLEX_ONLY));
         candidates.addAll(moods(items));
         candidates.addAll(sagas(items));
-        candidates.addAll(List.of(FILTER_ALL, FILTER_UNAVAILABLE));
+        candidates.addAll(List.of(FILTER_ALL, FILTER_UNAVAILABLE, FILTER_WATCHED));
         return withTitles(items, candidates);
     }
 
@@ -116,7 +118,7 @@ final class Catalog {
     static List<String> sagas(List<WatchlistItem> items) {
         Map<String, Integer> sizes = new LinkedHashMap<>();
         for (WatchlistItem item : items) {
-            if (item.facts().sagaId != null) {
+            if (item.facts().sagaId != null && !isWatched(item)) {
                 String key = SAGA_PREFIX + item.facts().sagaId;
                 Integer size = sizes.get(key);
                 sizes.put(key, size == null ? 1 : size + 1);
@@ -183,7 +185,14 @@ final class Catalog {
         }
     }
 
+    private static boolean isWatched(WatchlistItem item) {
+        return item.series() == null && Boolean.TRUE.equals(item.facts().watched);
+    }
+
     static boolean matches(WatchlistItem item, String filter) {
+        if (isWatched(item) || FILTER_WATCHED.equals(filter)) {
+            return isWatched(item) && FILTER_WATCHED.equals(filter);
+        }
         if (FILTER_RECENT.equals(filter)) {
             return !libraryAddedAt(item).isEmpty();
         }
@@ -197,7 +206,6 @@ final class Catalog {
         }
         if (filter.startsWith(MOOD_PREFIX)) {
             return !services.isEmpty()
-                    && !Boolean.TRUE.equals(item.facts().watched)
                     && item.facts().moods.contains(filter.substring(MOOD_PREFIX.length()));
         }
         boolean plexOnly = WatchlistItem.MEMBERSHIP_PLEX_ONLY.equals(item.libraryMembership());

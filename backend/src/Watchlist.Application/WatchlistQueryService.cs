@@ -15,7 +15,8 @@ public sealed class WatchlistQueryService(
     IMovieThemesRepository? themesRepository = null,
     ISeriesLinkClient? seriesLinkClient = null,
     ISeriesLibraryCache? seriesLibrary = null,
-    RecentlyWatchedEpisodes? recentlyWatched = null)
+    RecentlyWatchedEpisodes? recentlyWatched = null,
+    IWatchedCleanupRepository? cleanupRepository = null)
 {
     public WatchlistQueryService(IWatchlistReadRepository repository)
         : this(
@@ -223,6 +224,10 @@ public sealed class WatchlistQueryService(
         ILookup<int, PlexMovieDto> library = (await plexRepository.GetMoviesAsync(cancellationToken))
             .Where(movie => movie.TmdbId is not null)
             .ToLookup(movie => movie.TmdbId!.Value);
+        ILookup<int, DateTimeOffset> diary = (cleanupRepository is null
+                ? []
+                : (await cleanupRepository.GetAsync(cancellationToken)).Diary)
+            .ToLookup(movie => movie.TmdbId, movie => movie.WatchedAt);
 
         return items
             .Select(item => item.TmdbId is not int tmdbId
@@ -230,10 +235,11 @@ public sealed class WatchlistQueryService(
                 : AddThemes(item, themes?.GetValueOrDefault(tmdbId), ratings?.GetValueOrDefault(tmdbId)?.Ratings) with
                 {
                     Ratings = ratings?.GetValueOrDefault(tmdbId)?.Ratings,
-                    Watched = item.Watched
-                        ?? (item.AvailabilityStatus == "available_on_plex"
-                            ? library[tmdbId].Any(movie => movie.Watched)
-                            : null),
+                    Watched = item.AvailabilityStatus == "available_on_plex"
+                        ? library[tmdbId].Any(movie => movie.Watched
+                            // An older entry means that the movie was downloaded to be watched again.
+                            || diary[tmdbId].Any(watchedAt => watchedAt >= movie.AddedAt))
+                        : item.Watched,
                     LibraryAddedAt = item.LibraryAddedAt
                         ?? (item.AvailabilityStatus == "available_on_plex"
                             ? library[tmdbId].Max(movie => movie.AddedAt)

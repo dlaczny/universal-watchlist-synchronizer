@@ -648,6 +648,44 @@ public sealed class WatchlistQueryServiceTests
             seriesLinkClient: links);
     }
 
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(-1, false)]
+    public async Task GetItemsAsync_MovieInTheDiaryIsWatchedWhenItsFileIsOlder(int daysAfterDownload, bool expected)
+    {
+        DateTimeOffset addedAt = DateTimeOffset.Parse("2026-11-01T12:00:00Z");
+        PlexMovieDto movie = new("42", "Movie", 1981, "1", "Movies", null, null, 764, null) { AddedAt = addedAt };
+        WatchlistQueryService service = new(
+            new StubWatchlistReadRepository([]),
+            new StubPlexMovieInventoryRepository([movie]),
+            new StubTvShowReadRepository([]),
+            cleanupRepository: new StubDiary(new WatchedMovie(764, addedAt.AddDays(daysAfterDownload))));
+
+        IReadOnlyList<WatchlistItemDto> items = await service.GetItemsAsync(
+            new WatchlistQuery(
+                WatchlistCollection.Movie,
+                new HashSet<AvailabilityStatus> { AvailabilityStatus.AvailableOnPlex },
+                WatchlistSort.AddedDescending),
+            CancellationToken.None);
+
+        items.Should().ContainSingle().Which.Watched.Should().Be(expected);
+    }
+
+    private sealed class StubDiary(WatchedMovie movie) : IWatchedCleanupRepository
+    {
+        public Task<WatchedCleanupState> GetAsync(CancellationToken cancellationToken)
+            => Task.FromResult(WatchedCleanupState.Empty with { Diary = [movie] });
+
+        public Task SaveAsync(WatchedCleanupState state, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+
+        public Task<IReadOnlySet<string>> GetKeptAsync(CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+
+        public Task SetKeptAsync(string keepKey, bool kept, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+    }
+
     private sealed class StubServiceSelection(IReadOnlyList<int> selection) : IStreamingServiceSelectionRepository
     {
         public Task<IReadOnlyList<int>?> GetAsync(CancellationToken cancellationToken)
@@ -790,7 +828,7 @@ public sealed class WatchlistQueryServiceTests
 
         public Task<IReadOnlyList<PlexMovieDto>> GetMoviesAsync(CancellationToken cancellationToken)
         {
-            return Task.FromResult<IReadOnlyList<PlexMovieDto>>([]);
+            return Task.FromResult<IReadOnlyList<PlexMovieDto>>(unmatchedMovies);
         }
 
         public Task<IReadOnlyList<PlexMovieDto>> GetUnmatchedMoviesAsync(CancellationToken cancellationToken)

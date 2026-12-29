@@ -81,6 +81,8 @@ public sealed class SeededApiFactory(
             services.RemoveAll<IMovieThemesRepository>();
             services.RemoveAll<IMovieThemesClient>();
             services.RemoveAll<IStreamingServiceSelectionRepository>();
+            services.RemoveAll<IWatchedCleanupRepository>();
+            services.AddSingleton<IWatchedCleanupRepository, InMemoryCleanupRepository>();
             services.RemoveAll<IStreamingCatalogClient>();
             services.RemoveAll<IMovieRatingsSource>();
             services.RemoveAll<IMovieSearchClient>();

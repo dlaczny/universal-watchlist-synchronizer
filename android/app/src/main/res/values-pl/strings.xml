@@ -68,8 +68,6 @@
     <string name="filters_runtime">Czas trwania</string>
     <string name="filters_rating">Ocena %1$s</string>
     <string name="filters_language">Język oryginału</string>
-    <string name="filters_other">Inne</string>
-    <string name="filters_unwatched">Nieobejrzane w Plexie</string>
     <string name="rating_from">od %1$s</string>
     <string name="runtime_up_to">do %1$d min</string>
     <string name="runtime_between">%1$d–%2$d min</string>
@@ -167,6 +165,7 @@
     <string name="series_offer">Pobrać sezon %1$d?</string>
     <string name="series_offer_no">Nie teraz</string>
     <string name="series_no_link">Brak linku do %1$s w Twoich serwisach.</string>
+    <string name="row_watched">Obejrzane</string>
     <string name="row_cleanup">Do usunięcia</string>
     <string name="cleanup_keep">Zachowaj</string>
     <string name="cleanup_kept">Zachowane · cofnij</string>

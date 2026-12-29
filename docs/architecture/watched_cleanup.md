@@ -66,6 +66,13 @@ A deleted movie or series stays in Radarr or Sonarr without monitoring, so impor
 lists do not download it again. [Automatic seasons](../integrations/sonarr.md) skip
 deleted seasons. A download that the user starts in the app still works.
 
+# Watched Shelf
+
+Whatever the disk usage is, the app moves watched movies in Plex from every other row
+and filter to the "Watched" shelf. Search still finds them. A movie counts as watched
+when Plex says so, or when the Letterboxd diary has it after its file was added. The
+diary is stored by the hourly run, so it counts only with `Cleanup:Enabled=true`.
+
 # State
 
 The settings collection has two documents: `watched_cleanup` with the schedule,

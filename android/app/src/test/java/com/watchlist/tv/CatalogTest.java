@@ -90,9 +90,9 @@ public class CatalogTest {
                 themed("1", "available_on_plex", true, "1962-10-07", "x"),
                 themed("2", "not_on_plex", null, "1963-10-10", "x"));
         assertEquals(List.of("saga:645"), Catalog.sagas(films));
-        assertEquals("1,2,3", ids(Catalog.filter(films, "saga:645")));
+        assertEquals("2,3", ids(Catalog.filter(films, "saga:645")));
         assertEquals("James Bond", Catalog.sagaName(films, "saga:645"));
-        assertEquals(List.of(), Catalog.sagas(films.subList(0, 1)));
+        assertEquals(List.of(), Catalog.sagas(films.subList(0, 2)));
     }
 
     @Test
@@ -106,6 +106,21 @@ public class CatalogTest {
         assertEquals(List.of(), Catalog.moods(films));
         films.add(themed("5", "available_on_plex", null, null, "suspense"));
         assertEquals(List.of("mood:suspense"), Catalog.moods(films));
+    }
+
+    @Test
+    public void watchedFilms_areOnlyOnTheirShelf() {
+        List<WatchlistItem> films = List.of(
+                themed("1", "available_on_plex", true, null, "x"),
+                themed("2", "available_on_plex", false, null, "x"));
+
+        assertEquals("1", ids(Catalog.filter(films, Catalog.FILTER_WATCHED)));
+        for (String filter : List.of(Catalog.PLEX, Catalog.FILTER_ALL, Catalog.FILTER_AVAILABLE)) {
+            assertEquals("2", ids(Catalog.filter(films, filter)));
+        }
+        assertEquals("1", ids(Catalog.search(films, "1")));
+        assertEquals(List.of(Catalog.FILTER_AVAILABLE, Catalog.PLEX, Catalog.FILTER_ALL, Catalog.FILTER_WATCHED),
+                Catalog.filters(films));
     }
 
     private static WatchlistItem themed(
