@@ -288,6 +288,18 @@ public static class DependencyInjection
             services.AddHostedService<ReadyToWatchHostedService>();
         }
 
+        services.AddSingleton<IWatchedCleanupRepository, MongoWatchedCleanupRepository>();
+        // A search asks every indexer before it answers.
+        services.AddHttpClient<IStoredTitlesClient, StoredTitlesClient>(httpClient =>
+            httpClient.Timeout = TimeSpan.FromMinutes(3));
+        services.AddHttpClient<IPlaybackClient, PlexPlaybackClient>(httpClient =>
+            httpClient.Timeout = TimeSpan.FromSeconds(60));
+        services.AddHttpClient<IMovieDiaryClient, LetterboxdDiaryClient>(httpClient =>
+            httpClient.Timeout = TimeSpan.FromSeconds(30));
+        services.AddTransient<WatchedCleanupService>();
+        services.Configure<CleanupOptions>(configuration.GetSection(CleanupOptions.SectionName));
+        services.AddHostedService<WatchedCleanupHostedService>();
+
         services.AddOptions<MdbListOptions>()
             .Bind(configuration.GetSection(MdbListOptions.SectionName))
             .Validate(

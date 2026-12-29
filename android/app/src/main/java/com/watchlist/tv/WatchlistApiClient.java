@@ -63,6 +63,19 @@ public final class WatchlistApiClient {
         return parseStreamingServices(response.requireSuccess());
     }
 
+    Cleanup getCleanup() throws IOException, JSONException {
+        return Cleanup.parse(get("/api/cleanup"), baseUrl);
+    }
+
+    /** Protects a movie or a whole series from the automatic deletion, or takes that back. */
+    void setKept(WatchlistItem item, boolean kept) throws IOException, JSONException {
+        JSONObject request = new JSONObject()
+                .put("mediaType", item.series() == null ? "movie" : "tv")
+                .put("tmdbId", Cleanup.tmdbId(item))
+                .put("kept", kept);
+        send("PUT", "/api/cleanup/kept", request.toString()).requireSuccess();
+    }
+
     static List<StreamingService> parseStreamingServices(String json) throws JSONException {
         JSONArray array = new JSONArray(json);
         List<StreamingService> services = new ArrayList<>();
@@ -140,7 +153,7 @@ public final class WatchlistApiClient {
         return parseItems(json, null);
     }
 
-    private static List<WatchlistItem> parseItems(String json, String baseUrl) throws JSONException {
+    static List<WatchlistItem> parseItems(String json, String baseUrl) throws JSONException {
         JSONArray array = new JSONArray(json);
         List<WatchlistItem> items = new ArrayList<>();
 

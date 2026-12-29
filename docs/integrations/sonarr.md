@@ -40,7 +40,8 @@ are `404 not_found`, `503 not_configured`, and `502 unavailable`.
   names the limit as `maxSeason`, and a later season returns `too_far_ahead`.
 - `estimatedEpisodeBytes` comes from the downloaded episodes in the same quality
   profile.
-- Nothing is ever removed from Sonarr.
+- Requests never remove anything from Sonarr. Only the optional
+  [Watched Cleanup](../architecture/watched_cleanup.md) deletes files.
 
 # Automatic Seasons
 

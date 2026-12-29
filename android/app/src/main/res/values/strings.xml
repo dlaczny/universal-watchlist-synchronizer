@@ -162,4 +162,10 @@
     <string name="series_offer">Download season %1$d?</string>
     <string name="series_offer_no">Not now</string>
     <string name="series_no_link">No link to %1$s in your services.</string>
+    <string name="row_cleanup">To be deleted</string>
+    <string name="cleanup_keep">Keep</string>
+    <string name="cleanup_kept">Kept · undo</string>
+    <string name="cleanup_scheduled">Watched, so it will be deleted from the disk on %1$s. Choose “Keep” to leave it.</string>
+    <string name="cleanup_kept_message">It will not be deleted automatically.</string>
+    <string name="cleanup_failed">The change was not saved. Try again later.</string>
 </resources>

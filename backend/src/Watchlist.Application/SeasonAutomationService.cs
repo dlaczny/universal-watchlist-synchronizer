@@ -14,7 +14,8 @@ public sealed class SeasonAutomationService(
     ISeriesDownloadClient downloadClient,
     SeriesRequestService requestService,
     RecentlyWatchedEpisodes recent,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IWatchedCleanupRepository? cleanupRepository = null)
 {
     /// <summary>The next season starts when this many episodes or fewer are left.</summary>
     private const int EpisodesLeft = 2;
@@ -130,6 +131,10 @@ public sealed class SeasonAutomationService(
             return [];
         }
 
+        // A season removed after it was watched must not come back by itself.
+        HashSet<string> removed = cleanupRepository is null
+            ? []
+            : (await cleanupRepository.GetAsync(cancellationToken)).Removed.Select(title => title.Key).ToHashSet();
         IReadOnlyList<int>? selection = await selectionRepository.GetAsync(cancellationToken);
         DateTimeOffset now = timeProvider.GetUtcNow();
         List<PlannedSeason> plan = [];
@@ -141,7 +146,8 @@ public sealed class SeasonAutomationService(
             if (show is not null)
             {
                 plan.AddRange(SeasonsToWatch(show, now)
-                    .Where(season => followed.Seasons.All(requested => requested.SeasonNumber != season.SeasonNumber))
+                    .Where(season => followed.Seasons.All(requested => requested.SeasonNumber != season.SeasonNumber)
+                        && !removed.Contains($"season:{followed.TmdbId}:{season.SeasonNumber}"))
                     .Select(season => new PlannedSeason(
                         followed.TmdbId,
                         show.Title,

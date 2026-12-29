@@ -167,4 +167,10 @@
     <string name="series_offer">Pobrać sezon %1$d?</string>
     <string name="series_offer_no">Nie teraz</string>
     <string name="series_no_link">Brak linku do %1$s w Twoich serwisach.</string>
+    <string name="row_cleanup">Do usunięcia</string>
+    <string name="cleanup_keep">Zachowaj</string>
+    <string name="cleanup_kept">Zachowane · cofnij</string>
+    <string name="cleanup_scheduled">Obejrzane, więc zniknie z dysku %1$s. Wybierz „Zachowaj”, aby zostało.</string>
+    <string name="cleanup_kept_message">Nie zostanie usunięte automatycznie.</string>
+    <string name="cleanup_failed">Nie udało się zapisać zmiany. Spróbuj później.</string>
 </resources>

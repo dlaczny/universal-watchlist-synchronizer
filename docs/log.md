@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- Added optional [deletion of watched titles](architecture/watched_cleanup.md), off by
+  default, with a "To be deleted" shelf and a "Keep" button in the Android app.
 - Added optional [phone notifications](integrations/phone_notifications.md) about
   finished movies and whole seasons.
 - The Android app adds next episodes to the "continue watching" row of the TV

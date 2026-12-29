@@ -45,6 +45,10 @@ services:
       Sonarr__AutomaticSeasons: ${SONARR_AUTOMATIC_SEASONS:-true}
       # Optional: a webhook that shows "ready to watch" messages on the phone, on local time.
       Notifications__WebhookUrl: ${NOTIFY_WEBHOOK_URL:-}
+      # Optional: the public Letterboxd feed with the dates of watched movies.
+      Letterboxd__DiaryUrl: ${LETTERBOXD_DIARY_URL:-}
+      # Watched titles are deleted for good only with true. See docs/architecture/watched_cleanup.md.
+      Cleanup__Enabled: ${WATCHED_CLEANUP_ENABLED:-false}
       TZ: ${TZ:-Europe/Warsaw}
       # Set TRAKT_ENABLED=true and TRAKT_CLIENT_ID to turn TV shows on.
       Trakt__Enabled: ${TRAKT_ENABLED:-false}

@@ -67,6 +67,7 @@ public final class MainActivity extends Activity {
 
     // Survives rotation, so the screen does not start empty.
     private static List<WatchlistItem> items = List.of();
+    private static Cleanup cleanup = Cleanup.NONE;
     private static long loadedAt;
     private static boolean outdated;
 
@@ -203,11 +204,12 @@ public final class MainActivity extends Activity {
         inBackground(() -> {
             try {
                 List<WatchlistItem> loaded = apiClient.getWatchlist();
+                Cleanup loadedCleanup = loadCleanup();
                 onMain(() -> {
                     loading = false;
                     loadedAt = SystemClock.elapsedRealtime();
                     outdated = false;
-                    show(loaded);
+                    show(loaded, loadedCleanup);
                     openRequested();
                     refreshAvailability();
                 });
@@ -233,7 +235,7 @@ public final class MainActivity extends Activity {
             try {
                 if (apiClient.refreshAvailability().ranPlexSync()) {
                     List<WatchlistItem> loaded = apiClient.getWatchlist();
-                    onMain(() -> show(loaded));
+                    onMain(() -> show(loaded, cleanup));
                 }
             } catch (Exception ignored) {
                 // Cached data is already visible.
@@ -241,10 +243,21 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void show(List<WatchlistItem> loaded) {
+    /** The titles stay visible also when only this part cannot be read. */
+    private Cleanup loadCleanup() {
+        try {
+            return apiClient.getCleanup();
+        } catch (Exception exception) {
+            return Cleanup.NONE;
+        }
+    }
+
+    private void show(List<WatchlistItem> loaded, Cleanup loadedCleanup) {
         boolean wasEmpty = items.isEmpty();
-        boolean changed = !signature(loaded).equals(signature(items));
+        boolean changed = !signature(loaded).equals(signature(items))
+                || !signature(loadedCleanup.items).equals(signature(cleanup.items));
         items = loaded;
+        cleanup = loadedCleanup;
         if (!changed) {
             return;
         }
@@ -472,6 +485,7 @@ public final class MainActivity extends Activity {
             renderHero(pick);
         }
         addRow(scroll, rows, 0, Catalog.SERIES_CONTINUE);
+        addCards(scroll, rows, getString(R.string.row_cleanup), cleanup.items, false, null);
         addRow(scroll, rows, R.string.row_streaming, Catalog.FILTER_STREAMING);
         addRow(scroll, rows, R.string.row_recent, Catalog.FILTER_RECENT);
         addRow(scroll, rows, R.string.row_series_watchlist, Catalog.SERIES_WATCHLIST);
@@ -613,6 +627,23 @@ public final class MainActivity extends Activity {
                 rowItems.add(item);
             }
         }
+        addCards(
+                scroll,
+                rows,
+                titleId == 0 ? filterName(rowFilter) : getString(titleId),
+                rowItems,
+                recent,
+                all.size() > rowItems.size() && !recent ? rowFilter : null);
+    }
+
+    /** Adds a row of posters. With a filter, its last card opens all titles of that filter. */
+    private void addCards(
+            ScrollView scroll,
+            LinearLayout rows,
+            String name,
+            List<WatchlistItem> rowItems,
+            boolean showAdded,
+            String moreFilter) {
         if (rowItems.isEmpty()) {
             return;
         }
@@ -622,7 +653,7 @@ public final class MainActivity extends Activity {
         block.setOrientation(LinearLayout.VERTICAL);
         block.setClipChildren(false);
         TextView title = Ui.text(this, 18, Ui.TEXT, true);
-        title.setText(titleId == 0 ? filterName(rowFilter) : getString(titleId));
+        title.setText(name);
         title.setPadding(edge, dp(16), edge, dp(2));
         block.addView(title);
 
@@ -640,7 +671,7 @@ public final class MainActivity extends Activity {
         for (WatchlistItem item : rowItems) {
             PosterCard card = rowCard(cards, cardWidth);
             card.show(item, cardWidth);
-            if (recent && item.series() != null) {
+            if (showAdded && item.series() != null) {
                 card.showEpisode(addedName(item.series().added));
             }
             card.setOnClickListener(view -> openDetails(item));
@@ -653,12 +684,12 @@ public final class MainActivity extends Activity {
                 }
             });
         }
-        if (all.size() > rowItems.size() && !recent) {
+        if (moreFilter != null) {
             PosterCard more = rowCard(cards, cardWidth);
             more.showMore(getString(R.string.row_more));
             more.setOnClickListener(view -> {
-                BrowseTab tab = rowFilter.startsWith(Catalog.SERIES) ? series : movies;
-                tab.source = rowFilter;
+                BrowseTab tab = moreFilter.startsWith(Catalog.SERIES) ? series : movies;
+                tab.source = moreFilter;
                 tab.filters.clear();
                 showSection(tab.series ? SERIES : MOVIES);
             });

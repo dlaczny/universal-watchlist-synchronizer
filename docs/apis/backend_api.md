@@ -126,6 +126,20 @@ A request returns `status=added|search_started|already_downloaded`, `503` with
 `not_configured` without a Radarr key, or `502` with `unavailable`. These routes
 have no sign-in, so the API must stay inside the home network.
 
+# Watched Cleanup
+
+[Watched Cleanup](../architecture/watched_cleanup.md) explains the rules.
+
+- `GET /api/cleanup` returns `enabled`, `kept` (keys such as `movie:603` and
+  `series:1396`), `scheduled` (`key`, `keepKey`, `title`, `bytes`, `removeAt`, and
+  `item` as in browse results, or null), and `removed`.
+- `GET /api/cleanup/preview` lists started and watched titles with what the rules say
+  about each now, whatever the disk usage is. With `sources=true` it also searches the
+  indexers, which takes minutes. It changes nothing. When a source cannot be read it
+  returns `502`.
+- `PUT /api/cleanup/kept` with `mediaType` (`movie` or `tv`), `tmdbId`, and `kept`
+  protects a movie or a whole series, or takes that back.
+
 # Movie Sync
 
 `POST /api/sync/movies` is the production source-refresh operation. It runs:

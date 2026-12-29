@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
+import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -44,6 +45,9 @@ public final class DetailsActivity extends Activity {
     private SeriesDialog seriesDialog;
     /** Episodes marked on this screen, which one press takes back. */
     private List<SeriesInfo.Episode> undoable = List.of();
+
+    /** Null until it is read, or when the server cannot tell. */
+    private Cleanup cleanup;
 
     private ImageView backdropView;
     private ImageView posterView;
@@ -256,9 +260,11 @@ public final class DetailsActivity extends Activity {
         apiExecutor.execute(() -> {
             try {
                 WatchlistItemDetails details = apiClient.getWatchlistItemDetails(item.id());
+                Cleanup loaded = loadCleanup();
                 onMain(() -> {
+                    cleanup = loaded;
                     render(details);
-                    showMessage(details.isPlexOnly() ? getString(R.string.message_plex_only_detail) : "");
+                    showMessage(restingMessage(details));
                     renderActions(details);
                     offerNextSeason(details);
                 });
@@ -269,6 +275,23 @@ public final class DetailsActivity extends Activity {
                 });
             }
         });
+    }
+
+    private Cleanup loadCleanup() {
+        try {
+            return apiClient.getCleanup();
+        } catch (Exception exception) {
+            return null;
+        }
+    }
+
+    private String restingMessage(WatchlistItemDetails details) {
+        long removeAt = cleanup == null ? 0 : cleanup.removeAt(item);
+        if (removeAt > 0) {
+            return getString(R.string.cleanup_scheduled, DateUtils.formatDateTime(
+                    this, removeAt, DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_NO_YEAR));
+        }
+        return details.isPlexOnly() ? getString(R.string.message_plex_only_detail) : "";
     }
 
     private void onMain(Runnable work) {
@@ -347,6 +370,7 @@ public final class DetailsActivity extends Activity {
             addButton(seasons);
         }
         addWatchedAction(details.series());
+        addKeepAction(details);
         if (!Catalog.isSeries(item)
                 && !details.isInLibrary()
                 && details.streamingLinks().isEmpty()
@@ -399,6 +423,42 @@ public final class DetailsActivity extends Activity {
             watched.setOnClickListener(view -> mark(List.of(series.next), false));
             addButton(watched);
         }
+    }
+
+    /** Titles on the disk can be protected from the automatic deletion. */
+    private void addKeepAction(WatchlistItemDetails details) {
+        if (cleanup == null || !details.isInLibrary() || Cleanup.key(item) == null) {
+            return;
+        }
+        boolean kept = cleanup.isKept(item);
+        TextView button = Ui.button(
+                this, getString(kept ? R.string.cleanup_kept : R.string.cleanup_keep), Ui.SURFACE_HIGH, Ui.TEXT);
+        button.setOnClickListener(view -> {
+            boolean keep = !cleanup.isKept(item);
+            button.setEnabled(false);
+            apiExecutor.execute(() -> {
+                boolean saved;
+                try {
+                    apiClient.setKept(item, keep);
+                    saved = true;
+                } catch (Exception exception) {
+                    saved = false;
+                }
+                boolean result = saved;
+                onMain(() -> {
+                    button.setEnabled(true);
+                    if (!result) {
+                        showMessage(getString(R.string.cleanup_failed));
+                        return;
+                    }
+                    cleanup.setKept(item, keep);
+                    button.setText(keep ? R.string.cleanup_kept : R.string.cleanup_keep);
+                    showMessage(keep ? getString(R.string.cleanup_kept_message) : restingMessage(details));
+                    MainActivity.reloadOnReturn();
+                });
+            });
+        });
+        addButton(button);
     }
 
     private void mark(List<SeriesInfo.Episode> episodes, boolean takeBack) {

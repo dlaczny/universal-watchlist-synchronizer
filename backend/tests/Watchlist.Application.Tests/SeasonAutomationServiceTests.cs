@@ -14,6 +14,7 @@ public sealed class SeasonAutomationServiceTests
     private readonly FixedTimeProvider time = new();
     private readonly Dictionary<LibraryEpisode, LibraryItem> library = new() { [new(999, 1, 1)] = new("x") };
     private List<TvShow> shows = [CreateShow(1, watched: 0)];
+    private string? removedSeason;
 
     [Fact]
     public async Task RunAsync_LeavesSeriesFromTheFirstRunAlone()
@@ -52,6 +53,18 @@ public sealed class SeasonAutomationServiceTests
         await RunAsync();
 
         client.Requested.Should().Equal(seasons.Select(season => (2, season)));
+    }
+
+    [Fact]
+    public async Task RunAsync_DoesNotBringBackASeasonThatTheCleanupRemoved()
+    {
+        await RunAsync();
+        shows.Add(CreateShow(2, 2));
+        removedSeason = "season:2:1";
+
+        await RunAsync();
+
+        client.Requested.Should().Equal((2, 2));
     }
 
     [Fact]
@@ -210,7 +223,28 @@ public sealed class SeasonAutomationServiceTests
             client,
             new SeriesRequestService(client, repositoryOfShows, recent),
             recent,
-            time);
+            time,
+            new StubCleanup(removedSeason));
+    }
+
+    private sealed class StubCleanup(string? removed) : IWatchedCleanupRepository
+    {
+        public Task<WatchedCleanupState> GetAsync(CancellationToken cancellationToken)
+        {
+            return Task.FromResult(WatchedCleanupState.Empty with
+            {
+                Removed = removed is null ? [] : [new RemovedTitle(removed, "Show", 1, Now)]
+            });
+        }
+
+        public Task SaveAsync(WatchedCleanupState state, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+
+        public Task<IReadOnlySet<string>> GetKeptAsync(CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+
+        public Task SetKeptAsync(string keepKey, bool kept, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
     }
 
     /// <summary>Creates three seasons with four aired episodes each.</summary>

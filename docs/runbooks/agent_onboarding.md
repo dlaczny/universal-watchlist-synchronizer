@@ -30,6 +30,8 @@ Read, in order:
 - Keep planning side-effect free and preserve stable reason codes.
 - Delete Radarr files only for an exact TMDB removal carrying a published
   Letterboxd watched event and only when the watched-file gate is enabled.
+- The backend deletes media files only through [Watched Cleanup](../architecture/watched_cleanup.md),
+  which stays off without `Cleanup__Enabled`.
 - Never mutate Plex library media.
 - Preserve unmanaged Radarr and Plex-watchlist rows except for the explicit
   watched and manually observed Radarr-removal authorizations.
