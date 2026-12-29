@@ -15,7 +15,8 @@ namespace Watchlist.Infrastructure;
 public sealed class TraktTvClient(
     IHttpClientFactory httpClientFactory,
     IOptions<TraktOptions> options,
-    TimeProvider? timeProvider = null) : ITraktTvClient, ITraktProgressClient, ITraktHistoryClient
+    TimeProvider? timeProvider = null) : ITraktTvClient, ITraktProgressClient, ITraktHistoryClient,
+    ITraktMovieHistoryClient
 {
     public const string HttpClientName = "TraktTv";
 
@@ -273,8 +274,7 @@ public sealed class TraktTvClient(
             .ToArray();
     }
 
-    /// <summary>TMDB IDs of every movie in the watch history.</summary>
-    public async Task<IReadOnlySet<int>> GetWatchedMovieIdsAsync(
+    public async Task<IReadOnlyDictionary<int, DateTimeOffset>> GetWatchedMoviesAsync(
         string accessToken,
         CancellationToken cancellationToken)
     {
@@ -284,7 +284,32 @@ public sealed class TraktTvClient(
             page => $"/sync/watched/movies?page={page}&limit={pageSize}",
             movie => MapShowIds(movie.Movie?.Ids).TraktId,
             cancellationToken).ConfigureAwait(false);
-        return movies.Select(movie => movie.Movie!.Ids!.Tmdb).OfType<int>().ToHashSet();
+        return movies
+            .Where(movie => movie.Movie!.Ids!.Tmdb is not null)
+            .GroupBy(movie => movie.Movie!.Ids!.Tmdb!.Value)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Max(movie => movie.LastWatchedAt ?? throw new TraktParseException()).ToUniversalTime());
+    }
+
+    public async Task<bool> AddMovieAsync(string accessToken, MoviePlay play, CancellationToken cancellationToken)
+    {
+        object body = new
+        {
+            movies = new[] { new { watched_at = play.WatchedAt.UtcDateTime, ids = new { tmdb = play.TmdbId } } }
+        };
+        using HttpClient httpClient = CreateHttpClient();
+        using HttpResponseMessage response = await SendAsync(
+            httpClient,
+            "/sync/history",
+            accessToken,
+            cancellationToken,
+            body).ConfigureAwait(false);
+        EnsureSuccess(response);
+        HistoryChangeResponse result = await ReadJsonAsync<HistoryChangeResponse>(
+            response,
+            cancellationToken).ConfigureAwait(false);
+        return (result.Added?.Movies ?? throw new TraktParseException()) > 0;
     }
 
     public async Task<IReadOnlyList<TraktUpNextShow>> GetUpNextAsync(
@@ -869,7 +894,14 @@ public sealed class TraktTvClient(
         [property: JsonPropertyName("tvdb")] int? Tvdb,
         [property: JsonPropertyName("tmdb")] int? Tmdb = null);
 
+    private sealed record HistoryChangeResponse(
+        [property: JsonPropertyName("added")] HistoryCountsResponse? Added);
+
+    private sealed record HistoryCountsResponse(
+        [property: JsonPropertyName("movies")] int? Movies);
+
     private sealed record WatchedMovieResponse(
+        [property: JsonPropertyName("last_watched_at")] DateTimeOffset? LastWatchedAt,
         [property: JsonPropertyName("movie")] MovieResponse? Movie);
 
     private sealed record MovieResponse(

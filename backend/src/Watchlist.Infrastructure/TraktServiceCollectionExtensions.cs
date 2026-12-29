@@ -54,7 +54,9 @@ internal static class TraktServiceCollectionExtensions
         services.AddSingleton<ITraktTvClient>(provider => provider.GetRequiredService<TraktTvClient>());
         services.AddSingleton<ITraktProgressClient>(provider => provider.GetRequiredService<TraktTvClient>());
         services.AddSingleton<ITraktHistoryClient>(provider => provider.GetRequiredService<TraktTvClient>());
+        services.AddSingleton<ITraktMovieHistoryClient>(provider => provider.GetRequiredService<TraktTvClient>());
         services.AddSingleton<EpisodeHistoryService>();
+        services.AddSingleton<MovieHistoryService>();
         services.AddSingleton<IWatchedMoviesSource, TraktWatchedMovies>();
         services.AddSingleton(provider => new TraktConnectionService(
             provider.GetRequiredService<ITraktConnectionRepository>(),
@@ -74,6 +76,17 @@ internal static class TraktServiceCollectionExtensions
         if (configuration.GetValue<bool>($"{TraktOptions.SectionName}:{nameof(TraktOptions.SavePlexHistory)}"))
         {
             services.AddHostedService<PlexHistoryHostedService>();
+        }
+
+        if (configuration.GetValue<bool>($"{TraktOptions.SectionName}:{nameof(TraktOptions.SaveLetterboxdDiary)}")
+            && !string.IsNullOrWhiteSpace(
+                configuration[$"{LetterboxdOptions.SectionName}:{nameof(LetterboxdOptions.DiaryUrl)}"]))
+        {
+            services.AddHttpClient<IDiaryEntryClient, LetterboxdDiaryClient>(httpClient =>
+                httpClient.Timeout = TimeSpan.FromSeconds(30));
+            services.AddSingleton<IDiaryHistoryRepository, MongoDiaryHistoryRepository>();
+            services.AddSingleton<DiaryHistoryService>();
+            services.AddHostedService<DiaryHistoryHostedService>();
         }
     }
 

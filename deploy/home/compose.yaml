@@ -54,6 +54,8 @@ services:
       Trakt__Enabled: ${TRAKT_ENABLED:-false}
       # Episodes watched in Plex are saved to the Trakt account.
       Trakt__SavePlexHistory: ${TRAKT_SAVE_PLEX_HISTORY:-true}
+      # Movies from the Letterboxd diary are saved to the Trakt account once a day.
+      Trakt__SaveLetterboxdDiary: ${TRAKT_SAVE_LETTERBOXD_DIARY:-true}
       Trakt__ClientId: ${TRAKT_CLIENT_ID:-}
       DataProtection__KeyRingPath: /var/lib/watchlist/keyring
       Scrob__Enabled: "false"

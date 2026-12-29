@@ -30,7 +30,7 @@ public sealed class TraktWatchedMovies(
             try
             {
                 string accessToken = await accessTokenProvider.GetValidAccessTokenAsync(cancellationToken);
-                movies = await client.GetWatchedMovieIdsAsync(accessToken, cancellationToken);
+                movies = (await client.GetWatchedMoviesAsync(accessToken, cancellationToken)).Keys.ToHashSet();
                 refreshAt = timeProvider.GetUtcNow() + Lifetime;
                 logger.LogInformation("Trakt has {Count} watched movies.", movies.Count);
             }

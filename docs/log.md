@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- Movies from the Letterboxd diary are saved to [Trakt](integrations/trakt_source.md)
+  once a day, without duplicates.
 - Added rows with this week's [popular movies and series](integrations/justwatch.md) in the
   region and in the world to the home screen of the Android app, without watched titles.
 - [Watched cleanup](architecture/watched_cleanup.md) no longer depends on the disk usage,

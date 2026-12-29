@@ -57,20 +57,40 @@ public sealed class TraktTvClientTests
     }
 
     [Fact]
-    public async Task GetWatchedMovieIdsAsync_ReadsEveryPageAndSkipsMoviesWithoutTmdbId()
+    public async Task GetWatchedMoviesAsync_ReadsEveryPageAndSkipsMoviesWithoutTmdbId()
     {
         RecordingHandler handler = new(request => JsonResponse(request.PathAndQuery switch
         {
             "/sync/watched/movies?page=1&limit=100" =>
-                """[{"movie":{"ids":{"trakt":1,"tmdb":771}}},{"movie":{"ids":{"trakt":2,"tmdb":null}}}]""",
-            "/sync/watched/movies?page=2&limit=100" => """[{"movie":{"ids":{"trakt":3,"tmdb":603}}}]""",
+                """[{"last_watched_at":"2026-12-01T20:00:00.000Z","movie":{"ids":{"trakt":1,"tmdb":771}}},{"movie":{"ids":{"trakt":2,"tmdb":null}}}]""",
+            "/sync/watched/movies?page=2&limit=100" => """[{"last_watched_at":"2026-12-02T20:00:00.000Z","movie":{"ids":{"trakt":3,"tmdb":603}}}]""",
             _ => "[]"
         }));
 
-        IReadOnlySet<int> movies = await CreateClient(handler)
-            .GetWatchedMovieIdsAsync(AccessToken, CancellationToken.None);
+        IReadOnlyDictionary<int, DateTimeOffset> movies = await CreateClient(handler)
+            .GetWatchedMoviesAsync(AccessToken, CancellationToken.None);
 
-        movies.Should().BeEquivalentTo([771, 603]);
+        movies.Should().Equal(new Dictionary<int, DateTimeOffset>
+        {
+            [771] = DateTimeOffset.Parse("2026-12-01T20:00:00Z"),
+            [603] = DateTimeOffset.Parse("2026-12-02T20:00:00Z")
+        });
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    public async Task AddMovieAsync_SaysWhetherTraktKnowsTheMovie(int added, bool expected)
+    {
+        RecordingHandler handler = new(_ => JsonResponse($$"""{"added": {"movies": {{added}} } }"""));
+
+        bool result = await CreateClient(handler).AddMovieAsync(
+            AccessToken,
+            new MoviePlay(603, DateTimeOffset.Parse("2026-12-02T20:00:00Z")),
+            CancellationToken.None);
+
+        result.Should().Be(expected);
+        handler.Requests.Should().ContainSingle().Which.PathAndQuery.Should().Be("/sync/history");
     }
 
     [Fact]

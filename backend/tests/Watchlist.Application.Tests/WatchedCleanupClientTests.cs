@@ -184,6 +184,24 @@ public sealed class WatchedCleanupClientTests
         (await Diary(new Handler([])).GetAsync(CancellationToken.None)).Should().BeNull();
     }
 
+    [Fact]
+    public async Task DiaryEntries_KeepTheirIdWhenAReviewIsAdded()
+    {
+        Handler handler = new(new()
+        {
+            ["GET /user/rss/"] = """
+                <rss xmlns:letterboxd="https://letterboxd.com" xmlns:tmdb="https://themoviedb.org"><channel>
+                <item><guid isPermaLink="false">letterboxd-watch-5</guid><pubDate>Mon, 28 Dec 2026 11:12:42 +1300</pubDate><letterboxd:watchedDate>2026-12-27</letterboxd:watchedDate><letterboxd:rewatch>No</letterboxd:rewatch><tmdb:movieId>70</tmdb:movieId></item>
+                <item><guid isPermaLink="false">letterboxd-review-6</guid><letterboxd:watchedDate>2026-12-01</letterboxd:watchedDate><letterboxd:rewatch>Yes</letterboxd:rewatch><tmdb:movieId>71</tmdb:movieId></item>
+                </channel></rss>
+                """
+        });
+
+        (await Diary(handler).GetEntriesAsync(CancellationToken.None)).Should().Equal(
+            new DiaryEntry("5", 70, new(2026, 12, 27), new(2026, 12, 27, 22, 12, 42, TimeSpan.Zero), false),
+            new DiaryEntry("6", 71, new(2026, 12, 1), null, true));
+    }
+
     private static DateTimeOffset Time(long seconds) => DateTimeOffset.FromUnixTimeSeconds(seconds);
 
     private static StoredTitlesClient Client(Handler handler)

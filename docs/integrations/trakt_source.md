@@ -42,10 +42,28 @@ changes during a read, nothing is published and the previous generation stays.
 | `POST /api/watched/episodes` from the app | `POST /sync/history` for the aired episodes that are not watched yet. |
 | `POST /api/watched/episodes/undo` | `POST /sync/history/remove`, only for episodes that the backend saved within a day. |
 | An episode watched in Plex in the last three days | `POST /sync/history`, checked every ten minutes. |
+| A new entry in the Letterboxd diary feed | `POST /sync/history`, checked after the start and once a day. |
 
 The app shows a change at once; the next sync confirms it.
 `Trakt__SavePlexHistory=false` (`TRAKT_SAVE_PLEX_HISTORY` in the home stack)
 turns the Plex part off.
+
+## Movies
+
+`MovieHistoryService` is the only place that saves movies, so that two sources never
+save the same evening twice. It reads `GET /sync/watched/movies` first and skips a play
+less than two days from the last known play of the movie. When the history cannot be
+read, nothing is saved.
+
+The Letterboxd diary covers movies seen in a cinema. It needs `Letterboxd:DiaryUrl`.
+`Trakt__SaveLetterboxdDiary=false` (`TRAKT_SAVE_LETTERBOXD_DIARY`) turns it off.
+
+- An entry that is not a rewatch is skipped when Trakt has any play of the movie.
+- The time is that of the entry when it was added on the same day, otherwise 20:00.
+- Handled entries are stored in the `diary_history` settings document. A play that the
+  user removes from Trakt does not come back. A movie unknown to Trakt is tried again.
+- [Watched cleanup](../architecture/watched_cleanup.md) reads the diary and Plex for
+  movies, not Trakt, so these plays do not change what it deletes.
 
 # Set Up
 

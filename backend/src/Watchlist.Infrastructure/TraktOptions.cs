@@ -10,6 +10,9 @@ public sealed class TraktOptions
     /// <summary>Saves episodes that were watched in Plex to the account.</summary>
     public bool SavePlexHistory { get; init; }
 
+    /// <summary>Saves movies from the Letterboxd diary to the account. Needs Letterboxd:DiaryUrl.</summary>
+    public bool SaveLetterboxdDiary { get; init; }
+
     public string BaseUrl { get; init; } = "https://api.trakt.tv";
 
     public string AuthBaseUrl { get; init; } = "https://auth.trakt.tv";
