@@ -304,6 +304,16 @@ public sealed class WatchedCleanupTests
     }
 
     [Fact]
+    public async Task Run_ForgetsARequestWhoseFileIsGone()
+    {
+        fakes.Requests.Add(new RemovalRequest("movie:1", "Movie 1", 1, Now.AddDays(-1)));
+
+        await RunAsync(Now);
+
+        fakes.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Run_WhenSourcesDisappearedDuringTheWeek_LeavesIt()
     {
         AddWatchedMovie(1, 10);

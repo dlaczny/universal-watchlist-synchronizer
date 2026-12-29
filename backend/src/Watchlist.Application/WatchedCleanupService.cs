@@ -87,6 +87,16 @@ public sealed class WatchedCleanupService(
         };
         await repository.SaveAsync(state, cancellationToken);
 
+        // A file that is gone must not leave a request behind for one that is downloaded later.
+        string[] gone = (await requestRepository.GetRequestsAsync(cancellationToken))
+            .Select(request => request.Key)
+            .Except(read.Stored.Titles.Select(title => title.Key))
+            .ToArray();
+        if (gone.Length > 0)
+        {
+            await requestRepository.RemoveRequestsAsync(gone, cancellationToken);
+        }
+
         HashSet<string> searches = [];
         List<RemovedTitle> removed = [];
         foreach (StoredTitle title in read.Candidates
