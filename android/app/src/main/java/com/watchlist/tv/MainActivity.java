@@ -68,6 +68,7 @@ public final class MainActivity extends Activity {
     // Survives rotation, so the screen does not start empty.
     private static List<WatchlistItem> items = List.of();
     private static Cleanup cleanup = Cleanup.NONE;
+    private static Popular popular = Popular.NONE;
     private static long loadedAt;
     private static boolean outdated;
 
@@ -205,11 +206,12 @@ public final class MainActivity extends Activity {
             try {
                 List<WatchlistItem> loaded = apiClient.getWatchlist();
                 Cleanup loadedCleanup = loadCleanup();
+                Popular loadedPopular = loadPopular();
                 onMain(() -> {
                     loading = false;
                     loadedAt = SystemClock.elapsedRealtime();
                     outdated = false;
-                    show(loaded, loadedCleanup);
+                    show(loaded, loadedCleanup, loadedPopular);
                     openRequested();
                     refreshAvailability();
                 });
@@ -235,7 +237,7 @@ public final class MainActivity extends Activity {
             try {
                 if (apiClient.refreshAvailability().ranPlexSync()) {
                     List<WatchlistItem> loaded = apiClient.getWatchlist();
-                    onMain(() -> show(loaded, cleanup));
+                    onMain(() -> show(loaded, cleanup, popular));
                 }
             } catch (Exception ignored) {
                 // Cached data is already visible.
@@ -252,12 +254,23 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void show(List<WatchlistItem> loaded, Cleanup loadedCleanup) {
+    /** After a failure the last known ranking stays. */
+    private Popular loadPopular() {
+        try {
+            return apiClient.getPopular();
+        } catch (Exception exception) {
+            return popular;
+        }
+    }
+
+    private void show(List<WatchlistItem> loaded, Cleanup loadedCleanup, Popular loadedPopular) {
         boolean wasEmpty = items.isEmpty();
         boolean changed = !signature(loaded).equals(signature(items))
-                || !signature(loadedCleanup.items).equals(signature(cleanup.items));
+                || !signature(loadedCleanup.items).equals(signature(cleanup.items))
+                || !signature(loadedPopular.all()).equals(signature(popular.all()));
         items = loaded;
         cleanup = loadedCleanup;
+        popular = loadedPopular;
         if (!changed) {
             return;
         }
@@ -488,6 +501,8 @@ public final class MainActivity extends Activity {
         addCards(scroll, rows, getString(R.string.row_cleanup), cleanup.items, false, null);
         addRow(scroll, rows, R.string.row_streaming, Catalog.FILTER_STREAMING);
         addRow(scroll, rows, R.string.row_recent, Catalog.FILTER_RECENT);
+        addCards(scroll, rows, getString(R.string.row_popular_movies), popular.movies, false, null);
+        addCards(scroll, rows, getString(R.string.row_popular_series), popular.series, false, null);
         addRow(scroll, rows, R.string.row_series_watchlist, Catalog.SERIES_WATCHLIST);
         addRow(scroll, rows, R.string.row_plex, Catalog.PLEX);
         for (String service : Catalog.streamingServices(items)) {

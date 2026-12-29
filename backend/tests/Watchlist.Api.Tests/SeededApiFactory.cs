@@ -86,6 +86,7 @@ public sealed class SeededApiFactory(
             services.RemoveAll<IRemovalRequestRepository>();
             services.AddSingleton<IRemovalRequestRepository, InMemoryRemovalRequests>();
             services.RemoveAll<IStreamingCatalogClient>();
+            services.RemoveAll<IPopularTitlesClient>();
             services.RemoveAll<IMovieRatingsSource>();
             services.RemoveAll<IMovieSearchClient>();
             services.AddSingleton<IMovieSearchClient, SeededMovieSearchClient>();
@@ -94,6 +95,7 @@ public sealed class SeededApiFactory(
             services.AddSingleton<IMovieThemesClient, NoMovieThemesClient>();
             services.AddSingleton<IStreamingServiceSelectionRepository, InMemoryServiceSelectionRepository>();
             services.AddSingleton<IStreamingCatalogClient, SeededStreamingCatalogClient>();
+            services.AddSingleton<IPopularTitlesClient, SeededPopularTitlesClient>();
             services.AddSingleton<IWatchlistReadRepository, SeededWatchlistReadRepository>();
             services.AddSingleton<ITvShowReadRepository>(
                 _ => new SeededTvShowReadRepository(serveLegacyTvGeneration));

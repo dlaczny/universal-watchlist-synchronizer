@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net.Http.Json;
 using System.Text;
@@ -17,39 +18,62 @@ public sealed class JustWatchCatalogClient(
     IHttpClientFactory httpClientFactory,
     IOptions<JustWatchOptions> options,
     TmdbEnrichmentSettings settings,
-    ILogger<JustWatchCatalogClient> logger) : IStreamingCatalogClient, IMovieRatingsSource
+    TimeProvider timeProvider,
+    ILogger<JustWatchCatalogClient> logger) : IStreamingCatalogClient, IMovieRatingsSource, IPopularTitlesClient
 {
     private const string ImageBaseUrl = "https://images.justwatch.com";
 
-    private const string SearchQuery =
+    private const string TitleFields =
         """
+        content(country: $country, language: $language) {
+          title
+          originalTitle
+          originalReleaseYear
+          shortDescription
+          runtime
+          posterUrl(profile: S332, format: JPG)
+          backdrops(profile: S1440, format: JPG) { backdropUrl }
+          genres { shortName }
+          externalIds { tmdbId }
+          scoring { imdbScore tomatoMeter }
+        }
+        english: content(country: $country, language: "en") { title }
+        offers(country: $country, platform: WEB) {
+          monetizationType
+          package { packageId clearName }
+          standardWebURL
+          androidUrl: deeplinkURL(platform: ANDROID)
+          androidTvUrl: deeplinkURL(platform: ANDROID_TV)
+        }
+        """;
+
+    private const string SearchQuery =
+        $$"""
         query SearchMovies($country: Country!, $language: Language!, $owned: TitleFilter, $any: TitleFilter) {
           owned: popularTitles(country: $country, filter: $owned, first: 40) { edges { node { ...movie } } }
           any: popularTitles(country: $country, filter: $any, first: 10) { edges { node { ...movie } } }
         }
         fragment movie on Movie {
-          content(country: $country, language: $language) {
-            title
-            originalTitle
-            originalReleaseYear
-            shortDescription
-            runtime
-            posterUrl(profile: S332, format: JPG)
-            backdrops(profile: S1440, format: JPG) { backdropUrl }
-            genres { shortName }
-            externalIds { tmdbId }
-            scoring { imdbScore tomatoMeter }
-          }
-          english: content(country: $country, language: "en") { title }
-          offers(country: $country, platform: WEB) {
-            monetizationType
-            package { packageId clearName }
-            standardWebURL
-            androidUrl: deeplinkURL(platform: ANDROID)
-            androidTvUrl: deeplinkURL(platform: ANDROID_TV)
+          {{TitleFields}}
+        }
+        """;
+
+    private const string PopularQuery =
+        $$"""
+        query PopularTitles($country: Country!, $language: Language!, $filter: TitleFilter) {
+          popular: popularTitles(country: $country, filter: $filter, first: 50, sortBy: POPULAR) {
+            edges {
+              node {
+                ... on Movie { {{TitleFields}} }
+                ... on Show { {{TitleFields}} }
+              }
+            }
           }
         }
         """;
+
+    /// <summary>Ways to watch at home. The other ones are cinemas.</summary>
+    private static readonly string[] HomeOffers = ["FLATRATE", "FLATRATE_AND_BUY", "FREE", "ADS", "RENT", "BUY"];
 
     // JustWatch codes to the genre names that TMDB uses.
     private static readonly Dictionary<string, string> GenreNames = new(StringComparer.Ordinal)
@@ -71,6 +95,8 @@ public sealed class JustWatchCatalogClient(
         ["war"] = "War",
         ["wsn"] = "Western"
     };
+
+    private readonly ConcurrentDictionary<string, PopularEntry> popular = new();
 
     public string Name => "justwatch";
 
@@ -126,6 +152,98 @@ public sealed class JustWatchCatalogClient(
         catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException)
         {
             return Unavailable<IReadOnlyList<StreamingCatalogMovie>>(exception);
+        }
+    }
+
+    async Task<IReadOnlyList<PopularTitle>?> IPopularTitlesClient.GetAsync(
+        bool series,
+        string region,
+        IReadOnlyList<int> providerIds,
+        CancellationToken cancellationToken)
+    {
+        if (!IsEnabled)
+        {
+            return null;
+        }
+
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        string key = $"{series}:{region}:{string.Join(',', providerIds)}";
+        if (popular.TryGetValue(key, out PopularEntry? cached) && cached.ExpiresAt > now)
+        {
+            return cached.Titles;
+        }
+
+        IReadOnlyList<PopularTitle>? titles = await ReadPopularAsync(series, region, providerIds, cancellationToken);
+        // After a failure the last known titles stay for a while.
+        popular[key] = titles is null
+            ? new PopularEntry(cached?.Titles, now + options.Value.FailureBackoff)
+            : new PopularEntry(titles, now + options.Value.PopularLifetime);
+        return popular[key].Titles;
+    }
+
+    private async Task<IReadOnlyList<PopularTitle>?> ReadPopularAsync(
+        bool series,
+        string region,
+        IReadOnlyList<int> providerIds,
+        CancellationToken cancellationToken)
+    {
+        using JsonDocument? document = await PostAsync(
+            PopularQuery,
+            new
+            {
+                country = region,
+                language = options.Value.Language,
+                filter = new
+                {
+                    objectTypes = new[] { series ? "SHOW" : "MOVIE" },
+                    monetizationTypes = HomeOffers
+                }
+            },
+            cancellationToken);
+        if (document is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return Nodes(document.RootElement.GetProperty("data"), "popular")
+                .Select(node => (Title: ToMovie(node, providerIds), Offers: ToOffers(node.GetProperty("offers"))))
+                .Where(entry => entry.Title is not null)
+                .Select(entry => new PopularTitle(entry.Title!, entry.Offers))
+                .ToArray();
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException)
+        {
+            return Unavailable<IReadOnlyList<PopularTitle>>(exception);
+        }
+    }
+
+    private static MarketOffers ToOffers(JsonElement offers)
+    {
+        ILookup<string?, string> names = offers.EnumerateArray()
+            .ToLookup(
+                offer => GetString(offer, "monetizationType"),
+                offer =>
+                {
+                    JsonElement package = offer.GetProperty("package");
+                    return StreamingServices.Find(package.GetProperty("packageId").GetInt32())?.Name
+                        ?? GetString(package, "clearName")
+                        ?? string.Empty;
+                });
+        string[] subscription = Names("FLATRATE", "FLATRATE_AND_BUY");
+        // The same service sold inside Prime Video says nothing new.
+        string[] direct = subscription
+            .Where(name => !name.EndsWith(" Amazon Channel", StringComparison.Ordinal))
+            .ToArray();
+        return new MarketOffers(
+            direct.Length > 0 ? direct : subscription,
+            Names("FREE", "ADS"),
+            Names("RENT", "BUY"));
+
+        string[] Names(params string[] types)
+        {
+            return types.SelectMany(type => names[type]).Where(name => name.Length > 0).Distinct().ToArray();
         }
     }
 
@@ -319,4 +437,6 @@ public sealed class JustWatchCatalogClient(
             ? value.GetDouble()
             : null;
     }
+
+    private sealed record PopularEntry(IReadOnlyList<PopularTitle>? Titles, DateTimeOffset ExpiresAt);
 }

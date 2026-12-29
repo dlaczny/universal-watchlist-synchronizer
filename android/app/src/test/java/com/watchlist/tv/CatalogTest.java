@@ -129,7 +129,7 @@ public class CatalogTest {
                 id, "movie", "letterboxd", id, id, 2000, "Overview", null, null, "released",
                 availability, "watchlist", true, true, List.of(), List.of(), "", "",
                 new TitleFacts(null, List.of(), null, null, watched, null, null, null, null, List.of(),
-                        List.of(mood), 645, "James Bond", releaseDate, ""));
+                        List.of(mood), 645, "James Bond", releaseDate, "", MarketOffers.NONE));
     }
 
     private static WatchlistItem item(

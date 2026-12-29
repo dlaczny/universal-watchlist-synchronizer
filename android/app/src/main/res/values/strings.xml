@@ -179,4 +179,10 @@
     <string name="removal_saving">Saving…</string>
     <string name="removal_scheduled">It is on the “To be deleted” shelf.</string>
     <string name="removal_no_files">Radarr and Sonarr have no file of this title.</string>
+    <string name="row_popular_movies">Popular movies</string>
+    <string name="row_popular_series">Popular series</string>
+    <string name="offers_subscription">With a subscription: %1$s</string>
+    <string name="offers_free">Free: %1$s</string>
+    <string name="offers_rent_or_buy">To rent or buy: %1$s</string>
+    <string name="series_episode_size">(about %1$d GB per episode)</string>
 </resources>

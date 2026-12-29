@@ -35,6 +35,7 @@ and movie requests.
 | `WatchlistApiClient` | Builds backend paths, performs HTTP GET/POST calls, parses JSON DTOs, resolves relative image URLs. |
 | `StreamingLink` | One owned service's links and the order in which to try them. |
 | `ExternalAppLauncher` | Opens streaming apps, Plezy, or Plex; reduces third-party `intent://` URIs to a VIEW action, data, and package. |
+| `Popular` | The ranking of popular titles; its rows are hidden when the server cannot read it. |
 | `WatchlistItem` | Serializable browse item DTO used by the UI. |
 | `WatchlistItemDetails` | Detail DTO and metadata summary formatting. |
 | `Catalog` | Pure logic: owned services of a title, filters, sorting, search, pick for the day. |
@@ -48,8 +49,8 @@ and movie requests.
 
 # UI Behavior
 
-- Home shows poster rows: on your streaming services, recently added, ready in
-  Plex, one row per service, mood shelves, film series in release order, not
+- Home shows poster rows: on your streaming services, recently added, popular
+  movies and series on any service, ready in Plex, one row per service, mood shelves, film series in release order, not
   available yet, and Plex-only titles. Empty rows
   are hidden. A row holds 20 titles and then links to the full list in the Movies or Series tab.
 - Movies and series have separate tabs. Each opens with the available titles; the

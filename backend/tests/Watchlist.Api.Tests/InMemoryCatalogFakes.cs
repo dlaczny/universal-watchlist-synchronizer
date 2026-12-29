@@ -114,6 +114,30 @@ internal sealed class SeededStreamingCatalogClient : IStreamingCatalogClient
     }
 }
 
+internal sealed class SeededPopularTitlesClient : IPopularTitlesClient
+{
+    public bool IsAvailable { get; set; } = true;
+
+    public Task<IReadOnlyList<PopularTitle>?> GetAsync(
+        bool series,
+        string region,
+        IReadOnlyList<int> providerIds,
+        CancellationToken cancellationToken)
+    {
+        PopularTitle[] titles = series
+            ? [Create(700, "Wśród nocnej ciszy")]
+            : [Create(1368337, "Odyseja"), Create(646, "Doktor No"), Create(1368337, "Odyseja")];
+        return Task.FromResult<IReadOnlyList<PopularTitle>?>(IsAvailable ? titles : null);
+    }
+
+    private static PopularTitle Create(int tmdbId, string title)
+    {
+        return new PopularTitle(
+            new StreamingCatalogMovie(tmdbId, title, title, 2026, null, null, null, null, [], MovieRatings.None, []),
+            new MarketOffers([], [], ["Rakuten TV"]));
+    }
+}
+
 internal sealed class SeededMovieSearchClient : IMovieSearchClient
 {
     public Task<IReadOnlyList<StreamingCatalogMovie>?> SearchAsync(

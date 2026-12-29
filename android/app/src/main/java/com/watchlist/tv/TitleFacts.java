@@ -31,6 +31,8 @@ public final class TitleFacts implements Serializable {
     final String releaseDate;
     /** ISO time when Plex got the film, or an empty text. */
     final String libraryAddedAt;
+    /** Known only for popular titles. */
+    final MarketOffers offers;
 
     public TitleFacts(
             Integer tmdbId,
@@ -44,7 +46,7 @@ public final class TitleFacts implements Serializable {
             Double letterboxd,
             List<StreamingLink> links) {
         this(tmdbId, genres, runtimeMinutes, language, watched, imdb, rottenTomatoes, metacritic, letterboxd, links,
-                List.of(), null, null, null, "");
+                List.of(), null, null, null, "", MarketOffers.NONE);
     }
 
     public TitleFacts(
@@ -62,7 +64,8 @@ public final class TitleFacts implements Serializable {
             Integer sagaId,
             String sagaName,
             String releaseDate,
-            String libraryAddedAt) {
+            String libraryAddedAt,
+            MarketOffers offers) {
         this.tmdbId = tmdbId;
         this.genres = Collections.unmodifiableList(new ArrayList<>(genres));
         this.runtimeMinutes = runtimeMinutes;
@@ -78,6 +81,7 @@ public final class TitleFacts implements Serializable {
         this.sagaName = sagaName;
         this.releaseDate = releaseDate;
         this.libraryAddedAt = libraryAddedAt;
+        this.offers = offers;
     }
 
     /** Mean of the known ratings on a scale of 0 to 100, or -1 without any. */

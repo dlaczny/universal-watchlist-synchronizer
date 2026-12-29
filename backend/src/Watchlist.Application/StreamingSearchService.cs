@@ -4,7 +4,7 @@ using Watchlist.Domain;
 
 namespace Watchlist.Application;
 
-/// <summary>One movie from a streaming catalog.</summary>
+/// <summary>One movie, or a popular series, from a streaming catalog.</summary>
 public sealed record StreamingCatalogMovie(
     int TmdbId,
     string Title,
@@ -68,7 +68,7 @@ public sealed class StreamingSearchService(
 
         // The catalog also returns loosely related titles, which would only be noise.
         string[] words = GetWords(query);
-        ILookup<int, WatchlistItemDto> known = await GetKnownMoviesAsync(cancellationToken);
+        ILookup<int, WatchlistItemDto> known = await queryService.GetKnownMoviesAsync(cancellationToken);
         return movies
             .Where(movie => MatchesEveryWord(movie, words))
             .DistinctBy(movie => movie.TmdbId)
@@ -93,7 +93,7 @@ public sealed class StreamingSearchService(
         }
 
         string[] words = GetWords(query);
-        ILookup<int, WatchlistItemDto> known = await GetKnownMoviesAsync(cancellationToken);
+        ILookup<int, WatchlistItemDto> known = await queryService.GetKnownMoviesAsync(cancellationToken);
         IReadOnlyDictionary<int, MovieRatings> ratings = await GetRatingsAsync(
             movies.Where(movie => !known.Contains(movie.TmdbId)).ToArray(),
             cancellationToken);
@@ -121,25 +121,6 @@ public sealed class StreamingSearchService(
                     .Select(movie => new MovieRatingsRequest(movie.TmdbId, movie.OriginalTitle ?? movie.Title, movie.Year))
                     .ToArray(),
                 cancellationToken) ?? new Dictionary<int, MovieRatings>();
-    }
-
-    private async Task<ILookup<int, WatchlistItemDto>> GetKnownMoviesAsync(CancellationToken cancellationToken)
-    {
-        IReadOnlyList<WatchlistItemDto> items = await queryService.GetItemsAsync(
-            new WatchlistQuery(
-                WatchlistCollection.Movie,
-                new HashSet<AvailabilityStatus>
-                {
-                    AvailabilityStatus.AvailableOnPlex,
-                    AvailabilityStatus.NotOnPlex,
-                    AvailabilityStatus.Unreleased,
-                    AvailabilityStatus.UnknownMatch
-                },
-                WatchlistSort.AddedDescending),
-            cancellationToken);
-        return items
-            .Where(item => item.TmdbId is not null)
-            .ToLookup(item => item.TmdbId!.Value);
     }
 
     private static string[] GetWords(string? text)
@@ -179,12 +160,16 @@ public sealed class StreamingSearchService(
         return text.ToString();
     }
 
-    private static WatchlistItemDto ToDto(StreamingCatalogMovie movie, string idPrefix, string source)
+    internal static WatchlistItemDto ToDto(
+        StreamingCatalogMovie movie,
+        string idPrefix,
+        string source,
+        string mediaType = "movie")
     {
         string tmdbId = movie.TmdbId.ToString(CultureInfo.InvariantCulture);
         return new WatchlistItemDto(
-            $"{idPrefix}-movie-{tmdbId}",
-            "movie",
+            $"{idPrefix}-{mediaType}-{tmdbId}",
+            mediaType,
             source,
             tmdbId,
             movie.Title,

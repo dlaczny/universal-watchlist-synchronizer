@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- Added rows with [popular movies and series](integrations/justwatch.md) on any service
+  to the home screen of the Android app.
 - [Watched cleanup](architecture/watched_cleanup.md) no longer depends on the disk usage,
   deletes single episodes, and takes files that were chosen with "Delete" in the app.
 - The Android app shows watched movies only on a

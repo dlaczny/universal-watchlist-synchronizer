@@ -63,6 +63,10 @@ public final class WatchlistApiClient {
         return parseStreamingServices(response.requireSuccess());
     }
 
+    Popular getPopular() throws IOException, JSONException {
+        return Popular.parse(get("/api/popular"), baseUrl);
+    }
+
     Cleanup getCleanup() throws IOException, JSONException {
         return Cleanup.parse(get("/api/cleanup"), baseUrl);
     }
@@ -223,7 +227,17 @@ public final class WatchlistApiClient {
                 saga == null ? null : nullableInt(saga, "id"),
                 saga == null ? null : nullableString(saga, "name"),
                 saga == null ? null : nullableString(saga, "releaseDate"),
-                item.isNull("libraryAddedAt") ? "" : item.getString("libraryAddedAt"));
+                item.isNull("libraryAddedAt") ? "" : item.getString("libraryAddedAt"),
+                parseOffers(item.optJSONObject("offers")));
+    }
+
+    private static MarketOffers parseOffers(JSONObject offers) throws JSONException {
+        return offers == null
+                ? MarketOffers.NONE
+                : new MarketOffers(
+                        parseStringArray(offers.optJSONArray("subscription")),
+                        parseStringArray(offers.optJSONArray("free")),
+                        parseStringArray(offers.optJSONArray("rentOrBuy")));
     }
 
     private static Integer nullableInt(JSONObject object, String name) throws JSONException {

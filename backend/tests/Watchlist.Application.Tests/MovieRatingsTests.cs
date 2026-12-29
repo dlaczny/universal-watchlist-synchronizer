@@ -125,6 +125,58 @@ public sealed class MovieRatingsTests
     }
 
     [Fact]
+    public async Task JustWatch_PopularTitlesNameTheServicesAndLeaveOutCinemas()
+    {
+        RecordingHandler handler = new(
+            """
+            {"data":{"popular":{"edges":[{"node":{
+              "content":{"title":"Odyseja","originalTitle":"The Odyssey","originalReleaseYear":2026,
+                "shortDescription":"Opis","runtime":173,"posterUrl":null,"backdrops":[],"genres":[],
+                "externalIds":{"tmdbId":"1368337"},"scoring":{"imdbScore":8.3,"tomatoMeter":94}},
+              "offers":[
+                {"monetizationType":"CINEMA","package":{"packageId":2194,"clearName":"Helios"},
+                 "standardWebURL":"https://helios.pl/1","androidUrl":null,"androidTvUrl":null},
+                {"monetizationType":"FLATRATE","package":{"packageId":1773,"clearName":"SkyShowtime"},
+                 "standardWebURL":"https://www.skyshowtime.com/1","androidUrl":null,"androidTvUrl":null},
+                {"monetizationType":"FLATRATE","package":{"packageId":9001,"clearName":"Sky Showtime Amazon Channel"},
+                 "standardWebURL":"https://app.primevideo.com/1","androidUrl":null,"androidTvUrl":null},
+                {"monetizationType":"RENT","package":{"packageId":35,"clearName":"Rakuten TV"},
+                 "standardWebURL":"https://rakuten.tv/1","androidUrl":null,"androidTvUrl":null},
+                {"monetizationType":"BUY","package":{"packageId":35,"clearName":"Rakuten TV"},
+                 "standardWebURL":"https://rakuten.tv/1","androidUrl":null,"androidTvUrl":null}]}}]}}}
+            """);
+        IPopularTitlesClient client = CreateJustWatch(handler);
+
+        IReadOnlyList<PopularTitle>? titles = await client.GetAsync(false, "PL", [1773], CancellationToken.None);
+
+        PopularTitle title = titles.Should().ContainSingle().Subject;
+        title.Title.TmdbId.Should().Be(1368337);
+        title.Title.Links.Should().ContainSingle().Which.ProviderId.Should().Be(1773);
+        title.Offers.Subscription.Should().Equal("SkyShowtime");
+        title.Offers.RentOrBuy.Should().Equal("Rakuten TV");
+        title.Offers.Free.Should().BeEmpty();
+        handler.Body.Should().Contain("\"monetizationTypes\"").And.NotContain("CINEMA");
+    }
+
+    [Fact]
+    public async Task JustWatch_PopularTitlesAreKeptAndStayAfterFailure()
+    {
+        SequenceHandler handler = new(
+            (HttpStatusCode.OK, """{"data":{"popular":{"edges":[]}}}"""),
+            (HttpStatusCode.TooManyRequests, "{}"));
+        MovingTimeProvider time = new();
+        IPopularTitlesClient client = CreateJustWatch(handler, time);
+
+        (await client.GetAsync(true, "PL", [], CancellationToken.None)).Should().BeEmpty();
+        (await client.GetAsync(true, "PL", [], CancellationToken.None)).Should().BeEmpty();
+        handler.Calls.Should().Be(1);
+        time.Current += TimeSpan.FromHours(4);
+        (await client.GetAsync(true, "PL", [], CancellationToken.None)).Should().BeEmpty();
+        handler.Calls.Should().Be(2);
+        (await client.GetAsync(false, "PL", [], CancellationToken.None)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task JustWatch_WhenRequestFails_ReturnsNull()
     {
         RecordingHandler handler = new("{}", HttpStatusCode.TooManyRequests);
@@ -133,12 +185,13 @@ public sealed class MovieRatingsTests
             .Should().BeNull();
     }
 
-    private static JustWatchCatalogClient CreateJustWatch(HttpMessageHandler handler)
+    private static JustWatchCatalogClient CreateJustWatch(HttpMessageHandler handler, TimeProvider? time = null)
     {
         return new JustWatchCatalogClient(
             new SingleClientFactory(handler),
             Options.Create(new JustWatchOptions()),
             Settings,
+            time ?? new FixedTimeProvider(),
             NullLogger<JustWatchCatalogClient>.Instance);
     }
 
@@ -152,6 +205,26 @@ public sealed class MovieRatingsTests
             repository,
             sources,
             new FixedTimeProvider());
+    }
+
+    private sealed class SequenceHandler(params (HttpStatusCode Status, string Body)[] responses) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            (HttpStatusCode status, string body) = responses[Math.Min(Calls++, responses.Length - 1)];
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
+        }
+    }
+
+    private sealed class MovingTimeProvider : TimeProvider
+    {
+        public DateTimeOffset Current { get; set; } = Now;
+
+        public override DateTimeOffset GetUtcNow() => Current;
     }
 
     private sealed class FixedTimeProvider : TimeProvider

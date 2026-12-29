@@ -355,4 +355,22 @@ public class WatchlistApiClientTest {
         assertEquals(0, details.streamingLinks().size());
     }
 
+
+    @Test
+    public void parsePopular_readsBothRankingsAndOffers() throws Exception {
+        String item = "\"source\":\"justwatch\",\"sourceId\":\"1\",\"releaseStatus\":\"released\","
+                + "\"availabilityStatus\":\"not_on_plex\",\"libraryMembership\":\"not_on_watchlist\","
+                + "\"addedAt\":\"\",\"updatedAt\":\"\",\"tmdbId\":1";
+        String json = "{\"movies\":[{\"id\":\"vod-movie-1\",\"mediaType\":\"movie\",\"title\":\"Odyseja\"," + item
+                + ",\"offers\":{\"subscription\":[],\"free\":[],\"rentOrBuy\":[\"Rakuten TV\"]}}],"
+                + "\"series\":[{\"id\":\"vod-tv-1\",\"mediaType\":\"tv\",\"title\":\"Cisza\"," + item + "}]}";
+
+        Popular popular = Popular.parse(json, "http://home");
+
+        assertEquals(List.of("Rakuten TV"), popular.movies.get(0).facts().offers.rentOrBuy);
+        assertEquals(true, Catalog.isSeries(popular.series.get(0)));
+        assertEquals(true, popular.series.get(0).isOutsideLibrary());
+        assertEquals(List.of(), popular.series.get(0).facts().offers.subscription);
+        assertEquals(2, popular.all().size());
+    }
 }

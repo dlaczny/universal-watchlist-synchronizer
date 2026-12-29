@@ -22,6 +22,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TimeZone;
@@ -33,6 +34,7 @@ public final class DetailsActivity extends Activity {
     public static final String EXTRA_ITEM = "com.watchlist.tv.ITEM";
 
     private static final long STATUS_INTERVAL_MS = 10_000;
+    private static final int OFFER_LIMIT = 4;
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
@@ -88,9 +90,9 @@ public final class DetailsActivity extends Activity {
         setContentView(television ? createTelevisionLayout() : createHandheldLayout());
         render(WatchlistItemDetails.fromItem(item));
         if (item.isOutsideLibrary()) {
-            // A search result carries everything; the backend stores no details for it.
+            // Such a title carries everything; the backend stores no details for it.
             WatchlistItemDetails details = WatchlistItemDetails.fromItem(item);
-            showMessage(getString(R.string.message_outside_library));
+            showMessage(restingMessage(details));
             renderActions(details);
         } else {
             fetchDetails();
@@ -302,7 +304,27 @@ public final class DetailsActivity extends Activity {
             }
             return text.append('\n').append(getString(R.string.cleanup_keep_help)).toString();
         }
-        return details.isPlexOnly() ? getString(R.string.message_plex_only_detail) : "";
+        if (details.isPlexOnly()) {
+            return getString(R.string.message_plex_only_detail);
+        }
+        if (details.isInLibrary()) {
+            return "";
+        }
+        List<String> lines = new ArrayList<>();
+        if (item.isOutsideLibrary()) {
+            lines.add(getString(R.string.message_outside_library));
+        }
+        MarketOffers offers = item.facts().offers;
+        addOffers(lines, R.string.offers_subscription, offers.subscription);
+        addOffers(lines, R.string.offers_free, offers.free);
+        addOffers(lines, R.string.offers_rent_or_buy, offers.rentOrBuy);
+        return TextUtils.join("\n", lines);
+    }
+
+    private void addOffers(List<String> lines, int label, List<String> services) {
+        if (!services.isEmpty()) {
+            lines.add(getString(label, TextUtils.join(", ", services.subList(0, Math.min(OFFER_LIMIT, services.size())))));
+        }
     }
 
     private String day(long time) {
@@ -397,6 +419,13 @@ public final class DetailsActivity extends Activity {
             }
             followedMovie = item.facts().tmdbId;
             readStatus();
+        }
+        if (Catalog.isSeries(item)
+                && item.isOutsideLibrary()
+                && !details.isInLibrary()
+                && details.streamingLinks().isEmpty()
+                && item.facts().tmdbId != null) {
+            readFirstSeason(item.facts().tmdbId);
         }
         if (television && actionsView.getChildCount() > 0) {
             actionsView.getChildAt(0).requestFocus();
@@ -579,6 +608,46 @@ public final class DetailsActivity extends Activity {
                         .show();
             });
         });
+    }
+
+    /** A series that the user does not follow can start with its first season. */
+    private void readFirstSeason(int tmdbId) {
+        apiExecutor.execute(() -> {
+            SeasonDownloads downloads;
+            try {
+                downloads = apiClient.getSeasonDownloads(tmdbId);
+            } catch (Exception exception) {
+                return;
+            }
+            SeasonDownloads.Season first = downloads.season(1);
+            boolean canOffer = downloads.canOffer(1);
+            onMain(() -> {
+                if (canOffer) {
+                    addFirstSeasonAction(tmdbId, (int) Math.ceil(downloads.episodeBytes / 1e9));
+                } else if (first != null && (first.monitored || first.complete)) {
+                    showMessage(getString(R.string.series_download_exists));
+                }
+            });
+        });
+    }
+
+    private void addFirstSeasonAction(int tmdbId, int episodeGigabytes) {
+        TextView button = Ui.button(this, getString(R.string.series_download, 1), Ui.ACCENT, Ui.BACKGROUND);
+        button.setOnClickListener(view -> new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(getString(R.string.series_offer, 1))
+                .setMessage(episodeGigabytes == 0
+                        ? item.title()
+                        : item.title() + " " + getString(R.string.series_episode_size, episodeGigabytes))
+                .setPositiveButton(R.string.action_download, (dialog, which) -> {
+                    button.setEnabled(false);
+                    requestSeason(tmdbId, 1);
+                })
+                .setNegativeButton(R.string.series_offer_no, null)
+                .show());
+        addButton(button);
+        if (television) {
+            button.requestFocus();
+        }
     }
 
     private void requestSeason(int tmdbId, int number) {

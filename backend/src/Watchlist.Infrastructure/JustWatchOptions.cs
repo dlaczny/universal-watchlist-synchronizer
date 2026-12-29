@@ -15,6 +15,9 @@ public sealed class JustWatchOptions
 
     public TimeSpan CacheLifetime { get; init; } = TimeSpan.FromHours(12);
 
+    /// <summary>How long the popular titles are kept.</summary>
+    public TimeSpan PopularLifetime { get; init; } = TimeSpan.FromHours(3);
+
     /// <summary>How long to stop calling JustWatch after a failed request.</summary>
     public TimeSpan FailureBackoff { get; init; } = TimeSpan.FromMinutes(10);
 }

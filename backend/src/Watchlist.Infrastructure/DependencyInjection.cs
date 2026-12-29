@@ -53,6 +53,7 @@ public static class DependencyInjection
                 "JustWatch:HttpTimeout must be between zero and one minute.")
             .Validate(
                 options => options.CacheLifetime > TimeSpan.Zero
+                    && options.PopularLifetime > TimeSpan.Zero
                     && options.FailureBackoff > TimeSpan.Zero,
                 "JustWatch cache and backoff durations must be positive.")
             .ValidateOnStart();
@@ -312,6 +313,8 @@ public static class DependencyInjection
             httpClient.Timeout = TimeSpan.FromSeconds(30));
         services.AddSingleton<JustWatchCatalogClient>();
         services.AddSingleton<IStreamingCatalogClient>(serviceProvider =>
+            serviceProvider.GetRequiredService<JustWatchCatalogClient>());
+        services.AddSingleton<IPopularTitlesClient>(serviceProvider =>
             serviceProvider.GetRequiredService<JustWatchCatalogClient>());
         // Order matters: MDBList knows every rating, JustWatch only two of them.
         services.AddSingleton<IMovieRatingsSource, MdbListRatingsSource>();

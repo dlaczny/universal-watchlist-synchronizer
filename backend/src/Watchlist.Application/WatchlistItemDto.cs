@@ -60,6 +60,10 @@ public sealed record WatchlistItemDto(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<StreamingLinkDto>? StreamingLinks { get; init; }
 
+    /// <summary>Every service with the title, also those that the user does not have. Only in popular titles.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MarketOffers? Offers { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TvBrowseDto? Tv { get; init; }
 }

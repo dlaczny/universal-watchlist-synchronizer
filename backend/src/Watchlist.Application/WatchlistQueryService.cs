@@ -18,6 +18,14 @@ public sealed class WatchlistQueryService(
     RecentlyWatchedEpisodes? recentlyWatched = null,
     IWatchedCleanupRepository? cleanupRepository = null)
 {
+    private static readonly IReadOnlySet<AvailabilityStatus> AnyAvailability = new HashSet<AvailabilityStatus>
+    {
+        AvailabilityStatus.AvailableOnPlex,
+        AvailabilityStatus.NotOnPlex,
+        AvailabilityStatus.Unreleased,
+        AvailabilityStatus.UnknownMatch
+    };
+
     public WatchlistQueryService(IWatchlistReadRepository repository)
         : this(
             repository,
@@ -102,6 +110,32 @@ public sealed class WatchlistQueryService(
         };
 
         return await AddMovieFactsAsync(sortedItems, cancellationToken);
+    }
+
+    /// <summary>Movies on the watchlist or in Plex, by TMDB ID.</summary>
+    internal async Task<ILookup<int, WatchlistItemDto>> GetKnownMoviesAsync(CancellationToken cancellationToken)
+    {
+        return (await GetItemsAsync(
+                new WatchlistQuery(WatchlistCollection.Movie, AnyAvailability, WatchlistSort.AddedDescending),
+                cancellationToken))
+            .Where(item => item.TmdbId is not null)
+            .ToLookup(item => item.TmdbId!.Value);
+    }
+
+    /// <summary>Series that the user follows or followed, by TMDB ID.</summary>
+    internal async Task<ILookup<int, WatchlistItemDto>> GetKnownSeriesAsync(CancellationToken cancellationToken)
+    {
+        List<WatchlistItemDto> series = [];
+        foreach (TvBrowseState state in Enum.GetValues<TvBrowseState>())
+        {
+            series.AddRange(await GetItemsAsync(
+                new WatchlistQuery(WatchlistCollection.Tv, AnyAvailability, WatchlistSort.AddedDescending, state),
+                cancellationToken));
+        }
+
+        return series
+            .Where(item => item.Tv is not null)
+            .ToLookup(item => item.Tv!.TmdbId);
     }
 
     /// <summary>

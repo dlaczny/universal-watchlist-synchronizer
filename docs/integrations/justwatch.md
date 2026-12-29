@@ -1,12 +1,12 @@
 ---
 type: Integration
 title: JustWatch
-description: Links that open owned streaming apps, search in their catalogs, and IMDb and Rotten Tomatoes ratings.
+description: Links that open owned streaming apps, search in their catalogs, popular titles, and IMDb and Rotten Tomatoes ratings.
 tags:
   - justwatch
   - vod
   - android-tv
-timestamp: 2026-12-28T00:00:00Z
+timestamp: 2026-12-29T00:00:00Z
 version: 0.1.0
 ---
 
@@ -40,6 +40,14 @@ TMDB use the same provider IDs).
 - IMDb and Rotten Tomatoes ratings come from JustWatch when
   [MDBList](mdblist.md) has no key or no answer.
 
+# Popular Titles
+
+`GET /api/popular` returns JustWatch's popularity ranking for the region: 20 movies
+and 20 series. JustWatch only returns titles with a subscription, free, rent, or buy
+offer, so titles that are only in cinemas are left out, and so are watched movies.
+The ranking is kept for `JustWatch:PopularLifetime`, and after a failure the last
+one stays.
+
 # Configuration
 
 | Setting | Default |
@@ -49,6 +57,7 @@ TMDB use the same provider IDs).
 | `JustWatch:Language` | `pl` |
 | `JustWatch:HttpTimeout` | `00:00:10` |
 | `JustWatch:CacheLifetime` | `12:00:00` |
+| `JustWatch:PopularLifetime` | `03:00:00` |
 | `JustWatch:FailureBackoff` | `00:10:00` |
 
 # Links

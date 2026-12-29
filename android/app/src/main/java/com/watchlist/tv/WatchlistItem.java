@@ -210,7 +210,7 @@ public final class WatchlistItem implements Serializable {
         return facts;
     }
 
-    /** Whether this is a search result that is neither on the watchlist nor in Plex. */
+    /** Whether this is a search result or a popular title that is neither on the watchlist nor in Plex. */
     public boolean isOutsideLibrary() {
         return MEMBERSHIP_NONE.equals(libraryMembership);
     }

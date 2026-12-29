@@ -26,6 +26,7 @@ builder.Services.AddWatchlistInfrastructure(builder.Configuration);
 builder.Services.AddScoped<WatchlistQueryService>();
 builder.Services.AddScoped<WatchlistExportService>();
 builder.Services.AddScoped<StreamingSearchService>();
+builder.Services.AddScoped<PopularTitlesService>();
 builder.Services.AddExceptionHandler<MongoUnavailableExceptionHandler>();
 builder.Services.AddProblemDetails();
 builder.Services.AddOutputCache(options => options.SizeLimit = 150 * 1024 * 1024);
@@ -104,6 +105,21 @@ app.MapGet("/api/search", async (
             new { error = "Search is unavailable." },
             statusCode: StatusCodes.Status503ServiceUnavailable)
         : Results.Ok(items.Select(ToBackendImageUrls).ToList());
+});
+
+// What is popular in the region now, on any service.
+app.MapGet("/api/popular", async (
+    PopularTitlesService popularService,
+    CancellationToken cancellationToken) =>
+{
+    PopularTitlesDto? titles = await popularService.GetAsync(cancellationToken);
+    return titles is null
+        ? Results.Json(
+            new { error = "Popular titles are unavailable." },
+            statusCode: StatusCodes.Status503ServiceUnavailable)
+        : Results.Ok(new PopularTitlesDto(
+            titles.Movies.Select(ToBackendImageUrls).ToArray(),
+            titles.Series.Select(ToBackendImageUrls).ToArray()));
 });
 
 app.MapPost("/api/requests/movies", async (
