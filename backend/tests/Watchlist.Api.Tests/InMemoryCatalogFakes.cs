@@ -126,7 +126,7 @@ internal sealed class SeededPopularTitlesClient : IPopularTitlesClient
         CancellationToken cancellationToken)
     {
         PopularTitle[] titles = series
-            ? [Create(457, "Obejrzany"), Create(456, "Zaczęty"), Create(700, "Wśród nocnej ciszy")]
+            ? [Create(457, "Obejrzany"), Create(456, "Zaczęty"), Create(700, "Wśród nocnej ciszy"), .. world ? [Create(701, "Światowy")] : Array.Empty<PopularTitle>()]
             :
             [
                 Create(1368337, "Odyseja"),
@@ -134,7 +134,7 @@ internal sealed class SeededPopularTitlesClient : IPopularTitlesClient
                 Create(1368337, "Odyseja"),
                 Create(SeededWatchedMovies.TmdbId, "Kevin sam w domu"),
                 Create(5, "Tylko w kinie") with { Offers = new MarketOffers([], [], []) },
-                .. Enumerable.Range(9000, 20).Select(tmdbId => Create(tmdbId, $"Film {tmdbId}"))
+                .. Enumerable.Range(9000, 30).Select(tmdbId => Create(tmdbId, $"Film {tmdbId}"))
             ];
         return Task.FromResult<IReadOnlyList<PopularTitle>?>(IsAvailable ? titles : null);
     }

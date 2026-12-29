@@ -44,7 +44,8 @@ public sealed record PopularTitlesDto(
 
 /// <summary>
 /// Shows what is popular this week, on any service. A title that the user already has is returned as that
-/// item. The next titles take the places of watched movies and of series without an episode left to watch.
+/// item. The next titles take the places of watched movies, of series without an episode left to watch,
+/// and in the world rankings of titles that the region's ranking already shows.
 /// </summary>
 public sealed class PopularTitlesService(
     IPopularTitlesClient client,
@@ -82,31 +83,35 @@ public sealed class PopularTitlesService(
         HashSet<int> seriesInLibrary = (await seriesLibrary.GetAsync(cancellationToken)).Episodes.Keys
             .Select(episode => episode.SeriesTmdbId)
             .ToHashSet();
+        WatchlistItemDto[] regionMovies = Movies(rankings[0], RegionCount, []);
+        WatchlistItemDto[] regionSeries = Series(rankings[1], RegionCount, []);
         return new PopularTitlesDto(
-            Movies(rankings[0], RegionCount),
-            Series(rankings[1], RegionCount),
-            Movies(rankings[2], WorldCount),
-            Series(rankings[3], WorldCount));
+            regionMovies,
+            regionSeries,
+            Movies(rankings[2], WorldCount, regionMovies),
+            Series(rankings[3], WorldCount, regionSeries));
 
         Task<IReadOnlyList<PopularTitle>?> ReadAsync(bool series, bool world)
         {
             return client.GetAsync(series, world, settings.ProviderRegion, providerIds, cancellationToken);
         }
 
-        WatchlistItemDto[] Movies(IReadOnlyList<PopularTitle>? ranking, int count)
+        WatchlistItemDto[] Movies(IReadOnlyList<PopularTitle>? ranking, int count, WatchlistItemDto[] shown)
         {
             return Select(ranking, title => knownMovies[title.TmdbId].FirstOrDefault()
                     ?? StreamingSearchService.ToDto(title, "vod", "justwatch"))
                 .Where(item => item.Watched != true && !watched.Contains(item.TmdbId!.Value))
+                .ExceptBy(shown.Select(item => item.TmdbId), item => item.TmdbId)
                 .Take(count)
                 .ToArray();
         }
 
-        WatchlistItemDto[] Series(IReadOnlyList<PopularTitle>? ranking, int count)
+        WatchlistItemDto[] Series(IReadOnlyList<PopularTitle>? ranking, int count, WatchlistItemDto[] shown)
         {
             return Select(ranking, title => knownSeries[title.TmdbId].FirstOrDefault()
                     ?? ToSeries(title, seriesInLibrary))
                 .Where(item => !IsFinished(item.Tv))
+                .ExceptBy(shown.Select(item => item.TmdbId), item => item.TmdbId)
                 .Take(count)
                 .ToArray();
         }

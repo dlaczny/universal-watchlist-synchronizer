@@ -20,8 +20,11 @@ public sealed class PopularTitlesApiTests
         movies.Select(item => item.GetProperty("id").GetString())
             .Should().StartWith(["vod-movie-1368337", "plex-movie-bond-1", "vod-movie-9000"])
             .And.HaveCount(10);
-        popular.GetProperty("worldMovies").GetArrayLength().Should().Be(15);
-        popular.GetProperty("worldSeries").GetArrayLength().Should().Be(2);
+        popular.GetProperty("worldMovies").EnumerateArray().Select(item => item.GetProperty("id").GetString())
+            .Should().HaveCount(15)
+            .And.NotIntersectWith(movies.Select(item => item.GetProperty("id").GetString()));
+        popular.GetProperty("worldSeries").EnumerateArray().Select(item => item.GetProperty("id").GetString())
+            .Should().Equal("vod-tv-701");
         movies.Should().OnlyContain(item =>
             item.GetProperty("offers").GetProperty("rentOrBuy")[0].GetString() == "Rakuten TV");
         JsonElement[] allSeries = popular.GetProperty("series").EnumerateArray().ToArray();

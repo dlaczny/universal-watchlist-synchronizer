@@ -47,7 +47,8 @@ that are popular in the region, and 15 of each that are popular in the world. Ev
 title has a subscription, free, rent, or buy offer in the region, so titles that are
 only in cinemas are left out.
 
-The next titles of the chart take the places of watched movies (Plex, the Letterboxd
+A title in both charts is shown only in the region's one. The next titles of the chart
+take its place, and the places of watched movies (Plex, the Letterboxd
 diary, Trakt history) and of series whose aired episodes are all watched. The charts are
 kept for `JustWatch:PopularLifetime`, and after a failure the last ones stay.
 
