@@ -24,8 +24,8 @@
 
     <application
         android:allowBackup="false"
-        android:banner="@drawable/ic_launcher"
-        android:icon="@drawable/ic_launcher"
+        android:banner="@drawable/banner"
+        android:icon="@mipmap/ic_launcher"
         android:enableOnBackInvokedCallback="false"
         android:label="Watchlist"
         android:supportsRtl="true"
