@@ -2,26 +2,41 @@ package com.watchlist.tv;
 
 import android.annotation.TargetApi;
 import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
 import android.media.tv.TvContract;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.BaseColumns;
+import android.util.Log;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.TreeMap;
 
-/** Next episodes in the "continue watching" row of the TV home screen. */
+/**
+ * Rows with next episodes and with titles new in Plex, for the TV home screen. The Google TV home
+ * screen does not show them; launchers that support app channels do.
+ */
 @TargetApi(Build.VERSION_CODES.O)
 final class HomeRow {
-    static final int LIMIT = 10;
+    static final int LIMIT = 15;
+
+    private static final String NEXT = "next";
+    private static final String RECENT = "recent";
 
     private static final String IMAGE_PATH = "/api/images/tmdb/";
 
@@ -43,6 +58,12 @@ final class HomeRow {
         return chosen;
     }
 
+    /** Films and series that Plex got last, as in the app. */
+    static List<WatchlistItem> recent(List<WatchlistItem> items) {
+        List<WatchlistItem> found = Catalog.filter(items, Catalog.FILTER_RECENT);
+        return found.subList(0, Math.min(LIMIT, found.size()));
+    }
+
     /** The launcher loads pictures itself and may refuse the plain HTTP address of the home server. */
     static String publicImageUrl(String url) {
         int index = url == null ? -1 : url.indexOf(IMAGE_PATH);
@@ -62,82 +83,153 @@ final class HomeRow {
         }
     }
 
-    /** Makes the row match the titles. Call it outside the main thread. */
+    /** Makes both rows match the titles. Call it outside the main thread. */
     static void update(Context context, List<WatchlistItem> items) {
         if (!isSupported(context)) {
             return;
         }
         try {
-            replace(context, choose(items));
-        } catch (RuntimeException ignored) {
-            // Some TVs have no such row. The app works without it.
+            ContentResolver resolver = context.getContentResolver();
+            leaveWatchNext(resolver);
+            show(context, resolver, NEXT, R.string.home_row_next, choose(items));
+            show(context, resolver, RECENT, R.string.home_row_recent, recent(items));
+        } catch (RuntimeException exception) {
+            // Some TVs have no such rows. The app works without them.
+            Log.w("HomeRow", "The home screen rows were not updated", exception);
         }
     }
 
-    private static void replace(Context context, List<WatchlistItem> chosen) {
-        ContentResolver resolver = context.getContentResolver();
-        Map<String, Long> shown = new HashMap<>();
-        List<String> hidden = new ArrayList<>();
-        try (Cursor cursor = resolver.query(
-                TvContract.WatchNextPrograms.CONTENT_URI,
-                new String[] {
-                        TvContract.WatchNextPrograms._ID,
-                        TvContract.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID,
-                        TvContract.WatchNextPrograms.COLUMN_BROWSABLE},
-                null, null, null)) {
+    /** Versions before 0.15.0 put the next episodes among those of the streaming apps. */
+    private static void leaveWatchNext(ContentResolver resolver) {
+        for (Long program : ids(resolver, TvContract.WatchNextPrograms.CONTENT_URI, null).values()) {
+            resolver.delete(TvContract.buildWatchNextProgramUri(program), null, null);
+        }
+    }
+
+    private static void show(
+            Context context, ContentResolver resolver, String row, int title, List<WatchlistItem> chosen) {
+        long channel = channel(context, resolver, row, context.getString(title));
+        Map<String, Long> shown = ids(resolver, TvContract.PreviewPrograms.CONTENT_URI, channel);
+        List<String> keys = new ArrayList<>();
+        for (WatchlistItem item : chosen) {
+            keys.add(key(row, item));
+        }
+        boolean same = keys.equals(new ArrayList<>(shown.keySet()));
+        if (!same) {
+            // Launchers may order the row by the program IDs, so a changed row is written again.
+            for (Long program : shown.values()) {
+                resolver.delete(TvContract.buildPreviewProgramUri(program), null, null);
+            }
+        }
+        for (int index = 0; index < chosen.size(); index++) {
+            ContentValues values = values(context, row, chosen.get(index));
+            values.put(TvContract.PreviewPrograms.COLUMN_CHANNEL_ID, channel);
+            values.put(TvContract.PreviewPrograms.COLUMN_WEIGHT, chosen.size() - index);
+            if (same) {
+                Uri program = TvContract.buildPreviewProgramUri(shown.get(keys.get(index)));
+                resolver.update(program, values, null, null);
+            } else {
+                resolver.insert(TvContract.PreviewPrograms.CONTENT_URI, values);
+            }
+        }
+    }
+
+    /** IDs of this app's programs by their keys, in the order in which they were added. */
+    private static Map<String, Long> ids(ContentResolver resolver, Uri uri, Long channel) {
+        Map<Long, String> keys = new TreeMap<>();
+        String[] columns = channel == null
+                ? new String[] {BaseColumns._ID, TvContract.PreviewPrograms.COLUMN_INTERNAL_PROVIDER_ID}
+                : new String[] {
+                        BaseColumns._ID,
+                        TvContract.PreviewPrograms.COLUMN_INTERNAL_PROVIDER_ID,
+                        TvContract.PreviewPrograms.COLUMN_CHANNEL_ID};
+        try (Cursor cursor = resolver.query(uri, columns, null, null, null)) {
             while (cursor != null && cursor.moveToNext()) {
-                shown.put(cursor.getString(1), cursor.getLong(0));
-                if (cursor.getInt(2) == 0) {
-                    hidden.add(cursor.getString(1));
+                if (channel == null || cursor.getLong(2) == channel) {
+                    keys.put(cursor.getLong(0), cursor.getString(1));
                 }
             }
         }
+        Map<String, Long> ids = new LinkedHashMap<>();
+        for (Map.Entry<Long, String> entry : keys.entrySet()) {
+            ids.put(entry.getValue(), entry.getKey());
+        }
+        return ids;
+    }
 
-        for (WatchlistItem item : chosen) {
-            String key = item.id() + "/" + item.series().next.code();
-            Long row = shown.remove(key);
-            if (hidden.contains(key)) {
-                // Removed from the row with the remote. The next episode brings the series back.
-                continue;
-            }
-            ContentValues values = values(context, item, key);
-            if (row == null) {
-                resolver.insert(TvContract.WatchNextPrograms.CONTENT_URI, values);
-            } else {
-                resolver.update(TvContract.buildWatchNextProgramUri(row), values, null, null);
+    private static long channel(Context context, ContentResolver resolver, String row, String title) {
+        ContentValues values = new ContentValues();
+        values.put(TvContract.Channels.COLUMN_TYPE, TvContract.Channels.TYPE_PREVIEW);
+        values.put(TvContract.Channels.COLUMN_DISPLAY_NAME, title);
+        values.put(TvContract.Channels.COLUMN_INTERNAL_PROVIDER_ID, row);
+        values.put(TvContract.Channels.COLUMN_APP_LINK_INTENT_URI,
+                new Intent(context, MainActivity.class).toUri(Intent.URI_INTENT_SCHEME));
+        try (Cursor cursor = resolver.query(
+                TvContract.Channels.CONTENT_URI,
+                new String[] {BaseColumns._ID, TvContract.Channels.COLUMN_INTERNAL_PROVIDER_ID},
+                null, null, null)) {
+            while (cursor != null && cursor.moveToNext()) {
+                if (row.equals(cursor.getString(1))) {
+                    long id = cursor.getLong(0);
+                    resolver.update(TvContract.buildChannelUri(id), values, null, null);
+                    return id;
+                }
             }
         }
-        for (Long row : shown.values()) {
-            resolver.delete(TvContract.buildWatchNextProgramUri(row), null, null);
+        long id = ContentUris.parseId(resolver.insert(TvContract.Channels.CONTENT_URI, values));
+        writeLogo(context, resolver, id);
+        return id;
+    }
+
+    private static void writeLogo(Context context, ContentResolver resolver, long channel) {
+        int size = Ui.dp(context, 80);
+        Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Drawable icon = context.getDrawable(R.drawable.ic_launcher);
+        icon.setBounds(0, 0, size, size);
+        icon.draw(new Canvas(bitmap));
+        try (OutputStream output = resolver.openOutputStream(TvContract.buildChannelLogoUri(channel))) {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output);
+        } catch (IOException ignored) {
+            // The row works without a logo.
         }
     }
 
-    private static ContentValues values(Context context, WatchlistItem item, String key) {
-        SeriesInfo.Episode next = item.series().next;
+    /** A new episode is a new program; a film stays the same one. */
+    private static String key(String row, WatchlistItem item) {
+        return NEXT.equals(row) ? item.id() + "/" + item.series().next.code() : item.id();
+    }
+
+    private static ContentValues values(Context context, String row, WatchlistItem item) {
         String image = publicImageUrl(item.backdropUrl() == null ? item.posterUrl() : item.backdropUrl());
         ContentValues values = new ContentValues();
-        values.put(TvContract.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID, key);
-        values.put(TvContract.WatchNextPrograms.COLUMN_TYPE, TvContract.WatchNextPrograms.TYPE_TV_EPISODE);
-        values.put(TvContract.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE,
-                TvContract.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT);
-        values.put(TvContract.WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS,
-                time(item.series().lastWatchedAt));
-        values.put(TvContract.WatchNextPrograms.COLUMN_TITLE, item.title());
-        values.put(TvContract.WatchNextPrograms.COLUMN_SEASON_DISPLAY_NUMBER, Integer.toString(next.season));
-        values.put(TvContract.WatchNextPrograms.COLUMN_EPISODE_DISPLAY_NUMBER, Integer.toString(next.number));
-        values.put(TvContract.WatchNextPrograms.COLUMN_EPISODE_TITLE, next.title);
-        values.put(TvContract.WatchNextPrograms.COLUMN_SHORT_DESCRIPTION, item.overview());
-        if (image != null) {
-            values.put(TvContract.WatchNextPrograms.COLUMN_POSTER_ART_URI, image);
+        values.put(TvContract.PreviewPrograms.COLUMN_INTERNAL_PROVIDER_ID, key(row, item));
+        values.put(TvContract.PreviewPrograms.COLUMN_TITLE, item.title());
+        values.put(TvContract.PreviewPrograms.COLUMN_SHORT_DESCRIPTION, item.overview());
+        if (NEXT.equals(row)) {
+            SeriesInfo.Episode next = item.series().next;
+            values.put(TvContract.PreviewPrograms.COLUMN_TYPE, TvContract.PreviewPrograms.TYPE_TV_EPISODE);
+            values.put(TvContract.PreviewPrograms.COLUMN_SEASON_DISPLAY_NUMBER, Integer.toString(next.season));
+            values.put(TvContract.PreviewPrograms.COLUMN_EPISODE_DISPLAY_NUMBER, Integer.toString(next.number));
+            values.put(TvContract.PreviewPrograms.COLUMN_EPISODE_TITLE, next.title);
+        } else {
+            values.put(TvContract.PreviewPrograms.COLUMN_TYPE, item.series() == null
+                    ? TvContract.PreviewPrograms.TYPE_MOVIE
+                    : TvContract.PreviewPrograms.TYPE_TV_SERIES);
+            if (item.year() != null) {
+                values.put(TvContract.PreviewPrograms.COLUMN_RELEASE_DATE, Integer.toString(item.year()));
+            }
         }
-        values.put(TvContract.WatchNextPrograms.COLUMN_POSTER_ART_ASPECT_RATIO, item.backdropUrl() == null
-                ? TvContract.WatchNextPrograms.ASPECT_RATIO_2_3
-                : TvContract.WatchNextPrograms.ASPECT_RATIO_16_9);
+        if (image != null) {
+            values.put(TvContract.PreviewPrograms.COLUMN_POSTER_ART_URI, image);
+        }
+        values.put(TvContract.PreviewPrograms.COLUMN_POSTER_ART_ASPECT_RATIO, item.backdropUrl() == null
+                ? TvContract.PreviewPrograms.ASPECT_RATIO_2_3
+                : TvContract.PreviewPrograms.ASPECT_RATIO_16_9);
         Uri open = Uri.parse(new Intent(context, MainActivity.class)
                 .setAction(Intent.ACTION_VIEW)
                 .putExtra(MainActivity.EXTRA_OPEN_ID, item.id())
                 .toUri(Intent.URI_INTENT_SCHEME));
-        values.put(TvContract.WatchNextPrograms.COLUMN_INTENT_URI, open.toString());
+        values.put(TvContract.PreviewPrograms.COLUMN_INTENT_URI, open.toString());
         return values;
     }
 }

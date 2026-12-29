@@ -197,4 +197,6 @@
     <string name="vod_uncertain_choice">Not certain: %1$s</string>
     <string name="vod_unfinished">Not finished</string>
     <string name="vod_unknown">Not recognized</string>
+    <string name="home_row_next">Next to watch</string>
+    <string name="home_row_recent">Recently added to Plex</string>
 </resources>

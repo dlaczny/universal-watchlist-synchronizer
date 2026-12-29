@@ -202,4 +202,6 @@
     <string name="vod_uncertain_choice">Niepewne: %1$s</string>
     <string name="vod_unfinished">Nieobejrzane do końca</string>
     <string name="vod_unknown">Nierozpoznane</string>
+    <string name="home_row_next">Następne do obejrzenia</string>
+    <string name="home_row_recent">Ostatnio dodane do Plexa</string>
 </resources>

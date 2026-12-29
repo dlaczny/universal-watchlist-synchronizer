@@ -24,6 +24,21 @@ public class HomeRowTest {
     }
 
     @Test
+    public void recent_putsTheNewestFirstUpToTheLimit() {
+        List<WatchlistItem> items = new ArrayList<>();
+        for (int day = 10; day < 28; day++) {
+            items.add(series("s" + day, "", false, List.of(),
+                    new SeriesInfo.Added("2026-12-" + day + "T10:00:00+00:00", 1, 1, 1)));
+        }
+        items.add(series("notInPlex", "", false, List.of("HBO Max")));
+
+        List<WatchlistItem> recent = HomeRow.recent(items);
+
+        assertEquals(HomeRow.LIMIT, recent.size());
+        assertEquals("s27", recent.get(0).id());
+    }
+
+    @Test
     public void publicImageUrl_leavesTheHomeServerOut() {
         assertEquals("https://image.tmdb.org/t/p/w1280/a.jpg",
                 HomeRow.publicImageUrl("http://192.168.1.2:5000/api/images/tmdb/w1280/a.jpg"));
@@ -37,8 +52,13 @@ public class HomeRowTest {
     }
 
     private static WatchlistItem series(String id, String lastWatchedAt, boolean started, List<String> services) {
+        return series(id, lastWatchedAt, started, services, null);
+    }
+
+    private static WatchlistItem series(
+            String id, String lastWatchedAt, boolean started, List<String> services, SeriesInfo.Added added) {
         SeriesInfo.Episode next = new SeriesInfo.Episode(1, 2, "", "2026-01-01", false);
-        SeriesInfo info = new SeriesInfo(1, 5, started ? 1 : 0, next, lastWatchedAt, started, !started, null, List.of());
+        SeriesInfo info = new SeriesInfo(1, 5, started ? 1 : 0, next, lastWatchedAt, started, !started, added, List.of());
         return new WatchlistItem(id, "tv", "scrob", id, id, null, null, null, null, "released", "not_on_plex",
                 WatchlistItem.MEMBERSHIP_WATCHLIST, false, false, List.of(), services, "", "", TitleFacts.NONE, info);
     }

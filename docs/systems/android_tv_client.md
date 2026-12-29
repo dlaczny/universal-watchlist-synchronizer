@@ -86,10 +86,13 @@ and movie requests.
 A left rail switches screens. The top of Home describes the focused title.
 Back returns from every other screen to Home.
 
-The app also writes up to ten next episodes to the system Watch Next row, when it
-loads the titles and every 30 minutes in the background. Only started series whose
-next episode can be watched now are listed. Google TV may show this row only for
-apps approved by Google.
+The app also publishes two preview channels for the TV home screen, with up to 15
+titles each: next to watch (started series whose next episode can be watched now) and
+recently added to Plex (movies and series). They are refreshed when the app loads the
+titles and every 30 minutes in the background. A title opens its details in the app.
+The stock Google TV home does not show these channels. A launcher that reads them,
+such as Projectivy, does, after the rows are turned on in its settings. The app no
+longer writes to the system Watch Next row and removes its older entries from it.
 
 ## Phones And Tablets
 

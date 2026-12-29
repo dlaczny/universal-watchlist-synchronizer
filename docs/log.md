@@ -16,8 +16,9 @@
   default, with a "To be deleted" shelf and a "Keep" button in the Android app.
 - Added optional [phone notifications](integrations/phone_notifications.md) about
   finished movies and whole seasons.
-- The Android app adds next episodes to the "continue watching" row of the TV
-  home screen.
+- The Android app offers two [home screen rows](systems/android_tv_client.md), next to
+  watch and recently added to Plex, to TV launchers that show app channels. They replace
+  the next episodes in the "continue watching" row.
 
 ## 2026-12-28
 
