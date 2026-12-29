@@ -11,4 +11,5 @@
 - [MongoDB](mongodb.md) - Normalized read model and sync history.
 - [Radarr](radarr.md) - Worker-managed movie automation target.
 - [Sonarr](sonarr.md) - Optional per-season requests from the app.
+- [Phone notifications](phone_notifications.md) - Optional message when a download finished.
 

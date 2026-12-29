@@ -43,6 +43,9 @@ services:
       Sonarr__ApiKey: ${SONARR_API_KEY:-}
       # Seasons of series added to the Trakt watchlist download by themselves.
       Sonarr__AutomaticSeasons: ${SONARR_AUTOMATIC_SEASONS:-true}
+      # Optional: a webhook that shows "ready to watch" messages on the phone, on local time.
+      Notifications__WebhookUrl: ${NOTIFY_WEBHOOK_URL:-}
+      TZ: ${TZ:-Europe/Warsaw}
       # Set TRAKT_ENABLED=true and TRAKT_CLIENT_ID to turn TV shows on.
       Trakt__Enabled: ${TRAKT_ENABLED:-false}
       # Episodes watched in Plex are saved to the Trakt account.

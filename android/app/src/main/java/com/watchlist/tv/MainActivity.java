@@ -42,6 +42,9 @@ import java.util.concurrent.RejectedExecutionException;
 
 /** Home, Browse, Search, and the streaming service choice. A bottom bar switches them on phones, a left rail on TV. */
 public final class MainActivity extends Activity {
+    /** Id of a title whose page opens as soon as the titles are loaded. */
+    static final String EXTRA_OPEN_ID = "com.watchlist.tv.OPEN_ID";
+
     private static final String STATE_SECTION = "section";
     private static final String STATE_MOVIES = "movies";
     private static final String STATE_SERIES = "series";
@@ -131,6 +134,10 @@ public final class MainActivity extends Activity {
         imageLoader = new RemoteImageLoader();
         setContentView(createLayout());
         showSection(section);
+        HomeRowJob.schedule(this);
+        if (savedInstanceState == null) {
+            openRequested();
+        }
     }
 
     @Override
@@ -201,8 +208,10 @@ public final class MainActivity extends Activity {
                     loadedAt = SystemClock.elapsedRealtime();
                     outdated = false;
                     show(loaded);
+                    openRequested();
                     refreshAvailability();
                 });
+                HomeRow.update(getApplicationContext(), loaded);
             } catch (Exception exception) {
                 onMain(() -> {
                     loading = false;
@@ -1122,6 +1131,18 @@ public final class MainActivity extends Activity {
 
     private void openDetails(WatchlistItem item) {
         startActivity(new Intent(this, DetailsActivity.class).putExtra(DetailsActivity.EXTRA_ITEM, item));
+    }
+
+    /** Opens the title that was chosen on the TV home screen, once. */
+    private void openRequested() {
+        String id = getIntent().getStringExtra(EXTRA_OPEN_ID);
+        for (WatchlistItem item : items) {
+            if (item.id().equals(id)) {
+                getIntent().removeExtra(EXTRA_OPEN_ID);
+                openDetails(item);
+                return;
+            }
+        }
     }
 
     private InputMethodManager inputMethodManager() {

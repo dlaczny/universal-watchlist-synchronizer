@@ -269,6 +269,25 @@ public static class DependencyInjection
 
         services.AddHttpClient<ISeriesDownloadClient, SonarrDownloadClient>(httpClient =>
             httpClient.Timeout = TimeSpan.FromSeconds(60));
+        services.AddOptions<NotificationOptions>()
+            .Bind(configuration.GetSection(NotificationOptions.SectionName))
+            .Validate(options => string.IsNullOrWhiteSpace(options.WebhookUrl)
+                || Uri.TryCreate(options.WebhookUrl, UriKind.Absolute, out _), "Notifications:WebhookUrl must be absolute.")
+            .ValidateOnStart();
+        if (!string.IsNullOrWhiteSpace(
+            configuration[$"{NotificationOptions.SectionName}:{nameof(NotificationOptions.WebhookUrl)}"]))
+        {
+            services.AddHttpClient<ICompletedDownloadsClient, CompletedDownloadsClient>(httpClient =>
+                httpClient.Timeout = TimeSpan.FromSeconds(60));
+            // The address is a secret, so requests to it are not logged.
+            services.AddHttpClient<IPhoneNotifier, WebhookPhoneNotifier>(httpClient =>
+                    httpClient.Timeout = TimeSpan.FromSeconds(15))
+                .RemoveAllLoggers();
+            services.AddSingleton<IReadyToWatchRepository, MongoReadyToWatchRepository>();
+            services.AddTransient<ReadyToWatchService>();
+            services.AddHostedService<ReadyToWatchHostedService>();
+        }
+
         services.AddOptions<MdbListOptions>()
             .Bind(configuration.GetSection(MdbListOptions.SectionName))
             .Validate(

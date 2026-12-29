@@ -85,6 +85,11 @@ and movie requests.
 A left rail switches screens. The top of Home describes the focused title.
 Back returns from every other screen to Home.
 
+The app also writes up to ten next episodes to the system Watch Next row, when it
+loads the titles and every 30 minutes in the background. Only started series whose
+next episode can be watched now are listed. Google TV may show this row only for
+apps approved by Google.
+
 ## Phones And Tablets
 
 A bottom bar switches screens, Home opens with a pick for the day, and details

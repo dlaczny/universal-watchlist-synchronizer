@@ -1,5 +1,12 @@
 # Change Log
 
+## 2026-12-29
+
+- Added optional [phone notifications](integrations/phone_notifications.md) about
+  finished movies and whole seasons.
+- The Android app adds next episodes to the "continue watching" row of the TV
+  home screen.
+
 ## 2026-12-28
 
 - Added [automatic season requests](integrations/sonarr.md) for series that are added
