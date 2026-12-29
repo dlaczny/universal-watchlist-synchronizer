@@ -50,7 +50,13 @@ public sealed record PlaybackItem(
     DateTimeOffset? AddedAt,
     DateTimeOffset? LastPlayedAt,
     bool Finished,
-    bool InProgress);
+    bool InProgress)
+{
+    /// <summary>Where playback stopped. Only for an item in progress.</summary>
+    public PlaybackStop? Stop { get; init; }
+}
+
+public sealed record PlaybackStop(string? Title, long PositionMs, long DurationMs);
 
 public sealed record PlaybackLibrary(
     ILookup<int, PlaybackItem> Movies,

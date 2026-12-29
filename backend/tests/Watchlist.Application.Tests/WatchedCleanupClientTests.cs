@@ -146,7 +146,7 @@ public sealed class WatchedCleanupClientTests
                 """<MediaContainer><Directory key="1" type="movie"/><Directory key="2" type="show"/></MediaContainer>""",
             ["GET /library/sections/1/all?type=1&includeGuids=1"] = """
                 <MediaContainer><Video addedAt="100" lastViewedAt="200" viewCount="1"><Guid id="tmdb://70"/></Video>
-                <Video addedAt="100" viewOffset="79" duration="100" lastViewedAt="300"><Guid id="tmdb://80"/></Video>
+                <Video title="Film" addedAt="100" viewOffset="79" duration="100" lastViewedAt="300"><Guid id="tmdb://80"/></Video>
                 <Video addedAt="100" viewOffset="80" duration="100" lastViewedAt="300"><Guid id="tmdb://81"/></Video></MediaContainer>
                 """,
             ["GET /library/sections/2/all?type=2&includeGuids=1"] =
@@ -158,7 +158,8 @@ public sealed class WatchedCleanupClientTests
         PlaybackLibrary library = (await Playback(handler).GetAsync(CancellationToken.None))!;
 
         library.Movies[70].Should().Equal(new PlaybackItem(Time(100), Time(200), true, false));
-        library.Movies[80].Should().Equal(new PlaybackItem(Time(100), Time(300), false, true));
+        library.Movies[80].Should().Equal(
+            new PlaybackItem(Time(100), Time(300), false, true) { Stop = new PlaybackStop("Film", 79, 100) });
         library.Movies[81].Should().Equal(new PlaybackItem(Time(100), Time(300), false, false));
         library.Episodes[new LibraryEpisode(90, 2, 3)].Should().Equal(new PlaybackItem(Time(1), null, false, false));
         (await Playback(new Handler([])).GetAsync(CancellationToken.None)).Should().BeNull();

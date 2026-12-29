@@ -35,7 +35,8 @@ public final class HomeRowJob extends JobService {
     public boolean onStartJob(JobParameters parameters) {
         new Thread(() -> {
             try {
-                HomeRow.update(this, new WatchlistApiClient(WatchlistConfig.apiBaseUrl()).getWatchlist());
+                WatchlistApiClient client = new WatchlistApiClient(WatchlistConfig.apiBaseUrl());
+                HomeRow.update(this, client, client.getWatchlist());
             } catch (Exception ignored) {
                 // The row keeps its last state until the next run.
             }

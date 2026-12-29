@@ -81,6 +81,11 @@ public final class WatchlistApiClient {
         return VodPlay.parse(get("/api/vod/plays"));
     }
 
+    /** Films and episodes that were stopped in the middle in Plex, the last one first. */
+    List<StartedTitle> getStarted() throws IOException, JSONException {
+        return StartedTitle.parse(get("/api/plex/started"));
+    }
+
     Cleanup getCleanup() throws IOException, JSONException {
         return Cleanup.parse(get("/api/cleanup"), baseUrl);
     }

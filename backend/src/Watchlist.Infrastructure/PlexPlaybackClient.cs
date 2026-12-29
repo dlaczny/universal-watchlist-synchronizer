@@ -76,12 +76,19 @@ public sealed class PlexPlaybackClient(
 
     private static PlaybackItem ToItem(XElement video)
     {
+        long offset = Number(video, "viewOffset") ?? 0;
+        long? duration = Number(video, "duration");
+        bool inProgress = offset > 0 && !(offset >= CreditsPart * duration);
         return new PlaybackItem(
             Time(video, "addedAt"),
             Time(video, "lastViewedAt"),
             Number(video, "viewCount") > 0,
-            Number(video, "viewOffset") is > 0 and long offset
-                && !(offset >= CreditsPart * Number(video, "duration")));
+            inProgress)
+        {
+            Stop = inProgress && duration is long length
+                ? new PlaybackStop(video.Attribute("title")?.Value, offset, length)
+                : null
+        };
     }
 
     private static int? TmdbId(XElement title)

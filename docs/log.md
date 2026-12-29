@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- The Android app adds titles [stopped in Plex](apis/backend_api.md) to the "continue
+  watching" row of the TV home screen, with their progress.
 - Started a trial of [noticing titles](architecture/vod_plays.md) that were watched in
   streaming apps. They are only listed in the Android app.
 - Movies from the Letterboxd diary are saved to [Trakt](integrations/trakt_source.md)

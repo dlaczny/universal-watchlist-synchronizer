@@ -4,6 +4,8 @@ import static org.junit.Assert.assertEquals;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.junit.Test;
 
 public class HomeRowTest {
@@ -36,6 +38,22 @@ public class HomeRowTest {
 
         assertEquals(HomeRow.LIMIT, recent.size());
         assertEquals("s27", recent.get(0).id());
+    }
+
+    @Test
+    public void started_keepsTitlesThatTheAppHasAPageFor() throws Exception {
+        List<StartedTitle> titles = StartedTitle.parse("["
+                + "{\"mediaType\":\"tv\",\"tmdbId\":1,\"seasonNumber\":2,\"episodeNumber\":3,\"episodeTitle\":\"Pilot\","
+                + "\"lastPlayedAt\":\"1970-01-01T00:00:01+00:00\",\"positionMs\":10,\"durationMs\":100},"
+                + "{\"mediaType\":\"movie\",\"tmdbId\":1,\"seasonNumber\":null,\"episodeNumber\":null,\"episodeTitle\":null,"
+                + "\"lastPlayedAt\":\"1970-01-01T00:00:02+00:00\",\"positionMs\":10,\"durationMs\":100}]");
+
+        Map<String, HomeRow.Started> started =
+                HomeRow.started(List.of(series("show", "", true, List.of())), titles);
+
+        assertEquals(Set.of("show/S2E3"), started.keySet());
+        assertEquals(1000, started.get("show/S2E3").title.playedAt);
+        assertEquals("Pilot", started.get("show/S2E3").title.episodeTitle);
     }
 
     @Test

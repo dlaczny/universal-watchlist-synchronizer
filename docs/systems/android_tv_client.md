@@ -91,8 +91,11 @@ titles each: next to watch (started series whose next episode can be watched now
 recently added to Plex (movies and series). They are refreshed when the app loads the
 titles and every 30 minutes in the background. A title opens its details in the app.
 The stock Google TV home does not show these channels. A launcher that reads them,
-such as Projectivy, does, after the rows are turned on in its settings. The app no
-longer writes to the system Watch Next row and removes its older entries from it.
+such as Projectivy, does, after the rows are turned on in its settings.
+
+Movies and episodes that were stopped in the middle in Plex go to the system Watch Next
+row with their progress, because the Plex app itself does not add them there now. A
+title that the user takes off the row comes back only after it is played again.
 
 ## Phones And Tablets
 

@@ -156,6 +156,15 @@ saved to Trakt.
 - `GET /api/vod/plays` returns the last 100 plays, the newest first, with `status`
   (`certain`, `uncertain`, `unknown`, `unfinished`) and `matches`.
 
+# Started Titles
+
+`GET /api/plex/started` returns up to ten movies and episodes that were stopped in the
+middle in Plex, the one played last first: `mediaType`, `tmdbId` (of the series for an
+episode), `seasonNumber`, `episodeNumber`, `episodeTitle`, `lastPlayedAt`, `positionMs`,
+and `durationMs`. A title stopped after 80% counts as finished. Only the last played
+episode of a series counts, and titles not played for 16 weeks are left out. `503` means
+that Plex cannot be read now.
+
 # Movie Sync
 
 `POST /api/sync/movies` is the production source-refresh operation. It runs:

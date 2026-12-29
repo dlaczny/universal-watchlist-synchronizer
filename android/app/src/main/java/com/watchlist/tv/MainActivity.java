@@ -215,7 +215,7 @@ public final class MainActivity extends Activity {
                     openRequested();
                     refreshAvailability();
                 });
-                HomeRow.update(getApplicationContext(), loaded);
+                HomeRow.update(getApplicationContext(), apiClient, loaded);
             } catch (Exception exception) {
                 onMain(() -> {
                     loading = false;
