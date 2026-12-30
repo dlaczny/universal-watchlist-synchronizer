@@ -60,6 +60,16 @@ public sealed class ShowHistoryImportServiceTests
     }
 
     [Fact]
+    public async Task ImportAsync_AbandonsSeriesWithoutWatchedEpisodes()
+    {
+        FakeTrakt trakt = new();
+
+        await ImportAsync(trakt, false, new PastShow(1, [], true));
+
+        trakt.Log.Should().Equal("drop 100");
+    }
+
+    [Fact]
     public async Task ImportAsync_CountsEpisodesThatTraktDoesNotHave()
     {
         ShowImportResult result = (await ImportAsync(

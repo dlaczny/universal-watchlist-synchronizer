@@ -75,7 +75,8 @@ public static class TraktEndpoints
         {
             if (shows.Length is 0 or > MaximumImportedShows
                 || shows.DistinctBy(show => show?.TmdbId).Count() != shows.Length
-                || shows.Any(show => show is not { TmdbId: > 0, Watched.Count: > 0 }
+                || shows.Any(show => show is not { TmdbId: > 0, Watched: not null }
+                    || (show.Watched.Count == 0 && !show.Abandoned)
                     || show.Watched.Any(part => part is not { From: > 0 }
                         || part.Season < 0
                         || part.To < part.From
@@ -96,7 +97,8 @@ public static class TraktEndpoints
                     show.AlreadyWatched,
                     show.Missing,
                     show.Unwatched,
-                    show.Seasons
+                    show.Seasons,
+                    show.Specials
                 }));
         });
 

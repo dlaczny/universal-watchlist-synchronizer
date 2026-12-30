@@ -7,7 +7,7 @@ namespace Watchlist.Application;
 public sealed record PastEpisodes(int? Season, int From, int? To, DateTimeOffset WatchedAt);
 
 /// <param name="Abandoned">
-/// The series was given up. A series that still has unwatched episodes after the import is always abandoned.
+/// The series was given up, perhaps before its first episode. A series that still has unwatched episodes after the import is always abandoned.
 /// </param>
 public sealed record PastShow(int TmdbId, IReadOnlyList<PastEpisodes> Watched, bool Abandoned = false);
 
@@ -23,6 +23,7 @@ public enum ShowImportStatus
 /// <param name="Missing">Episodes from the request that Trakt does not have.</param>
 /// <param name="Unwatched">Aired regular episodes that stay unwatched, such as "2x1".</param>
 /// <param name="Seasons">Aired episodes of each season on Trakt.</param>
+/// <param name="Specials">Titles of the specials, whose numbers differ between services.</param>
 public sealed record ShowImportResult(
     int TmdbId,
     string? Title,
@@ -31,7 +32,8 @@ public sealed record ShowImportResult(
     int AlreadyWatched,
     int Missing,
     IReadOnlyList<string> Unwatched,
-    IReadOnlyDictionary<int, int> Seasons);
+    IReadOnlyDictionary<int, int> Seasons,
+    IReadOnlyDictionary<int, string?> Specials);
 
 public sealed record TraktShowSchedule(
     long TraktId,
@@ -138,7 +140,8 @@ public sealed class ShowHistoryImportService(
         if (schedule is null)
         {
             return new Plan(0, new Dictionary<LibraryEpisode, DateTimeOffset>(), new ShowImportResult(
-                show.TmdbId, null, ShowImportStatus.UnknownToTrakt, 0, 0, 0, [], new Dictionary<int, int>()));
+                show.TmdbId, null, ShowImportStatus.UnknownToTrakt, 0, 0, 0, [], new Dictionary<int, int>(),
+                new Dictionary<int, string?>()));
         }
 
         // Old episodes sometimes have no date. The specials are never needed to complete a series.
@@ -198,7 +201,9 @@ public sealed class ShowHistoryImportService(
             alreadyWatched,
             missing,
             unwatched,
-            aired.GroupBy(episode => episode.SeasonNumber).ToDictionary(group => group.Key, group => group.Count())));
+            aired.GroupBy(episode => episode.SeasonNumber).ToDictionary(group => group.Key, group => group.Count()),
+            aired.Where(episode => episode.SeasonNumber == 0)
+                .ToDictionary(episode => episode.EpisodeNumber, episode => episode.Title)));
     }
 
     private sealed record Plan(
