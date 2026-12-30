@@ -16,7 +16,7 @@ public sealed class TraktTvClient(
     IHttpClientFactory httpClientFactory,
     IOptions<TraktOptions> options,
     TimeProvider? timeProvider = null) : ITraktTvClient, ITraktProgressClient, ITraktHistoryClient,
-    ITraktMovieHistoryClient, ITraktShowImportClient
+    ITraktMovieHistoryClient, ITraktShowImportClient, ITraktPersonalListClient
 {
     public const string HttpClientName = "TraktTv";
 
@@ -451,6 +451,60 @@ public sealed class TraktTvClient(
             cancellationToken,
             body).ConfigureAwait(false);
         EnsureSuccess(response);
+    }
+
+    public async Task<IReadOnlyList<TraktPersonalList>> GetListsAsync(
+        string accessToken,
+        CancellationToken cancellationToken)
+    {
+        using HttpClient httpClient = CreateHttpClient();
+        using HttpResponseMessage response = await SendAsync(
+            httpClient,
+            "/users/me/lists",
+            accessToken,
+            cancellationToken).ConfigureAwait(false);
+        EnsureSuccess(response);
+        IReadOnlyList<ListResponse?> lists = await ReadJsonAsync<List<ListResponse?>>(
+            response,
+            cancellationToken).ConfigureAwait(false);
+        return lists
+            .Select(list => new TraktPersonalList(
+                list?.Ids?.Trakt ?? throw new TraktParseException(),
+                NormalizeRequired(list.Name)))
+            .ToArray();
+    }
+
+    public async Task<PersonalListResult> AddToListAsync(
+        string accessToken,
+        long listId,
+        PersonalListItems items,
+        CancellationToken cancellationToken)
+    {
+        object body = new
+        {
+            shows = items.Shows.Select(show => show.Season is int season
+                ? (object)new { ids = new { tmdb = show.TmdbId }, seasons = new[] { new { number = season } } }
+                : new { ids = new { tmdb = show.TmdbId } }),
+            movies = items.Movies.Select(id => new { ids = new { tmdb = id } })
+        };
+        using HttpClient httpClient = CreateHttpClient();
+        using HttpResponseMessage response = await SendAsync(
+            httpClient,
+            $"/users/me/lists/{listId}/items",
+            accessToken,
+            cancellationToken,
+            body).ConfigureAwait(false);
+        EnsureSuccess(response);
+        ListChangeResponse result = await ReadJsonAsync<ListChangeResponse>(
+            response,
+            cancellationToken).ConfigureAwait(false);
+        return new PersonalListResult(
+            result.Added?.Total ?? throw new TraktParseException(),
+            result.Existing?.Total ?? 0,
+            (result.NotFound?.Shows ?? []).Select(show => show?.Ids?.Tmdb)
+                .Concat((result.NotFound?.Movies ?? []).Select(movie => movie?.Ids?.Tmdb))
+                .OfType<int>()
+                .ToArray());
     }
 
     public Task AddEpisodesAsync(
@@ -997,6 +1051,27 @@ public sealed class TraktTvClient(
         [property: JsonPropertyName("tvdb")] int? Tvdb,
         [property: JsonPropertyName("tmdb")] int? Tmdb,
         [property: JsonPropertyName("imdb")] string? Imdb);
+
+    private sealed record ListResponse(
+        [property: JsonPropertyName("name")] string? Name,
+        [property: JsonPropertyName("ids")] ShowIdsResponse? Ids);
+
+    private sealed record ListChangeResponse(
+        [property: JsonPropertyName("added")] ListCountsResponse? Added,
+        [property: JsonPropertyName("existing")] ListCountsResponse? Existing,
+        [property: JsonPropertyName("not_found")] ListNotFoundResponse? NotFound);
+
+    private sealed record ListCountsResponse(
+        [property: JsonPropertyName("movies")] int Movies,
+        [property: JsonPropertyName("shows")] int Shows,
+        [property: JsonPropertyName("seasons")] int Seasons)
+    {
+        public int Total => Movies + Shows + Seasons;
+    }
+
+    private sealed record ListNotFoundResponse(
+        [property: JsonPropertyName("movies")] IReadOnlyList<MovieResponse?>? Movies,
+        [property: JsonPropertyName("shows")] IReadOnlyList<MovieResponse?>? Shows);
 
     private sealed record SearchResponse(
         [property: JsonPropertyName("show")] ShowResponse? Show);

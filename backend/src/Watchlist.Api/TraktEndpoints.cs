@@ -101,6 +101,27 @@ public static class TraktEndpoints
                     show.Specials
                 }));
         });
+        trakt.MapPost("/lists/{name}/items", async (
+            string name,
+            PersonalListItems items,
+            HttpContext context,
+            CancellationToken cancellationToken) =>
+        {
+            if (items is not { Shows: not null, Movies: not null }
+                || items.Shows.Count + items.Movies.Count is 0 or > MaximumImportedShows
+                || items.Shows.Any(show => show is not { TmdbId: > 0 } || show.Season < 0)
+                || items.Movies.Any(id => id <= 0))
+            {
+                return Results.BadRequest(new { error = "Invalid items." });
+            }
+
+            PersonalListResult? result = null;
+            IResult response = await ImportAsync(async () => result = await context.RequestServices
+                .GetRequiredService<PersonalListService>().AddAsync(name, items, cancellationToken));
+            return result is null && response is IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK }
+                ? Results.NotFound(new { error = "There is not exactly one list with this name." })
+                : response;
+        });
 
         return endpoints;
     }

@@ -120,6 +120,34 @@ public sealed class TraktTvClientTests
     }
 
     [Fact]
+    public async Task AddToListAsync_SendsSeriesSeasonsAndMoviesToTheList()
+    {
+        RecordingHandler handler = new(_ => JsonResponse(
+            """
+            {"added":{"movies":1,"shows":1,"seasons":0},"existing":{"movies":0,"shows":0,"seasons":1},
+             "not_found":{"movies":[],"shows":[{"ids":{"tmdb":9}}]}}
+            """));
+
+        PersonalListResult result = await CreateClient(handler).AddToListAsync(
+            AccessToken,
+            44,
+            new PersonalListItems([new(1), new(2, 3), new(9)], [5]),
+            CancellationToken.None);
+
+        result.Should().BeEquivalentTo(new PersonalListResult(2, 1, [9]));
+        handler.Requests.Should().ContainSingle().Which.PathAndQuery.Should().Be("/users/me/lists/44/items");
+    }
+
+    [Fact]
+    public async Task GetListsAsync_ReadsNames()
+    {
+        RecordingHandler handler = new(_ => JsonResponse("""[{"name":"Anime","ids":{"trakt":44,"slug":"anime"}}]"""));
+
+        (await CreateClient(handler).GetListsAsync(AccessToken, CancellationToken.None))
+            .Should().Equal(new TraktPersonalList(44, "Anime"));
+    }
+
+    [Fact]
     public async Task AddMoviesAsync_ReturnsUnknownMoviesAndRejectsAnIncompleteAnswer()
     {
         PastMoviePlay[] plays = [new(603, DateTimeOffset.Parse("2026-12-02T20:00:00Z")), new(5, null)];

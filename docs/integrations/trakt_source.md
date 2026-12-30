@@ -123,6 +123,7 @@ return `410` with `code=trakt_integration_retired` and call nothing.
 | `POST /api/integrations/trakt/device/start` | User code and address. `409` when a sign-in is pending, `503` when Trakt or MongoDB is unavailable. |
 | `GET /api/integrations/trakt/status` | Connection state without secrets. |
 | `DELETE /api/integrations/trakt/connection` | Forgets the connection. |
+| `POST /api/integrations/trakt/lists/{name}/items` | Adds `{shows: [{tmdbId, season}], movies: [tmdbId]}` to the personal list with this name. The backend never reads personal lists, so nothing on them is downloaded. |
 | `POST /api/integrations/trakt/shows/import` | Saves a list of `{tmdbId, watched, abandoned}`. Counts only, unless `preview=false`. |
 | `POST /api/integrations/trakt/movies/import` | Saves a list of `{tmdbId, watchedAt}`. Counts only, unless `preview=false`. |
 
