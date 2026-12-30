@@ -27,5 +27,6 @@ public sealed record CompletedDownload(int TmdbId, string Title, int? SeasonNumb
 public interface IPhoneNotifier
 {
     /// <summary>Returns false when the message was not accepted.</summary>
-    Task<bool> SendAsync(string title, string message, CancellationToken cancellationToken);
+    /// <param name="link">Page to open with a tap.</param>
+    Task<bool> SendAsync(string title, string message, CancellationToken cancellationToken, string? link = null);
 }

@@ -76,6 +76,10 @@ public sealed class LetterboxdDiaryClient(
             tmdbId,
             watchedOn,
             loggedAt,
-            item.Element(Letterboxd + "rewatch")?.Value == "Yes");
+            item.Element(Letterboxd + "rewatch")?.Value == "Yes")
+        {
+            Title = item.Element(Letterboxd + "filmTitle")?.Value,
+            Rated = item.Element(Letterboxd + "memberRating") is not null
+        };
     }
 }

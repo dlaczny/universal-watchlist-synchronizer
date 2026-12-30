@@ -1,12 +1,12 @@
 ---
 type: Integration
 title: Phone Notifications
-description: Optional message when a movie or a whole season finished downloading.
+description: Optional messages when a title finished downloading, and when it was watched and can be rated.
 tags:
   - radarr
   - sonarr
   - notifications
-timestamp: 2026-12-29T00:00:00Z
+timestamp: 2026-12-30T00:00:00Z
 version: 0.1.0
 ---
 
@@ -14,9 +14,9 @@ version: 0.1.0
 
 With `Notifications__WebhookUrl` set (`NOTIFY_WEBHOOK_URL` in the home stack),
 the backend tells the phone once about each movie or whole season that finished
-downloading. Without it nothing runs. The address is a secret: it is never logged.
+downloading, and once about each one that was watched and can be rated. Without it nothing runs. The address is a secret: it is never logged.
 
-# Behavior
+# Ready to watch
 
 - Every five minutes it reads Radarr movies with a file and Sonarr seasons with
   a file for every episode. It only reads them.
@@ -27,5 +27,20 @@ downloading. Without it nothing runs. The address is a secret: it is never logge
   zone `TZ`, and are sent again when the webhook refuses them.
 - When Radarr or Sonarr cannot be read, nothing changes until the next run.
 
-The webhook gets a JSON POST with `title` and `message`. The state is the
-`ready_to_watch` document in the settings collection.
+# Time to rate
+
+- Every 15 minutes it looks for movies finished in Plex, movies in the Letterboxd diary
+  without a rating, and seasons with every episode watched in Trakt. Titles that
+  [streaming apps](../architecture/vod_plays.md) played count when they are certain.
+- Only plays from the last two days count, and more than five new titles at once are
+  taken for an import, so an old history is not announced.
+- A movie with a rating in the diary is left out, also while the message waits for the
+  morning. Ratings of series are not read.
+- Each title is announced once. The first run only remembers what is already there.
+- It needs Plex and the Letterboxd feed. When one cannot be read, nothing changes.
+
+# Webhook
+
+It gets a JSON POST with `title`, `message` and `link`. The link opens the only title of
+a message to rate, in Letterboxd or Trakt, and is null otherwise. The state is in the
+`ready_to_watch` and `rating_reminders` documents in the settings collection.

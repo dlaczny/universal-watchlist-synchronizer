@@ -150,7 +150,11 @@ public sealed class ReadyToWatchServiceTests
         public Task<TvShow?> GetPublishedShowAsync(string id, CancellationToken cancellationToken)
             => throw new NotSupportedException();
 
-        public Task<bool> SendAsync(string title, string message, CancellationToken cancellationToken)
+        public Task<bool> SendAsync(
+            string title,
+            string message,
+            CancellationToken cancellationToken,
+            string? link = null)
         {
             if (!Fails)
             {

@@ -2,7 +2,12 @@ namespace Watchlist.Application;
 
 /// <param name="Id">Stays the same when the entry is edited.</param>
 /// <param name="LoggedAt">When the entry was added, if known.</param>
-public sealed record DiaryEntry(string Id, int TmdbId, DateOnly WatchedOn, DateTimeOffset? LoggedAt, bool Rewatch);
+public sealed record DiaryEntry(string Id, int TmdbId, DateOnly WatchedOn, DateTimeOffset? LoggedAt, bool Rewatch)
+{
+    public string? Title { get; init; }
+
+    public bool Rated { get; init; }
+}
 
 public interface IDiaryEntryClient
 {

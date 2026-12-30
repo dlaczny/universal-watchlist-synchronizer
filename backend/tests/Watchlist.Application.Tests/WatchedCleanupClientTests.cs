@@ -159,7 +159,7 @@ public sealed class WatchedCleanupClientTests
 
         library.Movies[70].Should().Equal(new PlaybackItem(Time(100), Time(200), true, false));
         library.Movies[80].Should().Equal(
-            new PlaybackItem(Time(100), Time(300), false, true) { Stop = new PlaybackStop("Film", 79, 100) });
+            new PlaybackItem(Time(100), Time(300), false, true) { Title = "Film", Stop = new PlaybackStop("Film", 79, 100) });
         library.Movies[81].Should().Equal(new PlaybackItem(Time(100), Time(300), false, false));
         library.Episodes[new LibraryEpisode(90, 2, 3)].Should().Equal(new PlaybackItem(Time(1), null, false, false));
         (await Playback(new Handler([])).GetAsync(CancellationToken.None)).Should().BeNull();
@@ -192,14 +192,14 @@ public sealed class WatchedCleanupClientTests
         {
             ["GET /user/rss/"] = """
                 <rss xmlns:letterboxd="https://letterboxd.com" xmlns:tmdb="https://themoviedb.org"><channel>
-                <item><guid isPermaLink="false">letterboxd-watch-5</guid><pubDate>Mon, 28 Dec 2026 11:12:42 +1300</pubDate><letterboxd:watchedDate>2026-12-27</letterboxd:watchedDate><letterboxd:rewatch>No</letterboxd:rewatch><tmdb:movieId>70</tmdb:movieId></item>
+                <item><guid isPermaLink="false">letterboxd-watch-5</guid><pubDate>Mon, 28 Dec 2026 11:12:42 +1300</pubDate><letterboxd:watchedDate>2026-12-27</letterboxd:watchedDate><letterboxd:rewatch>No</letterboxd:rewatch><letterboxd:filmTitle>Film</letterboxd:filmTitle><letterboxd:memberRating>3.5</letterboxd:memberRating><tmdb:movieId>70</tmdb:movieId></item>
                 <item><guid isPermaLink="false">letterboxd-review-6</guid><letterboxd:watchedDate>2026-12-01</letterboxd:watchedDate><letterboxd:rewatch>Yes</letterboxd:rewatch><tmdb:movieId>71</tmdb:movieId></item>
                 </channel></rss>
                 """
         });
 
         (await Diary(handler).GetEntriesAsync(CancellationToken.None)).Should().Equal(
-            new DiaryEntry("5", 70, new(2026, 12, 27), new(2026, 12, 27, 22, 12, 42, TimeSpan.Zero), false),
+            new DiaryEntry("5", 70, new(2026, 12, 27), new(2026, 12, 27, 22, 12, 42, TimeSpan.Zero), false) { Title = "Film", Rated = true },
             new DiaryEntry("6", 71, new(2026, 12, 1), null, true));
     }
 

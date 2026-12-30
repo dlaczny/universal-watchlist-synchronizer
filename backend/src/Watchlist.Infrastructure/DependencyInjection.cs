@@ -290,6 +290,9 @@ public static class DependencyInjection
             services.AddSingleton<IReadyToWatchRepository, MongoReadyToWatchRepository>();
             services.AddTransient<ReadyToWatchService>();
             services.AddHostedService<ReadyToWatchHostedService>();
+            services.AddSingleton<IRatingReminderRepository, MongoReadyToWatchRepository>();
+            services.AddTransient<RatingReminderService>();
+            services.AddHostedService<RatingReminderHostedService>();
         }
 
         services.AddSingleton<IWatchedCleanupRepository, MongoWatchedCleanupRepository>();
@@ -300,6 +303,8 @@ public static class DependencyInjection
         services.AddHttpClient<IPlaybackClient, PlexPlaybackClient>(httpClient =>
             httpClient.Timeout = TimeSpan.FromSeconds(60));
         services.AddHttpClient<IMovieDiaryClient, LetterboxdDiaryClient>(httpClient =>
+            httpClient.Timeout = TimeSpan.FromSeconds(30));
+        services.AddHttpClient<IDiaryEntryClient, LetterboxdDiaryClient>(httpClient =>
             httpClient.Timeout = TimeSpan.FromSeconds(30));
         services.AddTransient<WatchedCleanupService>();
         services.Configure<CleanupOptions>(configuration.GetSection(CleanupOptions.SectionName));

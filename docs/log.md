@@ -1,5 +1,10 @@
 # Change Log
 
+## 2026-12-30
+
+- Added a [phone message](integrations/phone_notifications.md) that reminds to rate a movie
+  or a whole season that was just watched.
+
 ## 2026-12-29
 
 - The Android app adds titles [stopped in Plex](apis/backend_api.md) to the "continue

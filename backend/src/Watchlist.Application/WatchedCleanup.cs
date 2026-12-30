@@ -52,6 +52,8 @@ public sealed record PlaybackItem(
     bool Finished,
     bool InProgress)
 {
+    public string? Title { get; init; }
+
     /// <summary>Where playback stopped. Only for an item in progress.</summary>
     public PlaybackStop? Stop { get; init; }
 }

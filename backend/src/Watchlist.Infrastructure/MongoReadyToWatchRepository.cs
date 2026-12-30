@@ -8,6 +8,7 @@ namespace Watchlist.Infrastructure;
 public sealed class MongoReadyToWatchDocument
 {
     public const string SingletonId = "ready_to_watch";
+    public const string RatingRemindersId = "rating_reminders";
 
     [BsonId]
     public string Id { get; init; } = SingletonId;
@@ -26,15 +27,27 @@ public sealed class MongoReadyTitleDocument
 
 public sealed class MongoReadyToWatchRepository(
     IMongoDatabase database,
-    IOptions<MongoDbOptions> options) : IReadyToWatchRepository
+    IOptions<MongoDbOptions> options) : IReadyToWatchRepository, IRatingReminderRepository
 {
     private readonly IMongoCollection<MongoReadyToWatchDocument> collection =
         database.GetCollection<MongoReadyToWatchDocument>(options.Value.SettingsCollectionName);
 
-    public async Task<ReadyToWatchState?> GetAsync(CancellationToken cancellationToken)
+    public Task<ReadyToWatchState?> GetAsync(CancellationToken cancellationToken)
+        => GetAsync(MongoReadyToWatchDocument.SingletonId, cancellationToken);
+
+    public Task SaveAsync(ReadyToWatchState state, CancellationToken cancellationToken)
+        => SaveAsync(MongoReadyToWatchDocument.SingletonId, state, cancellationToken);
+
+    Task<ReadyToWatchState?> IRatingReminderRepository.GetAsync(CancellationToken cancellationToken)
+        => GetAsync(MongoReadyToWatchDocument.RatingRemindersId, cancellationToken);
+
+    Task IRatingReminderRepository.SaveAsync(ReadyToWatchState state, CancellationToken cancellationToken)
+        => SaveAsync(MongoReadyToWatchDocument.RatingRemindersId, state, cancellationToken);
+
+    private async Task<ReadyToWatchState?> GetAsync(string id, CancellationToken cancellationToken)
     {
         MongoReadyToWatchDocument? document = await collection
-            .Find(stored => stored.Id == MongoReadyToWatchDocument.SingletonId)
+            .Find(stored => stored.Id == id)
             .FirstOrDefaultAsync(cancellationToken);
         return document is null
             ? null
@@ -43,12 +56,13 @@ public sealed class MongoReadyToWatchRepository(
                 document.Waiting.Select(title => new ReadyTitle(title.Key, title.Title)).ToArray());
     }
 
-    public async Task SaveAsync(ReadyToWatchState state, CancellationToken cancellationToken)
+    private async Task SaveAsync(string id, ReadyToWatchState state, CancellationToken cancellationToken)
     {
         await collection.ReplaceOneAsync(
-            stored => stored.Id == MongoReadyToWatchDocument.SingletonId,
+            stored => stored.Id == id,
             new MongoReadyToWatchDocument
             {
+                Id = id,
                 Known = state.Known.ToArray(),
                 Waiting = state.Waiting
                     .Select(title => new MongoReadyTitleDocument { Key = title.Key, Title = title.Title })

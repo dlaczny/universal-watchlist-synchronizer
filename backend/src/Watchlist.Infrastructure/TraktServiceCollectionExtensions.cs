@@ -84,8 +84,6 @@ internal static class TraktServiceCollectionExtensions
             && !string.IsNullOrWhiteSpace(
                 configuration[$"{LetterboxdOptions.SectionName}:{nameof(LetterboxdOptions.DiaryUrl)}"]))
         {
-            services.AddHttpClient<IDiaryEntryClient, LetterboxdDiaryClient>(httpClient =>
-                httpClient.Timeout = TimeSpan.FromSeconds(30));
             services.AddSingleton<IDiaryHistoryRepository, MongoDiaryHistoryRepository>();
             services.AddSingleton<DiaryHistoryService>();
             services.AddHostedService<DiaryHistoryHostedService>();

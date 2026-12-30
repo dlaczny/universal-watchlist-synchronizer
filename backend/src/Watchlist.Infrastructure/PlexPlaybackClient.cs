@@ -85,6 +85,7 @@ public sealed class PlexPlaybackClient(
             Number(video, "viewCount") > 0,
             inProgress)
         {
+            Title = video.Attribute("title")?.Value,
             Stop = inProgress && duration is long length
                 ? new PlaybackStop(video.Attribute("title")?.Value, offset, length)
                 : null

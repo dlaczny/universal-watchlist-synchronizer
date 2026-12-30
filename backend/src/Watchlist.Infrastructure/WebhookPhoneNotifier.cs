@@ -10,13 +10,17 @@ public sealed class WebhookPhoneNotifier(
     IOptions<NotificationOptions> options,
     ILogger<WebhookPhoneNotifier> logger) : IPhoneNotifier
 {
-    public async Task<bool> SendAsync(string title, string message, CancellationToken cancellationToken)
+    public async Task<bool> SendAsync(
+        string title,
+        string message,
+        CancellationToken cancellationToken,
+        string? link = null)
     {
         try
         {
             using HttpResponseMessage response = await httpClient.PostAsJsonAsync(
                 options.Value.WebhookUrl,
-                new { title, message },
+                new { title, message, link },
                 cancellationToken);
             if (response.IsSuccessStatusCode)
             {
