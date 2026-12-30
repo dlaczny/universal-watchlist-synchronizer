@@ -63,7 +63,8 @@ The Letterboxd diary covers movies seen in a cinema. It needs `Letterboxd:DiaryU
 - Handled entries are stored in the `diary_history` settings document. A play that the
   user removes from Trakt does not come back. A movie unknown to Trakt is tried again.
 - `movies/import` is for an old history, for example an export from Letterboxd. It
-  compares every play with the whole history, so it can be started again. Without
+  compares every play with the whole history, so it can be started again, but only after
+  five minutes: Trakt shows new plays in the history with a delay. Without
   `watchedAt` the movie is saved as watched on an unknown day.
 - [Watched cleanup](../architecture/watched_cleanup.md) reads the diary and Plex for
   movies, not Trakt, so these plays do not change what it deletes.
