@@ -51,6 +51,14 @@ public sealed class LetterboxdDiaryClient(
             new[] { entry.LoggedAt ?? DateTimeOffset.MinValue, day.AddDays(1).AddSeconds(-1) }.Max());
     }
 
+    private static int? ToRating(string? stars)
+    {
+        return decimal.TryParse(stars, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal value)
+            && value is >= 0.5m and <= 5
+                ? (int)(value * 2)
+                : null;
+    }
+
     private static DiaryEntry? ToEntry(XElement item)
     {
         if (!int.TryParse(item.Element(Tmdb + "movieId")?.Value, out int tmdbId)
@@ -79,7 +87,8 @@ public sealed class LetterboxdDiaryClient(
             item.Element(Letterboxd + "rewatch")?.Value == "Yes")
         {
             Title = item.Element(Letterboxd + "filmTitle")?.Value,
-            Rated = item.Element(Letterboxd + "memberRating") is not null
+            Rated = item.Element(Letterboxd + "memberRating") is not null,
+            Rating = ToRating(item.Element(Letterboxd + "memberRating")?.Value)
         };
     }
 }

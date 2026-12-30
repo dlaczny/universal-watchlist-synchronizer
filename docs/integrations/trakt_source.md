@@ -14,8 +14,7 @@ version: 1.0.0
 
 `Trakt:Enabled=true` makes one connected Trakt account the TV source instead of
 Scrob. It is off by default. Reads never change the account. The
-only writes are the watched episodes described below; lists and ratings stay
-untouched.
+only writes are the ones described below.
 
 `TraktTvSource` fills the same source contract as the Scrob collector, so TMDB
 enrichment, generations, exports, and clients do not change. Contract fields
@@ -42,7 +41,10 @@ changes during a read, nothing is published and the previous generation stays.
 | `POST /api/watched/episodes` from the app | `POST /sync/history` for the aired episodes that are not watched yet. |
 | `POST /api/watched/episodes/undo` | `POST /sync/history/remove`, only for episodes that the backend saved within a day. |
 | An episode watched in Plex in the last three days | `POST /sync/history`, checked every ten minutes. |
-| A new entry in the Letterboxd diary feed | `POST /sync/history`, checked after the start and once a day. |
+| A movie finished in Plex in the last three days | `POST /sync/history`, checked every ten minutes. |
+| A new entry in the Letterboxd diary feed | `POST /sync/history`, checked after the start and every hour. |
+| A new or changed rating in the Letterboxd diary feed | `POST /sync/ratings`, checked every hour. |
+| A movie added to or removed from the Letterboxd watchlist | `POST /sync/watchlist` or `/sync/watchlist/remove`, checked every hour. |
 
 The app shows a change at once; the next sync confirms it.
 `Trakt__SavePlexHistory=false` (`TRAKT_SAVE_PLEX_HISTORY` in the home stack)
@@ -68,6 +70,28 @@ The Letterboxd diary covers movies seen in a cinema. It needs `Letterboxd:DiaryU
   `watchedAt` the movie is saved as watched on an unknown day.
 - [Watched cleanup](../architecture/watched_cleanup.md) reads the diary and Plex for
   movies, not Trakt, so these plays do not change what it deletes.
+
+## Copy of Letterboxd
+
+With `Trakt__MirrorLetterboxd=true` (`TRAKT_MIRROR_LETTERBOXD`), `MovieMirrorService`
+copies movie ratings and the movie watchlist to Trakt every hour. Letterboxd is the
+original: nothing is ever written to it. The state is in the `movie_mirror` settings
+document.
+
+- Half a star is one point, so 3.5 stars are 7. A rating is sent when it is new or changed.
+- A movie is removed from the Trakt watchlist only when this copy added it, or saw it on
+  both lists, and it left Letterboxd. Trakt drops watched movies by itself, and they are
+  not added again.
+- An empty Letterboxd watchlist, or more than 20 removals at once, changes nothing.
+- When the account limit from `GET /users/settings` has no room for all movies and 25 more
+  items, no movie is added, so that new series always fit.
+- The feed has only the latest dated entries. An export of Letterboxd (`letterboxd/export`)
+  adds movies that were only marked as watched, and older ratings.
+- Movies that are watched, rated or listed in Trakt but not in Letterboxd come in one
+  [phone message](phone_notifications.md), once per movie, after three days. A movie that
+  was only marked as watched in Letterboxd, without a date, looks missing until the next
+  export. Personal lists do not count.
+- Movies on the Trakt watchlist are not downloaded. Radarr reads Letterboxd.
 
 ## Old Series
 
@@ -123,6 +147,8 @@ return `410` with `code=trakt_integration_retired` and call nothing.
 | `POST /api/integrations/trakt/device/start` | User code and address. `409` when a sign-in is pending, `503` when Trakt or MongoDB is unavailable. |
 | `GET /api/integrations/trakt/status` | Connection state without secrets. |
 | `DELETE /api/integrations/trakt/connection` | Forgets the connection. |
+| `GET /api/integrations/trakt/letterboxd` | Limits of the account, what the copy of Letterboxd would change, and movies that only Trakt has. Changes nothing. |
+| `POST /api/integrations/trakt/letterboxd/export` | Takes `{watched: [tmdbId], ratings: [{tmdbId, rating, ratedAt}]}`. Counts only, unless `preview=false`. |
 | `POST /api/integrations/trakt/lists/{name}/items` | Adds `{shows: [{tmdbId, season}], movies: [tmdbId]}` to the personal list with this name. The backend never reads personal lists, so nothing on them is downloaded. |
 | `POST /api/integrations/trakt/shows/import` | Saves a list of `{tmdbId, watched, abandoned}`. Counts only, unless `preview=false`. |
 | `POST /api/integrations/trakt/movies/import` | Saves a list of `{tmdbId, watchedAt}`. Counts only, unless `preview=false`. |

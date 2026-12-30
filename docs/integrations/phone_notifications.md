@@ -39,6 +39,11 @@ downloading, and once about each one that was watched and can be rated. Without 
 - Each title is announced once. The first run only remembers what is already there.
 - It needs Plex and the Letterboxd feed. When one cannot be read, nothing changes.
 
+# Missing in Letterboxd
+
+The [copy of Letterboxd](trakt_source.md) reports movies that only Trakt has, three days
+after it noticed them, so a movie that was just watched gets only the message above.
+
 # Webhook
 
 It gets a JSON POST with `title`, `message` and `link`. The link opens the only title of

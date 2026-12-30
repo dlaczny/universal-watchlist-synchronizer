@@ -2,6 +2,9 @@
 
 ## 2026-12-30
 
+- Trakt can be a [copy of Letterboxd](integrations/trakt_source.md): ratings and the movie
+  watchlist are copied, movies finished in Plex are saved, and the phone hears about movies
+  that only Trakt has.
 - Added a [phone message](integrations/phone_notifications.md) that reminds to rate a movie
   or a whole season that was just watched.
 

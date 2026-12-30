@@ -148,6 +148,47 @@ public sealed class TraktTvClientTests
     }
 
     [Fact]
+    public async Task MovieMirror_ReadsLimitsListsAndRatings()
+    {
+        RecordingHandler handler = new(request => JsonResponse(request.PathAndQuery switch
+        {
+            "/users/settings" =>
+                """{"user":{"vip":false},"limits":{"list":{"count":5,"item_count":250},"watchlist":{"item_count":250}}}""",
+            string path when path.StartsWith("/sync/ratings/movies?page=1") =>
+                """[{"rating":7,"movie":{"title":"Film","ids":{"trakt":1,"tmdb":603}}}]""",
+            string path when path.StartsWith("/sync/watchlist/movies/added/asc?page=1") =>
+                """[{"id":9,"movie":{"title":"Film","ids":{"trakt":1,"tmdb":603}}},{"id":10,"movie":{"title":"No ID","ids":{"trakt":2}}}]""",
+            string path when path.StartsWith("/sync/watchlist/shows/added/asc?page=1") => """[{"id":1},{"id":2}]""",
+            string path when path.StartsWith("/sync/watchlist/seasons/added/asc?page=1") => """[{"id":3}]""",
+            _ => "[]"
+        }));
+        TraktTvClient client = CreateClient(handler);
+
+        (await client.GetLimitsAsync(AccessToken, CancellationToken.None))
+            .Should().Be(new TraktLimits(false, 250, 5, 250));
+        (await client.GetMovieRatingsAsync(AccessToken, CancellationToken.None))
+            .Should().Equal(new RatedTraktMovie(603, "Film", 7));
+        (await client.GetWatchlistMoviesAsync(AccessToken, CancellationToken.None))
+            .Should().Equal(new TraktMovie(603, "Film"));
+        (await client.CountOtherWatchlistItemsAsync(AccessToken, CancellationToken.None)).Should().Be(3);
+    }
+
+    [Fact]
+    public async Task MovieMirror_WritesRatingsAndTheWatchlist()
+    {
+        RecordingHandler handler = new(_ => JsonResponse("""{"not_found":{"movies":[{"ids":{"tmdb":5}}]}}"""));
+        TraktTvClient client = CreateClient(handler);
+
+        (await client.RateMoviesAsync(AccessToken, [new(603, 7, null), new(5, 8, null)], CancellationToken.None))
+            .Should().Equal(5);
+        await client.AddToWatchlistAsync(AccessToken, [603], CancellationToken.None);
+        await client.RemoveFromWatchlistAsync(AccessToken, [603], CancellationToken.None);
+
+        handler.Requests.Select(request => request.PathAndQuery)
+            .Should().Equal("/sync/ratings", "/sync/watchlist", "/sync/watchlist/remove");
+    }
+
+    [Fact]
     public async Task AddMoviesAsync_ReturnsUnknownMoviesAndRejectsAnIncompleteAnswer()
     {
         PastMoviePlay[] plays = [new(603, DateTimeOffset.Parse("2026-12-02T20:00:00Z")), new(5, null)];

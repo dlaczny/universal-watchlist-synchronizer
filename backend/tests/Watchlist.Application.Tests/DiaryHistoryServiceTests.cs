@@ -117,6 +117,22 @@ public sealed class DiaryHistoryServiceTests
         trakt.Batches.Should().OnlyContain(batch => batch.Select(play => play.TmdbId).Distinct().Count() == batch.Count);
     }
 
+    [Fact]
+    public async Task PlexMovies_AreSavedOnceAndOnlyWhenRecentlyFinished()
+    {
+        DateTimeOffset now = TimeProvider.System.GetUtcNow();
+        FakePlex plex = new(
+            (70, new PlaybackItem(now.AddDays(-9), now.AddHours(-2), true, false)),
+            (71, new PlaybackItem(now.AddDays(-9), now.AddDays(-5), true, false)),
+            (72, new PlaybackItem(now.AddDays(-9), now.AddHours(-1), false, true)));
+        PlexMovieHistoryService service = new(plex, new MovieHistoryService(trakt, trakt), TimeProvider.System);
+
+        (await service.SaveAsync(CancellationToken.None)).Should().Be(1);
+        (await service.SaveAsync(CancellationToken.None)).Should().Be(0);
+
+        trakt.Added.Should().Equal(new MoviePlay(70, now.AddHours(-2)));
+    }
+
     private DiaryHistoryService CreateService()
     {
         return new DiaryHistoryService(diary, diary, new MovieHistoryService(trakt, trakt), new WarsawTime());
@@ -206,6 +222,16 @@ public sealed class DiaryHistoryServiceTests
         public Task<string> ForceRefreshAsync(CancellationToken cancellationToken)
         {
             throw new NotSupportedException();
+        }
+    }
+
+    private sealed class FakePlex(params (int TmdbId, PlaybackItem Item)[] movies) : IPlaybackClient
+    {
+        public Task<PlaybackLibrary?> GetAsync(CancellationToken cancellationToken)
+        {
+            return Task.FromResult<PlaybackLibrary?>(new PlaybackLibrary(
+                movies.ToLookup(movie => movie.TmdbId, movie => movie.Item),
+                Array.Empty<PlaybackItem>().ToLookup(_ => new LibraryEpisode(0, 0, 0))));
         }
     }
 

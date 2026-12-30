@@ -7,6 +7,9 @@ public sealed record DiaryEntry(string Id, int TmdbId, DateOnly WatchedOn, DateT
     public string? Title { get; init; }
 
     public bool Rated { get; init; }
+
+    /// <summary>From 1 to 10, where 10 is five stars.</summary>
+    public int? Rating { get; init; }
 }
 
 public interface IDiaryEntryClient

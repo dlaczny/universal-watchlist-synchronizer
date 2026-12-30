@@ -7,11 +7,14 @@ public sealed class TraktOptions
     /// <summary>Uses the connected Trakt account as the TV source instead of Scrob.</summary>
     public bool Enabled { get; init; }
 
-    /// <summary>Saves episodes that were watched in Plex to the account.</summary>
+    /// <summary>Saves episodes and movies that were watched in Plex to the account.</summary>
     public bool SavePlexHistory { get; init; }
 
     /// <summary>Saves movies from the Letterboxd diary to the account. Needs Letterboxd:DiaryUrl.</summary>
     public bool SaveLetterboxdDiary { get; init; }
+
+    /// <summary>Copies ratings and the movie watchlist from Letterboxd to the account. Needs Letterboxd:DiaryUrl.</summary>
+    public bool MirrorLetterboxd { get; init; }
 
     public string BaseUrl { get; init; } = "https://api.trakt.tv";
 

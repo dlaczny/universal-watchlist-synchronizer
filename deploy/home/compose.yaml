@@ -52,10 +52,12 @@ services:
       TZ: ${TZ:-Europe/Warsaw}
       # Set TRAKT_ENABLED=true and TRAKT_CLIENT_ID to turn TV shows on.
       Trakt__Enabled: ${TRAKT_ENABLED:-false}
-      # Episodes watched in Plex are saved to the Trakt account.
+      # Episodes and movies watched in Plex are saved to the Trakt account.
       Trakt__SavePlexHistory: ${TRAKT_SAVE_PLEX_HISTORY:-true}
-      # Movies from the Letterboxd diary are saved to the Trakt account once a day.
+      # Movies from the Letterboxd diary are saved to the Trakt account.
       Trakt__SaveLetterboxdDiary: ${TRAKT_SAVE_LETTERBOXD_DIARY:-true}
+      # Set true to copy ratings and the movie watchlist from Letterboxd to the Trakt account.
+      Trakt__MirrorLetterboxd: ${TRAKT_MIRROR_LETTERBOXD:-false}
       Trakt__ClientId: ${TRAKT_CLIENT_ID:-}
       DataProtection__KeyRingPath: /var/lib/watchlist/keyring
       Scrob__Enabled: "false"

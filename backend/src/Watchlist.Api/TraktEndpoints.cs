@@ -101,6 +101,28 @@ public static class TraktEndpoints
                     show.Specials
                 }));
         });
+        trakt.MapGet("/letterboxd", async (HttpContext context, CancellationToken cancellationToken) =>
+            await ImportAsync(async () => await context.RequestServices.GetRequiredService<MovieMirrorService>()
+                .RunAsync(preview: true, cancellationToken)));
+        trakt.MapPost("/letterboxd/export", async (
+            LetterboxdExport export,
+            HttpContext context,
+            CancellationToken cancellationToken,
+            bool preview = true) =>
+        {
+            if (export is not { Watched: not null, Ratings: not null }
+                || export.Watched.Count + export.Ratings.Count is 0 or > 2 * MaximumImportedPlays
+                || export.Watched.Any(id => id <= 0)
+                || export.Ratings.Any(rating => rating is not { TmdbId: > 0, Rating: >= 1 and <= 10 })
+                || export.Ratings.DistinctBy(rating => rating.TmdbId).Count() != export.Ratings.Count)
+            {
+                return Results.BadRequest(new { error = "Invalid export." });
+            }
+
+            return await ImportAsync(async () =>
+                await context.RequestServices.GetRequiredService<MovieMirrorService>()
+                    .ImportAsync(export, preview, cancellationToken));
+        });
         trakt.MapPost("/lists/{name}/items", async (
             string name,
             PersonalListItems items,

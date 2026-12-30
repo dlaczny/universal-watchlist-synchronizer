@@ -79,6 +79,7 @@ internal static class TraktServiceCollectionExtensions
         services.AddHostedService<TraktDeviceAuthorizationHostedService>();
         if (configuration.GetValue<bool>($"{TraktOptions.SectionName}:{nameof(TraktOptions.SavePlexHistory)}"))
         {
+            services.AddSingleton<PlexMovieHistoryService>();
             services.AddHostedService<PlexHistoryHostedService>();
         }
 
@@ -89,6 +90,14 @@ internal static class TraktServiceCollectionExtensions
             services.AddSingleton<IDiaryHistoryRepository, MongoDiaryHistoryRepository>();
             services.AddSingleton<DiaryHistoryService>();
             services.AddHostedService<DiaryHistoryHostedService>();
+        }
+
+        services.AddSingleton<ITraktMovieMirrorClient>(provider => provider.GetRequiredService<TraktTvClient>());
+        services.AddSingleton<IMovieMirrorRepository, MongoMovieMirrorRepository>();
+        services.AddSingleton<MovieMirrorService>();
+        if (configuration.GetValue<bool>($"{TraktOptions.SectionName}:{nameof(TraktOptions.MirrorLetterboxd)}"))
+        {
+            services.AddHostedService<MovieMirrorHostedService>();
         }
     }
 

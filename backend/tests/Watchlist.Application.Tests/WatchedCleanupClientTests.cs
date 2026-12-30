@@ -199,7 +199,7 @@ public sealed class WatchedCleanupClientTests
         });
 
         (await Diary(handler).GetEntriesAsync(CancellationToken.None)).Should().Equal(
-            new DiaryEntry("5", 70, new(2026, 12, 27), new(2026, 12, 27, 22, 12, 42, TimeSpan.Zero), false) { Title = "Film", Rated = true },
+            new DiaryEntry("5", 70, new(2026, 12, 27), new(2026, 12, 27, 22, 12, 42, TimeSpan.Zero), false) { Title = "Film", Rated = true, Rating = 7 },
             new DiaryEntry("6", 71, new(2026, 12, 1), null, true));
     }
 

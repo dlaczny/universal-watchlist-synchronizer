@@ -16,7 +16,8 @@ public sealed class TraktTvClient(
     IHttpClientFactory httpClientFactory,
     IOptions<TraktOptions> options,
     TimeProvider? timeProvider = null) : ITraktTvClient, ITraktProgressClient, ITraktHistoryClient,
-    ITraktMovieHistoryClient, ITraktShowImportClient, ITraktPersonalListClient
+    ITraktMovieHistoryClient, ITraktShowImportClient, ITraktPersonalListClient,
+    ITraktMovieMirrorClient
 {
     public const string HttpClientName = "TraktTv";
 
@@ -505,6 +506,149 @@ public sealed class TraktTvClient(
                 .Concat((result.NotFound?.Movies ?? []).Select(movie => movie?.Ids?.Tmdb))
                 .OfType<int>()
                 .ToArray());
+    }
+
+    public async Task<TraktLimits> GetLimitsAsync(string accessToken, CancellationToken cancellationToken)
+    {
+        using HttpClient httpClient = CreateHttpClient();
+        using HttpResponseMessage response = await SendAsync(
+            httpClient,
+            "/users/settings",
+            accessToken,
+            cancellationToken).ConfigureAwait(false);
+        EnsureSuccess(response);
+        SettingsResponse settings = await ReadJsonAsync<SettingsResponse>(
+            response,
+            cancellationToken).ConfigureAwait(false);
+        return new TraktLimits(
+            settings.User?.Vip == true,
+            settings.Limits?.Watchlist?.ItemCount,
+            settings.Limits?.List?.Count,
+            settings.Limits?.List?.ItemCount);
+    }
+
+    public Task<IReadOnlyList<TraktMovie>> GetWatchedMovieTitlesAsync(
+        string accessToken,
+        CancellationToken cancellationToken)
+    {
+        return GetMoviesAsync("/sync/watched/movies", accessToken, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<TraktMovie>> GetWatchlistMoviesAsync(
+        string accessToken,
+        CancellationToken cancellationToken)
+    {
+        return GetMoviesAsync("/sync/watchlist/movies/added/asc", accessToken, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<RatedTraktMovie>> GetMovieRatingsAsync(
+        string accessToken,
+        CancellationToken cancellationToken)
+    {
+        return (await ReadMoviesAsync("/sync/ratings/movies", accessToken, cancellationToken).ConfigureAwait(false))
+            .Where(item => item.Movie!.Ids!.Tmdb is not null)
+            .Select(item => new RatedTraktMovie(
+                item.Movie!.Ids!.Tmdb!.Value,
+                item.Movie.Title ?? string.Empty,
+                item.Rating ?? throw new TraktParseException()))
+            .ToArray();
+    }
+
+    public async Task<int> CountOtherWatchlistItemsAsync(string accessToken, CancellationToken cancellationToken)
+    {
+        int pageSize = GetPageSize();
+        int count = 0;
+        foreach (string type in new[] { "shows", "seasons", "episodes" })
+        {
+            count += (await ReadUntilEmptyAsync<WatchlistEntryResponse>(
+                accessToken,
+                page => $"/sync/watchlist/{type}/added/asc?page={page}&limit={pageSize}",
+                item => item.Id ?? throw new TraktParseException(),
+                cancellationToken).ConfigureAwait(false)).Count;
+        }
+
+        return count;
+    }
+
+    public async Task<IReadOnlyList<int>> RateMoviesAsync(
+        string accessToken,
+        IReadOnlyList<MovieRating> ratings,
+        CancellationToken cancellationToken)
+    {
+        MovieChangeResponse result = await ChangeMoviesAsync(
+            "/sync/ratings",
+            accessToken,
+            ratings.Select(rating => (object)new
+            {
+                rating = rating.Rating,
+                rated_at = (rating.RatedAt ?? _timeProvider.GetUtcNow()).UtcDateTime
+                    .ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+                ids = new { tmdb = rating.TmdbId }
+            }),
+            cancellationToken).ConfigureAwait(false);
+        return (result.NotFound?.Movies ?? []).Select(movie => movie?.Ids?.Tmdb).OfType<int>().ToArray();
+    }
+
+    public Task AddToWatchlistAsync(
+        string accessToken,
+        IReadOnlyList<int> tmdbIds,
+        CancellationToken cancellationToken)
+    {
+        return ChangeMoviesAsync("/sync/watchlist", accessToken, ToIds(tmdbIds), cancellationToken);
+    }
+
+    public Task RemoveFromWatchlistAsync(
+        string accessToken,
+        IReadOnlyList<int> tmdbIds,
+        CancellationToken cancellationToken)
+    {
+        return ChangeMoviesAsync("/sync/watchlist/remove", accessToken, ToIds(tmdbIds), cancellationToken);
+    }
+
+    private static IEnumerable<object> ToIds(IEnumerable<int> tmdbIds)
+    {
+        return tmdbIds.Select(id => (object)new { ids = new { tmdb = id } });
+    }
+
+    private async Task<MovieChangeResponse> ChangeMoviesAsync(
+        string path,
+        string accessToken,
+        IEnumerable<object> movies,
+        CancellationToken cancellationToken)
+    {
+        using HttpClient httpClient = CreateHttpClient();
+        using HttpResponseMessage response = await SendAsync(
+            httpClient,
+            path,
+            accessToken,
+            cancellationToken,
+            new { movies }).ConfigureAwait(false);
+        EnsureSuccess(response);
+        return await ReadJsonAsync<MovieChangeResponse>(response, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<TraktMovie>> GetMoviesAsync(
+        string path,
+        string accessToken,
+        CancellationToken cancellationToken)
+    {
+        return (await ReadMoviesAsync(path, accessToken, cancellationToken).ConfigureAwait(false))
+            .Where(item => item.Movie!.Ids!.Tmdb is not null)
+            .Select(item => new TraktMovie(item.Movie!.Ids!.Tmdb!.Value, item.Movie.Title ?? string.Empty))
+            .ToArray();
+    }
+
+    private Task<IReadOnlyList<MovieItemResponse>> ReadMoviesAsync(
+        string path,
+        string accessToken,
+        CancellationToken cancellationToken)
+    {
+        int pageSize = GetPageSize();
+        return ReadUntilEmptyAsync<MovieItemResponse>(
+            accessToken,
+            page => $"{path}?page={page}&limit={pageSize}",
+            item => MapShowIds(item.Movie?.Ids).TraktId,
+            cancellationToken);
     }
 
     public Task AddEpisodesAsync(
@@ -1109,6 +1253,35 @@ public sealed class TraktTvClient(
     private sealed record WatchedMovieResponse(
         [property: JsonPropertyName("last_watched_at")] DateTimeOffset? LastWatchedAt,
         [property: JsonPropertyName("movie")] MovieResponse? Movie);
+
+    private sealed record MovieItemResponse(
+        [property: JsonPropertyName("rating")] int? Rating,
+        [property: JsonPropertyName("movie")] TitledMovieResponse? Movie);
+
+    private sealed record TitledMovieResponse(
+        [property: JsonPropertyName("title")] string? Title,
+        [property: JsonPropertyName("ids")] ShowIdsResponse? Ids);
+
+    private sealed record WatchlistEntryResponse(
+        [property: JsonPropertyName("id")] long? Id);
+
+    private sealed record MovieChangeResponse(
+        [property: JsonPropertyName("not_found")] HistoryNotFoundResponse? NotFound);
+
+    private sealed record SettingsResponse(
+        [property: JsonPropertyName("user")] SettingsUserResponse? User,
+        [property: JsonPropertyName("limits")] LimitsResponse? Limits);
+
+    private sealed record SettingsUserResponse(
+        [property: JsonPropertyName("vip")] bool? Vip);
+
+    private sealed record LimitsResponse(
+        [property: JsonPropertyName("list")] LimitResponse? List,
+        [property: JsonPropertyName("watchlist")] LimitResponse? Watchlist);
+
+    private sealed record LimitResponse(
+        [property: JsonPropertyName("count")] int? Count,
+        [property: JsonPropertyName("item_count")] int? ItemCount);
 
     private sealed record MovieResponse(
         [property: JsonPropertyName("ids")] ShowIdsResponse? Ids);

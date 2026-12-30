@@ -4,9 +4,10 @@ using Watchlist.Application;
 
 namespace Watchlist.Infrastructure;
 
-/// <summary>Regularly saves episodes that were watched in Plex to Trakt.</summary>
+/// <summary>Regularly saves episodes and movies that were watched in Plex to Trakt.</summary>
 public sealed class PlexHistoryHostedService(
     EpisodeHistoryService historyService,
+    PlexMovieHistoryService movieHistoryService,
     TimeProvider timeProvider,
     ILogger<PlexHistoryHostedService> logger) : BackgroundService
 {
@@ -31,6 +32,21 @@ public sealed class PlexHistoryHostedService(
                 {
                     logger.LogWarning(
                         "Episodes watched in Plex were not saved to Trakt ({ErrorType}).",
+                        exception.GetType().Name);
+                }
+
+                try
+                {
+                    int saved = await movieHistoryService.SaveAsync(stoppingToken);
+                    if (saved > 0)
+                    {
+                        logger.LogInformation("Saved {Count} movies watched in Plex to Trakt.", saved);
+                    }
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    logger.LogWarning(
+                        "Movies watched in Plex were not saved to Trakt ({ErrorType}).",
                         exception.GetType().Name);
                 }
             }
