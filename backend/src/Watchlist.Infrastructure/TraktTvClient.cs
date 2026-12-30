@@ -17,7 +17,7 @@ public sealed class TraktTvClient(
     IOptions<TraktOptions> options,
     TimeProvider? timeProvider = null) : ITraktTvClient, ITraktProgressClient, ITraktHistoryClient,
     ITraktMovieHistoryClient, ITraktShowImportClient, ITraktPersonalListClient,
-    ITraktMovieMirrorClient
+    ITraktMovieMirrorClient, ITraktRawClient
 {
     public const string HttpClientName = "TraktTv";
 
@@ -734,6 +734,69 @@ public sealed class TraktTvClient(
             cancellationToken,
             body).ConfigureAwait(false);
         EnsureSuccess(response);
+    }
+
+    async Task<JsonElement> ITraktRawClient.GetAsync(
+        string accessToken,
+        string path,
+        CancellationToken cancellationToken)
+    {
+        using HttpClient httpClient = CreateHttpClient();
+        using HttpResponseMessage response = await SendAsync(
+            httpClient,
+            path,
+            accessToken,
+            cancellationToken).ConfigureAwait(false);
+        EnsureSuccess(response);
+        if (response.Headers.TryGetValues("X-Pagination-Page-Count", out IEnumerable<string>? pages)
+            && int.TryParse(pages.FirstOrDefault(), out int pageCount)
+            && pageCount > 1)
+        {
+            // Only the first page would be returned.
+            throw new TraktParseException();
+        }
+
+        return await ReadJsonAsync<JsonElement>(response, cancellationToken).ConfigureAwait(false);
+    }
+
+    async Task<IReadOnlyList<JsonElement>> ITraktRawClient.GetAllAsync(
+        string accessToken,
+        string path,
+        CancellationToken cancellationToken)
+    {
+        int pageSize = GetPageSize();
+        char separator = path.Contains('?') ? '&' : '?';
+        using HttpClient httpClient = CreateHttpClient();
+        HashSet<string> known = new(StringComparer.Ordinal);
+        List<JsonElement> results = [];
+        for (int page = 1; page <= MaximumPageCount; page++)
+        {
+            using HttpResponseMessage response = await SendAsync(
+                httpClient,
+                $"{path}{separator}page={page}&limit={pageSize}",
+                accessToken,
+                cancellationToken).ConfigureAwait(false);
+            EnsureSuccess(response);
+            IReadOnlyList<JsonElement> items = await ReadJsonAsync<List<JsonElement>>(
+                response,
+                cancellationToken).ConfigureAwait(false);
+            if (items.Count == 0)
+            {
+                return results;
+            }
+
+            foreach (JsonElement item in items)
+            {
+                if (item.ValueKind != JsonValueKind.Object || !known.Add(item.GetRawText()))
+                {
+                    throw new TraktParseException();
+                }
+
+                results.Add(item);
+            }
+        }
+
+        throw new TraktParseException();
     }
 
     /// <summary>Trakt sends placeholder page counts here, so only an empty page ends the list.</summary>

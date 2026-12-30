@@ -52,6 +52,9 @@ public static class TraktEndpoints
             ITraktConnectionService connectionService,
             CancellationToken cancellationToken) =>
             Results.Ok(await connectionService.DisconnectAsync(cancellationToken)));
+        trakt.MapGet("/export", async (HttpContext context, CancellationToken cancellationToken) =>
+            await ImportAsync(async () => await context.RequestServices.GetRequiredService<TraktExportService>()
+                .ExportAsync(cancellationToken)));
         trakt.MapPost("/movies/import", async (
             PastMoviePlay[] plays,
             HttpContext context,
@@ -163,7 +166,7 @@ public static class TraktEndpoints
             return ToError(
                 StatusCodes.Status503ServiceUnavailable,
                 "trakt_unavailable",
-                "The import did not finish. It is safe to start it again.");
+                "The request did not finish. It is safe to start it again.");
         }
     }
 

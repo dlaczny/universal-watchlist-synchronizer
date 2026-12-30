@@ -148,10 +148,23 @@ return `410` with `code=trakt_integration_retired` and call nothing.
 | `GET /api/integrations/trakt/status` | Connection state without secrets. |
 | `DELETE /api/integrations/trakt/connection` | Forgets the connection. |
 | `GET /api/integrations/trakt/letterboxd` | Limits of the account, what the copy of Letterboxd would change, and movies that only Trakt has. Changes nothing. |
+| `GET /api/integrations/trakt/export` | The whole account for a backup, see [Export](#export). `503` when it cannot be read completely. |
 | `POST /api/integrations/trakt/letterboxd/export` | Takes `{watched: [tmdbId], ratings: [{tmdbId, rating, ratedAt}]}`. Counts only, unless `preview=false`. |
 | `POST /api/integrations/trakt/lists/{name}/items` | Adds `{shows: [{tmdbId, season}], movies: [tmdbId]}` to the personal list with this name. The backend never reads personal lists, so nothing on them is downloaded. |
 | `POST /api/integrations/trakt/shows/import` | Saves a list of `{tmdbId, watched, abandoned}`. Counts only, unless `preview=false`. |
 | `POST /api/integrations/trakt/movies/import` | Saves a list of `{tmdbId, watchedAt}`. Counts only, unless `preview=false`. |
+
+# Export
+
+`GET /api/integrations/trakt/export` returns the raw items of Trakt with their Trakt,
+TMDB, TVDB, and IMDb IDs: `{version, exportedAt, counts, data, lists}`. It changes nothing.
+
+- `data` has every play of movies and episodes, ratings of movies, series, seasons, and
+  episodes, the watchlist, and dropped series. `lists` has the personal lists with their items.
+- All pages are read. When a page repeats an item, or the account changes during three
+  reads in a row, the answer is `503`, never partial data.
+- Comments, favorites, notes, and lists of other people are not included.
+- The home server saves it every day, next to a dump of the database.
 
 # History
 
