@@ -16,7 +16,7 @@ public sealed class TraktTvClient(
     IHttpClientFactory httpClientFactory,
     IOptions<TraktOptions> options,
     TimeProvider? timeProvider = null) : ITraktTvClient, ITraktProgressClient, ITraktHistoryClient,
-    ITraktMovieHistoryClient
+    ITraktMovieHistoryClient, ITraktShowImportClient
 {
     public const string HttpClientName = "TraktTv";
 
@@ -384,6 +384,73 @@ public sealed class TraktTvClient(
                     episode.Ids?.Tmdb is int tmdbId and > 0 ? tmdbId : null);
             })
             .ToArray();
+    }
+
+    public async Task<TraktShowSchedule?> FindShowAsync(
+        string accessToken,
+        int tmdbId,
+        CancellationToken cancellationToken)
+    {
+        using HttpClient httpClient = CreateHttpClient();
+        using HttpResponseMessage search = await SendAsync(
+            httpClient,
+            $"/search/tmdb/{tmdbId}?type=show",
+            accessToken,
+            cancellationToken).ConfigureAwait(false);
+        EnsureSuccess(search);
+        IReadOnlyList<SearchResponse?> found = await ReadJsonAsync<List<SearchResponse?>>(
+            search,
+            cancellationToken).ConfigureAwait(false);
+        ShowResponse? show = found.Select(item => item?.Show).FirstOrDefault(item => item?.Ids?.Tmdb == tmdbId);
+        if (show is null)
+        {
+            return null;
+        }
+
+        long traktId = MapShowIds(show.Ids).TraktId;
+        using HttpResponseMessage response = await SendAsync(
+            httpClient,
+            $"/shows/{traktId}/seasons?extended=full,episodes",
+            accessToken,
+            cancellationToken).ConfigureAwait(false);
+        EnsureSuccess(response);
+        IReadOnlyList<SeasonResponse?> seasons = await ReadJsonAsync<List<SeasonResponse?>>(
+            response,
+            cancellationToken).ConfigureAwait(false);
+        return new TraktShowSchedule(
+            traktId,
+            show.Title,
+            seasons
+                .SelectMany(season => season?.Episodes ?? [])
+                .Select(episode => MapEpisode(episode ?? throw new TraktParseException()))
+                .ToArray());
+    }
+
+    public async Task<IReadOnlySet<long>> GetDroppedShowsAsync(string accessToken, CancellationToken cancellationToken)
+    {
+        int pageSize = GetPageSize();
+        IReadOnlyList<SearchResponse> shows = await ReadUntilEmptyAsync<SearchResponse>(
+            accessToken,
+            page => $"/users/hidden/dropped?type=show&page={page}&limit={pageSize}",
+            item => MapShowIds(item.Show?.Ids).TraktId,
+            cancellationToken).ConfigureAwait(false);
+        return shows.Select(item => MapShowIds(item.Show?.Ids).TraktId).ToHashSet();
+    }
+
+    public async Task DropShowsAsync(
+        string accessToken,
+        IReadOnlyCollection<long> traktIds,
+        CancellationToken cancellationToken)
+    {
+        object body = new { shows = traktIds.Select(id => new { ids = new { trakt = id } }) };
+        using HttpClient httpClient = CreateHttpClient();
+        using HttpResponseMessage response = await SendAsync(
+            httpClient,
+            "/users/hidden/dropped",
+            accessToken,
+            cancellationToken,
+            body).ConfigureAwait(false);
+        EnsureSuccess(response);
     }
 
     public Task AddEpisodesAsync(
@@ -930,6 +997,12 @@ public sealed class TraktTvClient(
         [property: JsonPropertyName("tvdb")] int? Tvdb,
         [property: JsonPropertyName("tmdb")] int? Tmdb,
         [property: JsonPropertyName("imdb")] string? Imdb);
+
+    private sealed record SearchResponse(
+        [property: JsonPropertyName("show")] ShowResponse? Show);
+
+    private sealed record SeasonResponse(
+        [property: JsonPropertyName("episodes")] IReadOnlyList<EpisodeResponse?>? Episodes);
 
     private sealed record EpisodeResponse(
         [property: JsonPropertyName("season")] int? Season,

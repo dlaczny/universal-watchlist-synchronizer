@@ -6,6 +6,8 @@ public static class TraktEndpoints
 {
     private const int MaximumImportedPlays = 5000;
 
+    private const int MaximumImportedShows = 500;
+
     /// <summary>Maps the protected routes that connect and disconnect the one Trakt account.</summary>
     public static IEndpointRouteBuilder MapTraktEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -61,25 +63,63 @@ public static class TraktEndpoints
                 return Results.BadRequest(new { error = "Invalid plays." });
             }
 
-            try
-            {
-                return Results.Ok(await context.RequestServices.GetRequiredService<MovieHistoryService>()
+            return await ImportAsync(async () =>
+                await context.RequestServices.GetRequiredService<MovieHistoryService>()
                     .ImportAsync(plays, preview, cancellationToken));
-            }
-            catch (Exception exception) when (exception is TraktNotConnectedException
-                or TraktUnavailableException
-                or TraktRateLimitedException
-                or TraktPersistenceUnavailableException
-                or TraktParseException)
+        });
+        trakt.MapPost("/shows/import", async (
+            PastShow[] shows,
+            HttpContext context,
+            CancellationToken cancellationToken,
+            bool preview = true) =>
+        {
+            if (shows.Length is 0 or > MaximumImportedShows
+                || shows.DistinctBy(show => show?.TmdbId).Count() != shows.Length
+                || shows.Any(show => show is not { TmdbId: > 0, Watched.Count: > 0 }
+                    || show.Watched.Any(part => part is not { From: > 0 }
+                        || part.Season < 0
+                        || part.To < part.From
+                        || part.WatchedAt == default)))
             {
-                return ToError(
-                    StatusCodes.Status503ServiceUnavailable,
-                    "trakt_unavailable",
-                    "The import did not finish. It is safe to start it again.");
+                return Results.BadRequest(new { error = "Invalid series." });
             }
+
+            return await ImportAsync(async () =>
+                (await context.RequestServices.GetRequiredService<ShowHistoryImportService>()
+                    .ImportAsync(shows, preview, cancellationToken))
+                .Select(show => new
+                {
+                    show.TmdbId,
+                    show.Title,
+                    status = show.Status.ToString(),
+                    show.Added,
+                    show.AlreadyWatched,
+                    show.Missing,
+                    show.Unwatched,
+                    show.Seasons
+                }));
         });
 
         return endpoints;
+    }
+
+    private static async Task<IResult> ImportAsync<T>(Func<Task<T>> import)
+    {
+        try
+        {
+            return Results.Ok(await import());
+        }
+        catch (Exception exception) when (exception is TraktNotConnectedException
+            or TraktUnavailableException
+            or TraktRateLimitedException
+            or TraktPersistenceUnavailableException
+            or TraktParseException)
+        {
+            return ToError(
+                StatusCodes.Status503ServiceUnavailable,
+                "trakt_unavailable",
+                "The import did not finish. It is safe to start it again.");
+        }
     }
 
     private static IResult ToError(int statusCode, string code, string error)

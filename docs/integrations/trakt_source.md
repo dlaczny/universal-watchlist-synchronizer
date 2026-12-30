@@ -69,6 +69,21 @@ The Letterboxd diary covers movies seen in a cinema. It needs `Letterboxd:DiaryU
 - [Watched cleanup](../architecture/watched_cleanup.md) reads the diary and Plex for
   movies, not Trakt, so these plays do not change what it deletes.
 
+## Old Series
+
+`shows/import` saves an old series history, for example from MyAnimeList. It answers with
+the result of every series, and saves only with `preview=false`.
+
+- A part of a series has `season`, `from`, `to`, and `watchedAt`. Without `season` the
+  numbers count through all regular seasons. Without `to` the season was watched to its end.
+- A series with aired episodes left unwatched, or with `abandoned=true`, is dropped on Trakt
+  (`POST /users/hidden/dropped`) before and after its episodes are saved. So an import never
+  adds a series to continue, and no season is requested for it.
+- Episodes that Trakt already has are skipped. A series without new episodes stays as it is.
+- `watchedAt` is required, because the TV source rejects episodes without a time. Use the real
+  time: [Watched cleanup](../architecture/watched_cleanup.md) reads it.
+- Repeat an import only after five minutes, as with movies.
+
 # Set Up
 
 1. Create an app at <https://app.trakt.tv/settings/apps/api/new>. Trakt asks for
@@ -108,6 +123,7 @@ return `410` with `code=trakt_integration_retired` and call nothing.
 | `POST /api/integrations/trakt/device/start` | User code and address. `409` when a sign-in is pending, `503` when Trakt or MongoDB is unavailable. |
 | `GET /api/integrations/trakt/status` | Connection state without secrets. |
 | `DELETE /api/integrations/trakt/connection` | Forgets the connection. |
+| `POST /api/integrations/trakt/shows/import` | Saves a list of `{tmdbId, watched, abandoned}`. Counts only, unless `preview=false`. |
 | `POST /api/integrations/trakt/movies/import` | Saves a list of `{tmdbId, watchedAt}`. Counts only, unless `preview=false`. |
 
 # History

@@ -97,6 +97,29 @@ public sealed class TraktTvClientTests
     }
 
     [Fact]
+    public async Task FindShowAsync_ReadsEveryEpisodeOfTheExactSeries()
+    {
+        TraktTvClient client = CreateClient(new RecordingHandler(request => JsonResponse(request.PathAndQuery switch
+        {
+            "/search/tmdb/1429?type=show" => """
+                [{"show":{"title":"Other","ids":{"trakt":8,"tmdb":9}}},
+                 {"show":{"title":"Attack on Titan","ids":{"trakt":7,"tmdb":1429}}}]
+                """,
+            "/shows/7/seasons?extended=full,episodes" => """
+                [{"number":0,"episodes":[{"season":0,"number":1,"title":"OVA","ids":{"trakt":70}}]},
+                 {"number":1,"episodes":[{"season":1,"number":1,"first_aired":"2013-04-07T00:00:00.000Z","ids":{"trakt":71}}]}]
+                """,
+            _ => "[]"
+        })));
+
+        TraktShowSchedule? show = await client.FindShowAsync(AccessToken, 1429, CancellationToken.None);
+
+        show!.TraktId.Should().Be(7);
+        show.Episodes.Select(episode => (episode.SeasonNumber, episode.EpisodeNumber)).Should().Equal((0, 1), (1, 1));
+        (await client.FindShowAsync(AccessToken, 5, CancellationToken.None)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task AddMoviesAsync_ReturnsUnknownMoviesAndRejectsAnIncompleteAnswer()
     {
         PastMoviePlay[] plays = [new(603, DateTimeOffset.Parse("2026-12-02T20:00:00Z")), new(5, null)];
