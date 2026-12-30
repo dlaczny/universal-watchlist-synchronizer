@@ -576,10 +576,11 @@ public sealed class TraktTvClient(
         return (await ReadUntilEmptyAsync<RatedSeasonResponse>(
             accessToken,
             page => $"/sync/ratings/seasons?page={page}&limit={pageSize}",
-            item => item.Season?.Ids?.Trakt ?? throw new TraktParseException(),
+            // Seasons do not always come with a Trakt ID.
+            item => (MapShowIds(item.Show?.Ids).TraktId * 10_000) + (item.Season?.Number ?? throw new TraktParseException()),
             cancellationToken).ConfigureAwait(false))
             .Where(item => item.Show?.Ids?.Tmdb is not null)
-            .Select(item => (item.Show!.Ids!.Tmdb!.Value, item.Season!.Number ?? throw new TraktParseException()))
+            .Select(item => (item.Show!.Ids!.Tmdb!.Value, item.Season!.Number!.Value))
             .ToHashSet();
     }
 
@@ -1254,8 +1255,7 @@ public sealed class TraktTvClient(
         [property: JsonPropertyName("show")] ShowResponse? Show);
 
     private sealed record SeasonNumberResponse(
-        [property: JsonPropertyName("number")] int? Number,
-        [property: JsonPropertyName("ids")] ShowIdsResponse? Ids);
+        [property: JsonPropertyName("number")] int? Number);
 
     private sealed record SeasonResponse(
         [property: JsonPropertyName("episodes")] IReadOnlyList<EpisodeResponse?>? Episodes);

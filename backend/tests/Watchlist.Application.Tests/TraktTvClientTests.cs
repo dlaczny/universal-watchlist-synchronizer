@@ -159,7 +159,7 @@ public sealed class TraktTvClientTests
             string path when path.StartsWith("/sync/ratings/shows?page=1") =>
                 """[{"rating":9,"show":{"title":"Show","ids":{"trakt":3,"tmdb":70}}},{"rating":9,"show":{"title":"No ID","ids":{"trakt":4}}}]""",
             string path when path.StartsWith("/sync/ratings/seasons?page=1") =>
-                """[{"rating":8,"season":{"number":2,"ids":{"trakt":5}},"show":{"title":"Other","ids":{"trakt":6,"tmdb":71}}}]""",
+                """[{"rating":8,"season":{"number":2,"ids":{"tvdb":5}},"show":{"title":"Other","ids":{"trakt":6,"tmdb":71}}}]""",
             string path when path.StartsWith("/sync/watchlist/movies/added/asc?page=1") =>
                 """[{"id":9,"movie":{"title":"Film","ids":{"trakt":1,"tmdb":603}}},{"id":10,"movie":{"title":"No ID","ids":{"trakt":2}}}]""",
             string path when path.StartsWith("/sync/watchlist/shows/added/asc?page=1") => """[{"id":1},{"id":2}]""",
