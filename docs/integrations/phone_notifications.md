@@ -34,8 +34,9 @@ downloading, and once about each one that was watched and can be rated. Without 
   [streaming apps](../architecture/vod_plays.md) played count when they are certain.
 - Only plays from the last two days count, and more than five new titles at once are
   taken for an import, so an old history is not announced.
-- A movie with a rating in the diary is left out, also while the message waits for the
-  morning. Ratings of series are not read.
+- Titles with a rating are left out, also when it was given while the message waited for
+  the morning: movies rated in the diary or in Trakt, and seasons rated in Trakt, alone or
+  as a whole series. When Trakt cannot be read, the message waits.
 - Each title is announced once. The first run only remembers what is already there.
 - It needs Plex and the Letterboxd feed. When one cannot be read, nothing changes.
 

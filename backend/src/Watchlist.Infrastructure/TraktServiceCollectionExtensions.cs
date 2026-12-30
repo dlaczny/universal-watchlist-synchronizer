@@ -62,6 +62,7 @@ internal static class TraktServiceCollectionExtensions
         services.AddSingleton<ITraktPersonalListClient>(provider => provider.GetRequiredService<TraktTvClient>());
         services.AddSingleton<PersonalListService>();
         services.AddSingleton<IWatchedMoviesSource, TraktWatchedMovies>();
+        services.AddSingleton<IRatedTitlesSource, TraktRatedTitles>();
         services.AddSingleton(provider => new TraktConnectionService(
             provider.GetRequiredService<ITraktConnectionRepository>(),
             provider.GetRequiredService<ITraktOAuthClient>(),

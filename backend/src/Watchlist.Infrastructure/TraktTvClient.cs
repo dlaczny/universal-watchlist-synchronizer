@@ -554,6 +554,35 @@ public sealed class TraktTvClient(
             .ToArray();
     }
 
+    /// <summary>TMDB IDs of series that were rated as a whole.</summary>
+    public async Task<IReadOnlySet<int>> GetRatedShowsAsync(string accessToken, CancellationToken cancellationToken)
+    {
+        int pageSize = GetPageSize();
+        return (await ReadUntilEmptyAsync<SearchResponse>(
+            accessToken,
+            page => $"/sync/ratings/shows?page={page}&limit={pageSize}",
+            item => MapShowIds(item.Show?.Ids).TraktId,
+            cancellationToken).ConfigureAwait(false))
+            .Select(item => item.Show!.Ids!.Tmdb)
+            .OfType<int>()
+            .ToHashSet();
+    }
+
+    public async Task<IReadOnlySet<(int ShowTmdbId, int SeasonNumber)>> GetRatedSeasonsAsync(
+        string accessToken,
+        CancellationToken cancellationToken)
+    {
+        int pageSize = GetPageSize();
+        return (await ReadUntilEmptyAsync<RatedSeasonResponse>(
+            accessToken,
+            page => $"/sync/ratings/seasons?page={page}&limit={pageSize}",
+            item => item.Season?.Ids?.Trakt ?? throw new TraktParseException(),
+            cancellationToken).ConfigureAwait(false))
+            .Where(item => item.Show?.Ids?.Tmdb is not null)
+            .Select(item => (item.Show!.Ids!.Tmdb!.Value, item.Season!.Number ?? throw new TraktParseException()))
+            .ToHashSet();
+    }
+
     public async Task<int> CountOtherWatchlistItemsAsync(string accessToken, CancellationToken cancellationToken)
     {
         int pageSize = GetPageSize();
@@ -1219,6 +1248,14 @@ public sealed class TraktTvClient(
 
     private sealed record SearchResponse(
         [property: JsonPropertyName("show")] ShowResponse? Show);
+
+    private sealed record RatedSeasonResponse(
+        [property: JsonPropertyName("season")] SeasonNumberResponse? Season,
+        [property: JsonPropertyName("show")] ShowResponse? Show);
+
+    private sealed record SeasonNumberResponse(
+        [property: JsonPropertyName("number")] int? Number,
+        [property: JsonPropertyName("ids")] ShowIdsResponse? Ids);
 
     private sealed record SeasonResponse(
         [property: JsonPropertyName("episodes")] IReadOnlyList<EpisodeResponse?>? Episodes);

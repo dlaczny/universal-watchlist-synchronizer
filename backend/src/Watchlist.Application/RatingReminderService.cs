@@ -1,3 +1,4 @@
+using System.Globalization;
 using Watchlist.Domain;
 
 namespace Watchlist.Application;
@@ -11,6 +12,19 @@ public interface IRatingReminderRepository
     Task SaveAsync(ReadyToWatchState state, CancellationToken cancellationToken);
 }
 
+/// <param name="Movies">TMDB IDs.</param>
+/// <param name="Shows">TMDB IDs of series that were rated as a whole.</param>
+public sealed record RatedTitles(
+    IReadOnlySet<int> Movies,
+    IReadOnlySet<int> Shows,
+    IReadOnlySet<(int ShowTmdbId, int SeasonNumber)> Seasons);
+
+public interface IRatedTitlesSource
+{
+    /// <summary>Returns null when the ratings cannot be read now.</summary>
+    Task<RatedTitles?> GetAsync(CancellationToken cancellationToken);
+}
+
 /// <summary>
 /// Reminds once to rate a movie or a whole season that was just watched. Movies are rated in Letterboxd,
 /// and series in Trakt.
@@ -22,7 +36,8 @@ public sealed class RatingReminderService(
     ITvShowReadRepository tvRepository,
     IVodPlayRepository vodPlays,
     IPhoneNotifier notifier,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IRatedTitlesSource? ratedTitles = null)
 {
     /// <summary>Older plays are not news, for example an imported history.</summary>
     public static readonly TimeSpan MaximumAge = TimeSpan.FromDays(2);
@@ -71,8 +86,24 @@ public sealed class RatingReminderService(
 
         int hour = timeProvider.GetLocalNow().Hour;
         if (state.Waiting.Count == 0
-            || hour is < ReadyToWatchService.FirstHour or >= ReadyToWatchService.LastHour
-            || !await notifier.SendAsync(
+            || hour is < ReadyToWatchService.FirstHour or >= ReadyToWatchService.LastHour)
+        {
+            return 0;
+        }
+
+        // Checked last, so a rating given while the message waited counts too.
+        if (ratedTitles is not null)
+        {
+            if (await ratedTitles.GetAsync(cancellationToken) is not { } ratings)
+            {
+                return 0;
+            }
+
+            state = state with { Waiting = state.Waiting.Where(title => !IsRated(title.Key, ratings)).ToArray() };
+        }
+
+        if (state.Waiting.Count > 0
+            && !await notifier.SendAsync(
                 "Nie zapomnij ocenić",
                 string.Join('\n', state.Waiting.Select(title => title.Title)),
                 cancellationToken,
@@ -136,6 +167,16 @@ public sealed class RatingReminderService(
     {
         TimeSpan? age = timeProvider.GetUtcNow() - time;
         return age >= MinimumAge && age <= MaximumAge;
+    }
+
+    private static bool IsRated(string key, RatedTitles ratings)
+    {
+        string[] parts = key.Split(':');
+        int tmdbId = int.Parse(parts[1], CultureInfo.InvariantCulture);
+        return parts[0] == "movie"
+            ? ratings.Movies.Contains(tmdbId)
+            : ratings.Shows.Contains(tmdbId)
+                || ratings.Seasons.Contains((tmdbId, int.Parse(parts[2], CultureInfo.InvariantCulture)));
     }
 
     private static string MovieKey(int tmdbId) => $"movie:{tmdbId}";

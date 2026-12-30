@@ -80,6 +80,37 @@ public sealed class RatingReminderServiceTests
     }
 
     [Fact]
+    public async Task RunAsync_LeavesOutTitlesRatedInTrakt()
+    {
+        fakes.AddPlexMovie(1, "Rated film", Now.AddHours(-1));
+        fakes.Shows.Add(Show(5, false, Now.AddHours(-2)));
+        fakes.Shows.Add(Show(6, false, Now.AddHours(-2)));
+        fakes.Shows.Add(Show(7, false, Now.AddHours(-2)));
+        fakes.Ratings = null;
+        (await RunAsync()).Should().Be(0);
+        fakes.State!.Waiting.Should().HaveCount(4);
+
+        fakes.Ratings = new RatedTitles(
+            new HashSet<int> { 1 }, new HashSet<int> { 5 }, new HashSet<(int, int)> { (6, 1), (7, 2) });
+        (await RunAsync()).Should().Be(1);
+
+        fakes.Messages.Should().ContainSingle().Which.Message.Should().Be("Show 7, sezon 1");
+        fakes.State.Waiting.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenEverythingIsRated_SendsNothing()
+    {
+        fakes.AddPlexMovie(1, "Rated film", Now.AddHours(-1));
+        fakes.Ratings = new RatedTitles(new HashSet<int> { 1 }, new HashSet<int>(), new HashSet<(int, int)>());
+
+        (await RunAsync()).Should().Be(0);
+
+        fakes.Messages.Should().BeEmpty();
+        fakes.State!.Waiting.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task RunAsync_ManyTitlesAtOnce_AreAnImport()
     {
         foreach (int id in Enumerable.Range(1, RatingReminderService.MaximumAtOnce + 1))
@@ -106,7 +137,7 @@ public sealed class RatingReminderServiceTests
 
     private Task<int> RunAsync(DateTimeOffset? now = null)
     {
-        return new RatingReminderService(fakes, fakes, fakes, fakes, fakes, fakes, new UtcClock(now ?? Now))
+        return new RatingReminderService(fakes, fakes, fakes, fakes, fakes, fakes, new UtcClock(now ?? Now), fakes)
             .RunAsync(CancellationToken.None);
     }
 
@@ -143,7 +174,7 @@ public sealed class RatingReminderServiceTests
 
     private sealed class Fakes
         : IRatingReminderRepository, IPlaybackClient, IDiaryEntryClient, ITvShowReadRepository, IVodPlayRepository,
-            IPhoneNotifier
+            IPhoneNotifier, IRatedTitlesSource
     {
         private readonly List<(int TmdbId, PlaybackItem Item)> movies = [];
         private readonly List<VodPlay> vodPlays = [];
@@ -153,6 +184,9 @@ public sealed class RatingReminderServiceTests
         public List<DiaryEntry> Diary { get; } = [];
 
         public List<TvShow> Shows { get; } = [];
+
+        public RatedTitles? Ratings { get; set; } =
+            new(new HashSet<int>(), new HashSet<int>(), new HashSet<(int, int)>());
 
         public bool PhoneFails { get; set; }
 
@@ -180,6 +214,8 @@ public sealed class RatingReminderServiceTests
             => Task.FromResult<PlaybackLibrary?>(new PlaybackLibrary(
                 movies.ToLookup(movie => movie.TmdbId, movie => movie.Item),
                 Array.Empty<PlaybackItem>().ToLookup(_ => new LibraryEpisode(0, 0, 0))));
+
+        Task<RatedTitles?> IRatedTitlesSource.GetAsync(CancellationToken cancellationToken) => Task.FromResult(Ratings);
 
         public Task<IReadOnlyList<DiaryEntry>?> GetEntriesAsync(CancellationToken cancellationToken)
             => Task.FromResult<IReadOnlyList<DiaryEntry>?>(Diary);

@@ -156,6 +156,10 @@ public sealed class TraktTvClientTests
                 """{"user":{"vip":false},"limits":{"list":{"count":5,"item_count":250},"watchlist":{"item_count":250}}}""",
             string path when path.StartsWith("/sync/ratings/movies?page=1") =>
                 """[{"rating":7,"movie":{"title":"Film","ids":{"trakt":1,"tmdb":603}}}]""",
+            string path when path.StartsWith("/sync/ratings/shows?page=1") =>
+                """[{"rating":9,"show":{"title":"Show","ids":{"trakt":3,"tmdb":70}}},{"rating":9,"show":{"title":"No ID","ids":{"trakt":4}}}]""",
+            string path when path.StartsWith("/sync/ratings/seasons?page=1") =>
+                """[{"rating":8,"season":{"number":2,"ids":{"trakt":5}},"show":{"title":"Other","ids":{"trakt":6,"tmdb":71}}}]""",
             string path when path.StartsWith("/sync/watchlist/movies/added/asc?page=1") =>
                 """[{"id":9,"movie":{"title":"Film","ids":{"trakt":1,"tmdb":603}}},{"id":10,"movie":{"title":"No ID","ids":{"trakt":2}}}]""",
             string path when path.StartsWith("/sync/watchlist/shows/added/asc?page=1") => """[{"id":1},{"id":2}]""",
@@ -168,6 +172,8 @@ public sealed class TraktTvClientTests
             .Should().Be(new TraktLimits(false, 250, 5, 250));
         (await client.GetMovieRatingsAsync(AccessToken, CancellationToken.None))
             .Should().Equal(new RatedTraktMovie(603, "Film", 7));
+        (await client.GetRatedShowsAsync(AccessToken, CancellationToken.None)).Should().Equal(70);
+        (await client.GetRatedSeasonsAsync(AccessToken, CancellationToken.None)).Should().Equal((71, 2));
         (await client.GetWatchlistMoviesAsync(AccessToken, CancellationToken.None))
             .Should().Equal(new TraktMovie(603, "Film"));
         (await client.CountOtherWatchlistItemsAsync(AccessToken, CancellationToken.None)).Should().Be(3);
