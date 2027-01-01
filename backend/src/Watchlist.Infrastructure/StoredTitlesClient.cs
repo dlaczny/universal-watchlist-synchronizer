@@ -56,7 +56,19 @@ public sealed class StoredTitlesClient(
                                 movie!["title"]!.GetValue<string>(),
                                 movie["sizeOnDisk"]!.GetValue<long>())),
                         .. episodes
-                    ]);
+                    ])
+                {
+                    MissingMovies = movies
+                        .Where(movie => movie!["hasFile"]?.GetValue<bool>() == false
+                            && Id(movie, "tmdbId") > 0
+                            && movie["added"] is not null)
+                        .Select(movie => new MovieWithoutFile(
+                            Id(movie!, "id"),
+                            Id(movie!, "tmdbId"),
+                            movie!["title"]!.GetValue<string>(),
+                            movie["added"]!.GetValue<DateTimeOffset>()))
+                        .ToArray()
+                };
                 return true;
             },
             cancellationToken);
@@ -112,6 +124,34 @@ public sealed class StoredTitlesClient(
             () => title.SeasonNumber is null
                 ? DeleteMovieAsync(title, onWatchlist, cancellationToken)
                 : DeleteEpisodeAsync(title, cancellationToken),
+            cancellationToken);
+    }
+
+    public Task<bool> RemoveMissingAsync(MovieWithoutFile title, CancellationToken cancellationToken)
+    {
+        return RunAsync(
+            async () =>
+            {
+                JsonNode movie = (await SendAsync(
+                    true, HttpMethod.Get, $"movie/{title.ManagerId}", null, cancellationToken))!;
+                JsonArray queue = (await SendAsync(
+                    true, HttpMethod.Get, $"queue/details?movieId={title.ManagerId}", null, cancellationToken))!.AsArray();
+                if (queue.Count > 0
+                    || Id(movie, "tmdbId") != title.TmdbId
+                    || movie["hasFile"]?.GetValue<bool>() != false)
+                {
+                    return false;
+                }
+
+                await SendAsync(
+                    true,
+                    HttpMethod.Delete,
+                    $"movie/{title.ManagerId}?deleteFiles=false&addImportExclusion=false",
+                    null,
+                    cancellationToken);
+                logger.LogInformation("Removed watched movie {TmdbId} without a file from Radarr.", title.TmdbId);
+                return true;
+            },
             cancellationToken);
     }
 

@@ -407,6 +407,39 @@ public sealed class WatchedCleanupTests
         return (await Service().PreviewAsync(false, CancellationToken.None))!.Candidates.Single().Status;
     }
 
+    [Theory]
+    [InlineData(-1, false, false, true)]
+    [InlineData(1, false, false, false)]
+    [InlineData(-1, true, false, false)]
+    [InlineData(-1, false, true, false)]
+    public async Task MissingMovie_LeavesRadarrWhenItWasWatchedAfterItWasAdded(
+        int addedAfterWatching, bool onWatchlist, bool kept, bool expected)
+    {
+        fakes.MissingMovies.Add(new MovieWithoutFile(7, 1, "Movie", Now.AddDays(-10 + addedAfterWatching)));
+        fakes.Diary = [new WatchedMovie(1, Now.AddDays(-10))];
+        fakes.Watchlist = onWatchlist ? [1] : [];
+        if (kept)
+        {
+            fakes.Kept.Add("movie:1");
+        }
+
+        await RunAsync(Now);
+
+        fakes.RemovedMissing.Should().Equal(expected ? [1] : Array.Empty<int>());
+        fakes.Deleted.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task MissingMovie_NotWatched_Stays()
+    {
+        fakes.MissingMovies.Add(new MovieWithoutFile(7, 1, "Movie", Now.AddDays(-10)));
+        fakes.Diary = [new WatchedMovie(2, Now)];
+
+        await RunAsync(Now);
+
+        fakes.RemovedMissing.Should().BeEmpty();
+    }
+
     private Task<IReadOnlyList<RemovedTitle>> RunAsync(DateTimeOffset now)
     {
         return Service(now).RunAsync(CancellationToken.None);
@@ -516,7 +549,20 @@ public sealed class WatchedCleanupTests
         }
 
         Task<StoredTitles?> IStoredTitlesClient.GetAsync(CancellationToken cancellationToken)
-            => Task.FromResult(Missing == "stored" ? null : new StoredTitles(1000 * Gigabyte, 500 * Gigabyte, titles.ToArray()));
+            => Task.FromResult(Missing == "stored" ? null : new StoredTitles(1000 * Gigabyte, 500 * Gigabyte, titles.ToArray())
+            {
+                MissingMovies = MissingMovies
+            });
+
+        public List<MovieWithoutFile> MissingMovies { get; } = [];
+
+        public List<int> RemovedMissing { get; } = [];
+
+        public Task<bool> RemoveMissingAsync(MovieWithoutFile movie, CancellationToken cancellationToken)
+        {
+            RemovedMissing.Add(movie.TmdbId);
+            return Task.FromResult(true);
+        }
 
         public Task<bool?> CanDownloadAgainAsync(StoredTitle title, CancellationToken cancellationToken)
         {

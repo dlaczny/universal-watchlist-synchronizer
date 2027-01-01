@@ -19,7 +19,7 @@ public sealed class WatchedCleanupClientTests
         {
             ["GET movie"] = """
                 [{"id":7,"tmdbId":70,"title":"Movie","hasFile":true,"sizeOnDisk":5,"movieFile":{"id":33},"path":"/media/Movies/Movie"},
-                 {"id":8,"tmdbId":80,"title":"Missing","hasFile":false,"sizeOnDisk":0,"path":"/media/Movies/Missing"}]
+                 {"id":8,"tmdbId":80,"title":"Missing","hasFile":false,"added":"2026-09-12T09:46:24Z","sizeOnDisk":0,"path":"/media/Movies/Missing"}]
                 """,
             ["GET diskspace"] = """
                 [{"path":"/","freeSpace":1,"totalSpace":2},{"path":"/media","freeSpace":30,"totalSpace":100}]
@@ -41,6 +41,8 @@ public sealed class WatchedCleanupClientTests
 
         (stored.TotalBytes, stored.FreeBytes).Should().Be((100, 30));
         stored.Titles.Should().BeEquivalentTo([Movie, Episode]);
+        stored.MissingMovies.Should().Equal(
+            new MovieWithoutFile(8, 80, "Missing", new DateTimeOffset(2026, 9, 12, 9, 46, 24, TimeSpan.Zero)));
     }
 
     [Fact]
@@ -104,6 +106,25 @@ public sealed class WatchedCleanupClientTests
         });
 
         (await Client(handler).DeleteFilesAsync(Movie, false, CancellationToken.None)).Should().Be(expected);
+
+        handler.Changes.Should().HaveCount(expected ? 1 : 0);
+    }
+
+    [Theory]
+    [InlineData("[]", false, true)]
+    [InlineData("""[{"movieId":8}]""", false, false)]
+    [InlineData("[]", true, false)]
+    public async Task RemoveMissing_NeverTouchesFilesOrDownloads(string queue, bool hasFile, bool expected)
+    {
+        Handler handler = new(new()
+        {
+            ["GET queue/details?movieId=8"] = queue,
+            ["GET movie/8"] = $$"""{"id":8,"tmdbId":80,"hasFile":{{(hasFile ? "true" : "false")}}}""",
+            ["DELETE movie/8?deleteFiles=false&addImportExclusion=false"] = "{}"
+        });
+
+        (await Client(handler).RemoveMissingAsync(
+            new MovieWithoutFile(8, 80, "Missing", default), CancellationToken.None)).Should().Be(expected);
 
         handler.Changes.Should().HaveCount(expected ? 1 : 0);
     }

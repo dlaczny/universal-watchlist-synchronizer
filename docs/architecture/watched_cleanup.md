@@ -58,6 +58,11 @@ one search answers for a whole season.
    first, and its file is deleted only when Sonarr confirms that. The series stays in
    Sonarr. A title with a running download waits.
 
+The same run takes movies without a file out of Radarr when the Letterboxd diary says
+that they were watched after they were added there. The list import only adds movies, so
+Radarr would still download them. No file is deleted. A movie stays when it is on the
+watchlist, marked with "Keep", or being downloaded.
+
 When any source cannot be read, except the diary, the run changes nothing.
 
 [Automatic seasons](../integrations/sonarr.md) skip seasons with deleted episodes. A

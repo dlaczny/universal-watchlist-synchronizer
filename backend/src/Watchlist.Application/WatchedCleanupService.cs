@@ -97,6 +97,8 @@ public sealed class WatchedCleanupService(
             await requestRepository.RemoveRequestsAsync(gone, cancellationToken);
         }
 
+        await RemoveWatchedMissingAsync(read, cancellationToken);
+
         HashSet<string> searches = [];
         List<RemovedTitle> removed = [];
         foreach (StoredTitle title in read.Candidates
@@ -230,6 +232,22 @@ public sealed class WatchedCleanupService(
         state = state with { Removed = [.. state.Removed.Where(other => other.Key != title.Key), entry] };
         await repository.SaveAsync(state, cancellationToken);
         return (state, await storedTitles.DeleteFilesAsync(title, onWatchlist, cancellationToken) ? entry : null);
+    }
+
+    /// <summary>
+    /// The list import only adds movies to Radarr, so one that was watched elsewhere before it was found
+    /// would still be downloaded. A movie added after it was watched is wanted again, and stays.
+    /// </summary>
+    private async Task RemoveWatchedMissingAsync(ReadResult read, CancellationToken cancellationToken)
+    {
+        IReadOnlySet<string> kept = await repository.GetKeptAsync(cancellationToken);
+        foreach (MovieWithoutFile movie in read.Stored.MissingMovies.Where(movie =>
+            !read.Watchlist.Contains(movie.TmdbId)
+            && !kept.Contains($"movie:{movie.TmdbId}")
+            && read.Diary.Any(entry => entry.TmdbId == movie.TmdbId && entry.WatchedAt > movie.AddedAt)))
+        {
+            await storedTitles.RemoveMissingAsync(movie, cancellationToken);
+        }
     }
 
     private static bool IsNoticeDue(DateTimeOffset dueAt, DateTimeOffset now) => now >= dueAt - NoticePeriod;

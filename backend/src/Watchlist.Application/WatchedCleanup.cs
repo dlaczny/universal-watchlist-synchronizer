@@ -26,7 +26,14 @@ public sealed record StoredTitle(
     public string SearchKey => $"{KeepKey}:{SeasonNumber}";
 }
 
-public sealed record StoredTitles(long TotalBytes, long FreeBytes, IReadOnlyList<StoredTitle> Titles);
+/// <summary>A movie that Radarr wants to download, so it has no file.</summary>
+/// <param name="AddedAt">When it was added to Radarr.</param>
+public sealed record MovieWithoutFile(int ManagerId, int TmdbId, string Title, DateTimeOffset AddedAt);
+
+public sealed record StoredTitles(long TotalBytes, long FreeBytes, IReadOnlyList<StoredTitle> Titles)
+{
+    public IReadOnlyList<MovieWithoutFile> MissingMovies { get; init; } = [];
+}
 
 public interface IStoredTitlesClient
 {
@@ -42,6 +49,12 @@ public interface IStoredTitlesClient
     /// </summary>
     /// <param name="onWatchlist">Whether the list import would add the movie again, so it must be excluded.</param>
     Task<bool> DeleteFilesAsync(StoredTitle title, bool onWatchlist, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Takes the movie out of Radarr. Never deletes a file, and does nothing when the movie got one or is
+    /// being downloaded.
+    /// </summary>
+    Task<bool> RemoveMissingAsync(MovieWithoutFile movie, CancellationToken cancellationToken);
 }
 
 /// <param name="Finished">Whether it was played to the end at any time.</param>
